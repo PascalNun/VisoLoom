@@ -15,30 +15,46 @@ internal sealed class PanelChoicePicker : StackLayout
     private readonly WrappingLabel destination = SettingsLayout.Secondary("");
     private readonly StackLayout rows = SettingsLayout.Stack();
     private readonly Panel options;
+    private readonly bool groupProviders;
+    private readonly StackLayout providerLayout = SettingsLayout.Stack();
+    private readonly StackLayout variants = SettingsLayout.Stack();
+    private readonly StackLayout grouped;
+    private readonly Dictionary<string, ToggleButton> providerButtons = [];
+    private string? shownProvider;
+    private int dockWidth;
+    private int menuHeight = 260;
     private GridView? list;
     private IReadOnlyList<PanelChoice> choices = [];
     private PanelChoice? selection;
 
-    public PanelChoicePicker()
+    public PanelChoicePicker(bool groupProviders = false)
     {
+        this.groupProviders = groupProviders;
         Orientation = Orientation.Vertical;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         Spacing = 2;
         rows.Spacing = 4;
-        options = SettingsLayout.Inset(rows);
+        grouped = SettingsLayout.Row(providerLayout, variants);
+        grouped.VerticalContentAlignment = VerticalAlignment.Top;
+        grouped.Items[0].Expand = false;
+        grouped.Items[1].Expand = true;
+        options = groupProviders ? new Panel
+        {
+            Padding = 7, BackgroundColor = SystemColors.ControlBackground, Content = grouped
+        } : SettingsLayout.Inset(rows);
         options.Visible = false;
         Items.Add(opener);
         Items.Add(destination);
         opener.Click += (_, _) =>
         {
-            if (options.Visible) Dismiss();
+            if (isOpen) Dismiss();
             else Open();
         };
         opener.KeyDown += (_, e) =>
         {
             if (e.Key == Keys.Down)
             {
-                if (!options.Visible) Open();
+                if (!isOpen) Open();
                 if (list is { } grid && grid.DataStore is ChoiceRow[] items)
                 {
                     grid.Focus();
@@ -54,12 +70,29 @@ internal sealed class PanelChoicePicker : StackLayout
     public Control Options => options;
     public event Action<string>? ChoiceSelected;
     public event Action? Opened;
-    public void Dismiss() => options.Visible = false;
+    public event Action? Closed;
+    private bool isOpen;
+
+    public void Dismiss()
+    {
+        if (!isOpen) return;
+        isOpen = options.Visible = false;
+        Closed?.Invoke();
+    }
+
+    public void SetMenuSize(int width, int height)
+    {
+        if (dockWidth == width && menuHeight == height) return;
+        dockWidth = width;
+        menuHeight = height;
+        if (isOpen && groupProviders) PopulateProviders();
+    }
 
     private void Open()
     {
+        isOpen = options.Visible = true;
+        shownProvider = selection is { } selected ? Provider(selected) : null;
         PopulateRows();
-        options.Visible = true;
         opener.Focus();
         Opened?.Invoke();
     }
@@ -74,7 +107,7 @@ internal sealed class PanelChoicePicker : StackLayout
         destination.Text = current.Status.Length == 0 ? current.Destination : $"{current.Destination} · {current.Status}";
         destination.Visible = destination.Text.Length != 0;
 
-        if (options.Visible)
+        if (isOpen)
             PopulateRows();
     }
 
@@ -86,10 +119,12 @@ internal sealed class PanelChoicePicker : StackLayout
 
     private void PopulateRows()
     {
-        var old = rows.Items.Select(item => item.Control).ToArray();
-        rows.Items.Clear();
-        foreach (var control in old)
-            control.Dispose();
+        if (groupProviders)
+        {
+            PopulateProviders();
+            return;
+        }
+        Clear(rows);
 
         var items = new List<ChoiceRow>();
         foreach (var section in choices.Where(choice => choice.Section != "Diagnostics").GroupBy(choice => choice.Section))
@@ -109,6 +144,81 @@ internal sealed class PanelChoicePicker : StackLayout
             rows.Items.Add(SettingsLayout.Rule());
             rows.Items.Add(new Expander { Header = "Diagnostics", Expanded = false, Content = ChoiceRows(diagnostics, 1) });
         }
+    }
+
+    private static string Provider(PanelChoice choice) => choice.Subgroup.Length == 0 ? choice.Section : choice.Subgroup;
+
+    private void PopulateProviders()
+    {
+        var providers = choices.Where(choice => choice.Section != "Diagnostics").GroupBy(Provider).ToArray();
+        Clear(providerLayout);
+        providerButtons.Clear();
+        bool narrow = dockWidth < 345;
+        grouped.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
+        providerLayout.Width = narrow ? 1 : 132;
+        providerLayout.Spacing = variants.Spacing = 3;
+        var cloud = providers.Where(group => group.First().Section == "Cloud").ToArray();
+        foreach (var group in providers.Except(cloud))
+            providerLayout.Items.Add(ProviderButton(group.Key));
+        if (cloud.Length != 0)
+        {
+            providerLayout.Items.Add(SettingsLayout.Rule());
+            providerLayout.Items.Add(VisoLoomPanel.CreateLabel("Cloud", bold: true));
+            if (narrow && dockWidth >= 280)
+            {
+                foreach (var pair in cloud.Chunk(2))
+                {
+                    var row = SettingsLayout.Actions();
+                    foreach (var group in pair) row.Items.Add(new StackLayoutItem(ProviderButton(group.Key), true));
+                    providerLayout.Items.Add(row);
+                }
+            }
+            else
+                foreach (var group in cloud) providerLayout.Items.Add(ProviderButton(group.Key));
+        }
+
+        ShowProvider(providers.FirstOrDefault(group => group.Key == shownProvider) ?? providers.FirstOrDefault());
+
+        ToggleButton ProviderButton(string key)
+        {
+            var button = new ToggleButton { Text = key, Cursor = Cursors.Pointer };
+            providerButtons.Add(key, button);
+            button.Click += (_, _) =>
+            {
+                if (shownProvider != key) ShowProvider(providers.First(group => group.Key == key));
+                else button.Checked = true;
+            };
+            button.KeyDown += (_, e) => HandleEscape(e);
+            return button;
+        }
+    }
+
+    private void ShowProvider(IGrouping<string, PanelChoice>? group)
+    {
+        shownProvider = group?.Key;
+        Clear(variants);
+        list = null;
+        if (group is null) return;
+        foreach (var (name, button) in providerButtons)
+            button.Checked = name == group.Key;
+
+        int overhead = dockWidth < 280 ? 190 : dockWidth < 345 ? 153 : 48;
+        int available = Math.Clamp((menuHeight - overhead) / RowHeight, 2, VisibleRows);
+        variants.Items.Add(VisoLoomPanel.CreateLabel(group.Key == "This computer" ? "Installed models" : group.Key, bold: true));
+        var items = group.Select(Choice).ToArray();
+        list = ChoiceRows(items, available);
+        variants.Items.Add(list);
+        if (choices.FirstOrDefault(choice => choice.Section == "Diagnostics") is { } diagnostic)
+            variants.Items.Add(new Expander { Header = "Diagnostics", Content = ChoiceRows([Choice(diagnostic)], 1) });
+        int marked = Array.FindIndex(items, IsCurrent);
+        if (marked >= available) list.ScrollToRow(marked);
+    }
+
+    private static void Clear(StackLayout layout)
+    {
+        var controls = layout.Items.Select(item => item.Control).ToArray();
+        layout.Items.Clear();
+        foreach (var control in controls) control.Dispose();
     }
 
     private static ChoiceRow Choice(PanelChoice entry) =>
@@ -213,7 +323,7 @@ internal sealed class PanelChoicePicker : StackLayout
 
     private void HandleEscape(KeyEventArgs e)
     {
-        if (e.Key != Keys.Escape || !options.Visible) return;
+        if (e.Key != Keys.Escape || !isOpen) return;
         Dismiss();
         opener.Focus();
         e.Handled = true;
@@ -221,7 +331,7 @@ internal sealed class PanelChoicePicker : StackLayout
 
     private void Choose(PanelChoice choice)
     {
-        if (!Enabled || !options.Visible || !choices.Any(available => available.Key == choice.Key))
+        if (!Enabled || !isOpen || !choices.Any(available => available.Key == choice.Key))
             return;
         Dismiss();
         ChoiceSelected?.Invoke(choice.Key);

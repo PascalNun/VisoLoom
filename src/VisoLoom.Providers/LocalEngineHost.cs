@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.Json;
 using VisoLoom.Protocol;
 
 namespace VisoLoom.Providers;
@@ -13,6 +14,7 @@ public static class LocalEngineHost
         Path.GetDirectoryName(typeof(LocalEngineHost).Assembly.Location) ?? "", "engine-host");
     private static Session? current;
     private sealed record Session(Process Process, LocalDevelopmentCredentials Credentials);
+    private static string ConfigurationPath => Environment.GetEnvironmentVariable("VISOLOOM_ENGINE_CONFIG") ?? EngineRuntime.DefaultConnectionPath();
 
     public static bool CanStart => File.Exists(Path.Combine(HostFolder, "dotnet-path")) &&
         File.Exists(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
@@ -21,6 +23,39 @@ public static class LocalEngineHost
         Volatile.Read(ref current) is { } session && IsRunning(session.Process)
             ? Task.FromResult<LocalDevelopmentCredentials?>(session.Credentials)
             : LocalDevelopmentConnection.FindAsync(ct);
+
+    public static async Task<IReadOnlyList<ManagedModelDefinition>> InstalledModelsAsync()
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var ct = deadline.Token;
+            string config = ConfigurationPath;
+            var runtime = await EngineRuntime.ResolveAsync(config, "engine.py", ct).ConfigureAwait(false);
+            var launch = runtime.Start();
+            foreach (string argument in new[] { "-I", runtime.Helper, "installed-models", "--configuration", config })
+                launch.ArgumentList.Add(argument);
+            using var process = Process.Start(launch) ?? throw new IOException();
+            try
+            {
+                var output = process.StandardOutput.ReadToEndAsync();
+                var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+                await process.WaitForExitAsync(ct).ConfigureAwait(false);
+                await errors.ConfigureAwait(false);
+                var json = await output.ConfigureAwait(false);
+                if (process.ExitCode != 0 || json.Length > 4096) return [];
+                return (JsonSerializer.Deserialize<string[]>(json, WireJson.Options) ?? [])
+                    .Select(ManagedModels.Find).OfType<ManagedModelDefinition>().Distinct().ToArray();
+            }
+            finally
+            {
+                if (IsRunning(process)) process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ProviderException or IOException or
+            UnauthorizedAccessException or InvalidOperationException or JsonException or ArgumentException or System.ComponentModel.Win32Exception)
+        { return []; }
+    }
 
     public static async Task<LocalDevelopmentCredentials> StartAsync(CancellationToken ct)
     {
@@ -33,7 +68,7 @@ public static class LocalEngineHost
 
             if (!CanStart)
                 throw new ProviderException("runtimeMissing", "Local engine setup is required. Install the engine or start an existing local service.");
-            string connection = Environment.GetEnvironmentVariable("VISOLOOM_ENGINE_CONFIG") ?? EngineRuntime.DefaultConnectionPath();
+            string connection = ConfigurationPath;
             if (!File.Exists(connection))
                 throw new ProviderException("modelSetupRequired", "Set up an installed model in Local models first.");
 

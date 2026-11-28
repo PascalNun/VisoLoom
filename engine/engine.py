@@ -59,6 +59,40 @@ OBJECTIVE = (
 TERMINAL = {"completed", "failed", "cancelled"}
 
 
+def memory_sample():
+    """Return physical memory and a pressure estimate in bytes, when available."""
+    try:
+        if sys.platform == "darwin":
+            physical = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=1))
+            pressure = subprocess.check_output(["/usr/bin/memory_pressure", "-Q"], text=True, timeout=1)
+            line = next(line for line in pressure.splitlines() if line.startswith("System-wide memory free percentage:"))
+            percent = int(line.rsplit(":", 1)[1].strip().rstrip("%"))
+            return physical, physical * percent // 100
+        if sys.platform == "linux":
+            keys = {"MemTotal", "MemAvailable"}
+            with open("/proc/meminfo", encoding="ascii") as stream:
+                values = {key: int(value.split()[0]) * 1024 for line in stream
+                          for key, _, value in [line.partition(":")] if key in keys}
+            return values["MemTotal"], values["MemAvailable"]
+    except (OSError, ValueError, StopIteration, KeyError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def memory_failure(maximum_worker_bytes, continuing=False):
+    if maximum_worker_bytes is None:
+        return None
+    sample = memory_sample()
+    if sample is None:
+        return None  # The worker's own resident budget still applies.
+    physical, available = sample
+    if not continuing and physical < maximum_worker_bytes + 2 * 1024**3:
+        return "modelMemoryFit"
+    if available < (768 if continuing else 1536) * 1024**2:
+        return "systemMemoryPressure"
+    return None
+
+
 def private_directory(path):
     path = Path(path).absolute()
     if os.name == "nt" and str(path).startswith("\\\\"):
@@ -216,6 +250,10 @@ class Engine:
             check = self.backend.check(model_path)
             if not check["available"]:
                 raise EngineError(check["code"], check["message"])
+            maximum_worker_bytes = getattr(self.backend, "maximum_resident_bytes", None)
+            if failure := memory_failure(maximum_worker_bytes):
+                raise EngineError(failure,
+                                  "There is not enough available memory to start this local render.")
             private_directory(job)
             record = {"jobId": str(uuid.UUID(job_id)), "requestDigest": digest, "state": "running",
                       "createdAt": time.time(), "updatedAt": time.time(), "cancelRequested": False,
@@ -232,6 +270,7 @@ class Engine:
                                            start_new_session=os.name != "nt")
                 deadline = time.monotonic() + self.timeout_seconds
                 next_memory_check = time.monotonic()
+                next_pressure_check = next_memory_check + 3
                 while process.poll() is None:
                     if (job / "cancel.json").exists() or time.monotonic() >= deadline:
                         stop_worker(process)
@@ -244,6 +283,12 @@ class Engine:
                         if resident > self.backend.maximum_resident_bytes:
                             stop_worker(process)
                             record.update(state="failed", failure="memoryBudget", observedResidentBytes=resident)
+                            break
+                    if time.monotonic() >= next_pressure_check:
+                        next_pressure_check = time.monotonic() + 3
+                        if memory_failure(maximum_worker_bytes, continuing=True):
+                            stop_worker(process)
+                            record.update(state="failed", failure="systemMemoryPressure")
                             break
                     time.sleep(0.05)
                 else:
@@ -287,9 +332,31 @@ class Engine:
             return record
 
 
+def installed_models(configuration):
+    """List verified model files without probing the runner or importing ML libraries."""
+    config = json.loads(read_bytes(configuration, 16384))
+    installations = config.get("installations", []) if isinstance(config, dict) else []
+    if not isinstance(installations, list) or len(installations) > 8:
+        return []
+    models = []
+    for entry in installations:
+        try:
+            receipt, directory = Path(entry["installation"]), Path(entry["modelDirectory"])
+            if not receipt.is_absolute() or not directory.is_absolute():
+                continue
+            profile = model_store.profile_of(receipt)
+            backend = next((backend for backend in BACKENDS if backend.profile == profile), None)
+            if backend:
+                model_store.checked(receipt, directory, profile=profile)
+                models.append(backend.model_id)
+        except (EngineError, KeyError, OSError, TypeError, ValueError):
+            continue
+    return list(dict.fromkeys(models))
+
+
 def main():
     parser = argparse.ArgumentParser(description="VisoLoom managed-engine prototype (developer tool)")
-    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model"])
+    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models"])
     parser.add_argument("--model-directory", type=Path)
     parser.add_argument("--installation", type=Path)
     parser.add_argument("--state-directory", type=Path, default=default_state_directory())
@@ -297,8 +364,14 @@ def main():
     parser.add_argument("--job-id")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--prompt", type=Path)
+    parser.add_argument("--configuration", type=Path)
     args = parser.parse_args()
     try:
+        if args.action == "installed-models":
+            if args.configuration is None:
+                parser.error("installed-models requires --configuration")
+            print(json.dumps(installed_models(args.configuration)))
+            return 0
         # verify-model writes the receipt, so for that action the folder's own
         # layout picks the adapter; every other action selects by receipt profile.
         backend = (backend_for_directory(args.model_directory) if args.action == "verify-model"

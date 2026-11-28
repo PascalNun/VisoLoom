@@ -250,8 +250,7 @@ internal sealed class CaptureCoordinator
         {
             if (closed || IsBusy)
                 return;
-            if (value.Length > 127 || value.Any(char.IsControl) ||
-                value.Length != 0 && ManagedModels.All(model => model.Id != value))
+            if (value.Length != 0 && VisoLoom.Protocol.ManagedModels.Find(value) is null)
                 return;
             // The first listed row switches the provider even though it stores
             // as the empty default id, exactly like the compiled cloud rows.
@@ -267,8 +266,11 @@ internal sealed class CaptureCoordinator
         }
     }
 
-    private ModelCapabilities? SelectedManagedModel(string id) =>
-        ManagedModels.FirstOrDefault(model => model.Id == id) ?? ManagedModels.FirstOrDefault();
+    public string RequestedManagedModelId => UsingProjectPin ? ProjectPin?.ModelId ?? "" : selectedManagedModelId;
+
+    private ModelCapabilities? SelectedManagedModel(string id) => id.Length == 0
+        ? ManagedModels.FirstOrDefault()
+        : ManagedModels.FirstOrDefault(model => model.Id == id);
 
     public RenderModelProfile? SelectedModel
     {
@@ -472,7 +474,13 @@ internal sealed class CaptureCoordinator
         else
             SelectedModelKey = key;
 
-        if (doc.IsReadOnly || SelectedModel is not { Capabilities.IsDevelopmentPassthrough: false } model ||
+        RememberModel(doc);
+    }
+
+    public void RememberModel(RhinoDoc doc)
+    {
+        if (closed || doc.RuntimeSerialNumber != documentSerial || doc.IsReadOnly ||
+            SelectedModel is not { Capabilities.IsDevelopmentPassthrough: false } model ||
             model.Identity == ProjectPin)
             return;
         string value = JsonSerializer.Serialize(model.Identity, WireJson.Options);
@@ -749,13 +757,13 @@ internal sealed class CaptureCoordinator
                 capabilities = await provider.DiscoverAsync(deadline.Token);
             }
             ManagedModels = LocalProviderClient.ActiveManagedModels(capabilities);
-            var model = SelectedManagedModel(selectedManagedModelId)
+            var model = SelectedManagedModel(RequestedManagedModelId) ?? ManagedModels.FirstOrDefault()
                 ?? throw new InvalidOperationException("The engine started, but no model is ready. Check the installed model files in Settings.");
             if (closed || IsBusy)
                 throw new InvalidOperationException("The document closed or started rendering during the connection check.");
             if (SelectedProvider is "local" or "managed" && (LocalModel != model || Endpoint != connection.Endpoint))
                 InvalidatePreview();
-            LocalModel = model;
+            LocalModel = SelectedManagedModel(selectedManagedModelId);
             Endpoint = connection.Endpoint;
             token = connection.Token;
             automaticConnection = true;
@@ -1201,9 +1209,8 @@ internal static class LocalHistory
 {
     private static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisoLoom", "history");
 
-    public static ComparisonRecord? FindComparison(Guid resultId)
+    public static ComparisonRecord? FindComparison(Guid resultId, RenderComparisonStore store)
     {
-        var store = RenderComparisonStore.Default;
         if (store.Find(resultId) is { } record)
             return record;
         try

@@ -21,7 +21,8 @@ import zlib
 SOURCE = Path(__file__).resolve().parents[2] / "engine"
 sys.path.insert(0, str(SOURCE))
 from common import EngineError, WorkerLock
-from engine import Engine, OBJECTIVE, read_json, worker_environment, write_json
+from engine import Engine, OBJECTIVE, installed_models, memory_failure, read_json, worker_environment, write_json
+import model_store
 from mflux_backend import MfluxBackend, count_prompt, diagnostic_message, failure_code, run
 from sdcpp_backend import PACKAGE_FILES, SdcppBackend
 
@@ -94,6 +95,26 @@ class EngineTests(unittest.TestCase):
         self.backend = FixtureBackend(self.script, self.output)
         self.engine = Engine(self.base / "jobs", self.backend, timeout_seconds=5)
         self.job_id = str(uuid.uuid4())
+
+    def test_installed_models_check_receipts_without_running_backends(self):
+        receipt = self.base / "installed.json"
+        model_store.verify(self.model, receipt, profile=MfluxBackend.profile)
+        entry = {"installation": str(receipt), "modelDirectory": str(self.model)}
+        config = self.base / "connection.json"
+        config.write_text(json.dumps({"installations": [{}, entry, entry]}))
+        self.assertEqual(installed_models(config), [MfluxBackend.model_id])
+        (self.model / "model.txt").write_text("fixture changed")
+        self.assertEqual(installed_models(config), [])
+
+    def test_memory_admission_rejects_large_models_and_pressure_before_launch(self):
+        gib = 1024**3
+        with patch("engine.memory_sample", return_value=(16 * gib, 8 * gib)):
+            self.assertEqual(memory_failure(22 * gib), "modelMemoryFit")
+            self.assertIsNone(memory_failure(10 * gib))
+        with patch("engine.memory_sample", return_value=(16 * gib, 512 * 1024**2)):
+            with self.assertRaisesRegex(EngineError, "not enough available memory"):
+                self.engine.edit(str(uuid.uuid4()), self.reference, self.prompt, self.model)
+            self.assertEqual(memory_failure(10 * gib, continuing=True), "systemMemoryPressure")
 
     def tearDown(self):
         self.temporary.cleanup()

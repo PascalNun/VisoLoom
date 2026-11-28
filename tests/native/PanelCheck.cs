@@ -170,19 +170,15 @@ public static class PanelCheck
         var local = new PanelChoice("managed:fixture", "This computer", "Local fixture", "This computer");
         var openAi = Enumerable.Range(1, 60).Select(i =>
             new PanelChoice($"openai:fixture-{i}", "Cloud", $"Fixture model {i}", "Cloud · OpenAI", Subgroup: "OpenAI"));
-        var current = new PanelChoice("google:fixture", "Cloud", "Google fixture", "Cloud · Google",
+        var current = new PanelChoice("fixture-google", "Cloud", "Google fixture", "Cloud · Google",
             Subgroup: "Google", ModelId: "google-fixture-v1");
-        var bfl = new PanelChoice("bfl:fixture", "Cloud", "BFL fixture", "Cloud · Black Forest Labs",
+        var bfl = new PanelChoice("fixture-bfl", "Cloud", "BFL fixture", "Cloud · Black Forest Labs",
             Subgroup: "Black Forest Labs", ModelId: "bfl-fixture", Version: "2");
-        using var picker = new PanelChoicePicker();
-        picker.Update([local, .. openAi, current, bfl], current);
+        using var document = RhinoDoc.CreateHeadless(null) ?? throw new InvalidOperationException("Could not create the picker fixture.");
+        using var panel = new VisoLoomPanel(document, CaptureCoordinator.ForDocument(document.RuntimeSerialNumber), false);
+        var picker = Field<PanelChoicePicker>(panel, "model");
         var opener = Field<Button>(picker, "opener");
-        var layout = new StackLayout
-        {
-            Padding = 12, Spacing = 6, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Items = { picker, picker.Options, new Label { Text = "Prompt" } }
-        };
-        using var window = new Dialog { Title = "VisoLoom · Inline picker check", Content = layout, ClientSize = new Size(410, 430) };
+        using var window = new Dialog { Title = "VisoLoom · Model picker check", Content = panel, ClientSize = new Size(430, 700) };
         string? picked = null;
         picker.ChoiceSelected += key => picked = key;
         var checks = new Dictionary<string, bool>();
@@ -194,35 +190,38 @@ public static class PanelCheck
             timer.Stop();
             try
             {
-                bool closedInitially = !picker.Options.Visible;
-                typeof(Button).GetMethod("OnClick", Private)!.Invoke(opener, [EventArgs.Empty]);
-                checks["opensBelowField"] = closedInitially && picker.Options.Visible && layout.Items[1].Control == picker.Options;
-                var list = Field<GridView>(picker, "list");
-                var options = list.DataStore.Cast<object>().ToArray();
-                string[] labels = options.Select(row => (string)row.GetType().GetProperty("Title")!.GetValue(row)!).ToArray();
-                checks["groupsShareOneList"] = labels[0] == "This computer" && labels[2] == "Cloud" && labels[3] == "OpenAI" &&
-                    labels[^4] == "Google" && labels[^2] == "Black Forest Labs";
-                checks["opensAtTopAndKeepsCompleteList"] = list.SelectedRow == -1 && options.Length == 68 && list.Height <= 301;
-                var marked = typeof(PanelChoicePicker).GetMethod("IsCurrent", Private)!;
-                checks["singleSavedChoiceMarked"] = options.Count(row => (bool)marked.Invoke(picker, [row])!) == 1 &&
-                    (bool)marked.Invoke(picker, [options[^3]])!;
-                ClickRow(2);
-                checks["sectionHeadingDoesNotSelect"] = picked is null && picker.Options.Visible;
-                ClickRow(options.Length - 1);
-                checks["selectsExactModelAndCloses"] = picked == bfl.Key && !picker.Options.Visible;
-
-                void ClickRow(int index) => typeof(Grid).GetMethod("OnCellClick", Private)!.Invoke(list,
-                    [new GridCellMouseEventArgs(list.Columns[0], index, 0, options[index], MouseButtons.Primary,
-                        Keys.None, PointF.Empty, null, 1)]);
-
-                var document = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Open a Rhino document first.");
-                using var panel = new VisoLoomPanel(document, CaptureCoordinator.ForDocument(document.RuntimeSerialNumber), false);
                 var action = Field<Button>(panel, "primary");
                 var footer = Field<Panel>(panel, "footer");
                 var scroll = Field<Scrollable>(panel, "scroll");
                 var images = Field<PanelImages>(panel, "images");
-                checks["footerOutsideScroll"] = footer.Children.Contains(action) && footer.Children.Contains(images.Toolbar) &&
-                    !scroll.Children.Contains(action) && !scroll.Children.Contains(images.Toolbar);
+                // Use the active control tree, with synthetic rows supplied only to the picker.
+                picker.Update([local, .. openAi, current, bfl], current);
+                var prompt = Field<TextArea>(panel, "prompt");
+                var originalPrompt = prompt.PointToScreen(PointF.Empty);
+                typeof(Button).GetMethod("OnClick", Private)!.Invoke(opener, [EventArgs.Empty]);
+                checks["opensWithoutMovingSetup"] = picker.Options.Visible && originalPrompt == prompt.PointToScreen(PointF.Empty) &&
+                    !scroll.Children.Contains(picker.Options);
+                var providerLayout = Field<StackLayout>(picker, "providerLayout");
+                var providers = providerLayout.Children.OfType<ToggleButton>().ToDictionary(button => button.Text);
+                checks["providersStayVisible"] = new[] { "This computer", "OpenAI", "Google", "Black Forest Labs" }.All(providers.ContainsKey);
+                var list = Field<GridView>(picker, "list");
+                var googleRows = list.DataStore.Cast<object>().ToArray();
+                var marked = typeof(PanelChoicePicker).GetMethod("IsCurrent", Private)!;
+                checks["opensOnExactProvider"] = providers["Google"].Checked == true && googleRows.Length == 1 &&
+                    (bool)marked.Invoke(picker, [googleRows[0]])!;
+                typeof(ToggleButton).GetMethod("OnClick", Private)!.Invoke(providers["OpenAI"], [EventArgs.Empty]);
+                list = Field<GridView>(picker, "list");
+                checks["longCatalogueStaysInPicker"] = list.DataStore.Cast<object>().Count() == 60 &&
+                    list.Height < 310 && picked is null;
+                providers = providerLayout.Children.OfType<ToggleButton>().ToDictionary(button => button.Text);
+                typeof(ToggleButton).GetMethod("OnClick", Private)!.Invoke(providers["Black Forest Labs"], [EventArgs.Empty]);
+                list = Field<GridView>(picker, "list");
+                var option = list.DataStore.Cast<object>().Single();
+                typeof(Grid).GetMethod("OnCellClick", Private)!.Invoke(list,
+                    [new GridCellMouseEventArgs(list.Columns[0], 0, 0, option, MouseButtons.Primary, Keys.None, PointF.Empty, null, 1)]);
+                checks["selectsExactModelAndCloses"] = picked == bfl.Key && !picker.Options.Visible;
+                checks["footerAndImageToolsSeparate"] = footer.Children.Contains(action) &&
+                    !footer.Children.Contains(images.Toolbar) && images.Children.Contains(images.Toolbar);
                 var surface = Field<Panel>(panel, "actionSurface");
                 var style = typeof(VisoLoomPanel).GetMethod("UpdatePrimaryAppearance", Private)!;
                 var mouse = new MouseEventArgs(MouseButtons.None, Keys.None, PointF.Empty, null, 0);
@@ -279,9 +278,37 @@ public static class PanelCheck
         bool deduplicatedAndNewestFirst = restored.Select(row => row.ResultId).Distinct().Count() == restored.Count &&
             restored.SequenceEqual(restored.OrderByDescending(row => row.CompletedAt)) && restored[0] == latest;
         bool ignoresMalformedEntry = restored.All(row => row.ResultId != Guid.Empty);
+        var frame = new PixelSize(initial.Width, initial.Height);
+        var authored = Draw(frame, Colors.SteelBlue);
+        var capture = MakeCapture(authored, frame, "Rendered");
+        var rendered = Draw(frame, Colors.Sienna);
+        File.WriteAllBytes(initial.File, rendered);
+        var output = new ProviderResult(rendered, new RenderResult
+        {
+            ResultId = initial.ResultId, SceneId = capture.Manifest.SceneId, ProviderId = "fixture", ModelId = "authored", ModelVersion = "1",
+            SceneDigest = ContentDigest.Sha256(JsonSerializer.SerializeToUtf8Bytes(capture.Manifest, WireJson.Options)),
+            CompletedAt = initial.CompletedAt, Plan = SceneFixture.Plan(frame),
+            OutputSha256 = ContentDigest.Sha256(rendered), OutputByteCount = rendered.Length
+        });
+        var comparisons = new RenderComparisonStore(Path.Combine(root, "sources"));
+        bool savedPair = comparisons.TrySave(capture.Manifest, authored, output);
+        using var images = new PanelImages(comparisons: comparisons);
+        images.SetPanelWidth(430);
+        images.Update(null, [], restored);
+        var history = Field<Expander>(images, "recentHistory");
+        var gallery = Field<GridView>(images, "gallery");
+        history.Expanded = true;
+        gallery.SelectedRow = restored.Count - 1;
+        var source = Field<ToggleButton>(images, "source");
+        var compare = Field<ToggleButton>(images, "compare");
+        bool galleryShowsAll = gallery.DataStore.Cast<object>().Count() == 63 && images.ChoiceCount == 63 && gallery.Height <= 145;
+        bool restoredPairAvailable = savedPair && source.Enabled && compare.Enabled;
+        typeof(PanelImages).GetMethod("ShowSource", Private)!.Invoke(images, null);
+        bool sourceSwitches = source.Checked == true && Field<ImageView>(images, "image").Image is not null;
         File.WriteAllText(report, JsonSerializer.Serialize(new
         {
-            includesLegacy, preservesAllReferences, deduplicatedAndNewestFirst, ignoresMalformedEntry
+            includesLegacy, preservesAllReferences, deduplicatedAndNewestFirst, ignoresMalformedEntry,
+            galleryShowsAll, restoredPairAvailable, sourceSwitches
         }));
     }
 

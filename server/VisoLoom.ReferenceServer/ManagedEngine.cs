@@ -47,36 +47,42 @@ public sealed class ManagedEngine : ILocalEngine
             List<Entry> entries = [];
             foreach (var installation in config.Installations)
             {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                using var process = Start(config, installation, "check");
-                string text;
                 try
                 {
-                    text = ReadOutput(process, deadline.Token).GetAwaiter().GetResult();
-                    process.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    using var process = Start(config, installation, "check");
+                    string text;
+                    try
+                    {
+                        text = ReadOutput(process, deadline.Token).GetAwaiter().GetResult();
+                        process.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
+                    }
+                    finally
+                    {
+                        if (!process.HasExited) process.Kill(entireProcessTree: true);
+                        process.WaitForExit();
+                    }
+                    if (process.ExitCode != 0) continue;
+                    using var document = JsonDocument.Parse(text);
+                    var check = document.RootElement;
+                    // The bootstrap rule: an available installation (pinned runner,
+                    // complete verified files) is advertised whether or not its
+                    // first edit has validated the machine yet — the first render
+                    // is the validation, and the engine worker records the
+                    // acceptance into the receipt on its own success path. The
+                    // honest unvalidated state stays visible in Settings'
+                    // readiness report until then.
+                    if (!check.GetProperty("available").GetBoolean()) continue;
+                    var definition = ManagedModels.Find(check.GetProperty("modelId").GetString());
+                    if (definition is null) continue;
+                    string digest = check.GetProperty("modelDigest").GetString()!;
+                    string backend = check.GetProperty("backend").GetString()!;
+                    if (digest.Length != 64 || !digest.All(Uri.IsHexDigit) || backend.Length > 80 || backend.Length == 0) continue;
+                    entries.Add(new(installation, digest, definition.Create(backend + "-" + digest[..16])));
                 }
-                finally
-                {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
-                    process.WaitForExit();
-                }
-                if (process.ExitCode != 0) continue;
-                using var document = JsonDocument.Parse(text);
-                var check = document.RootElement;
-                // The bootstrap rule: an available installation (pinned runner,
-                // complete verified files) is advertised whether or not its
-                // first edit has validated the machine yet — the first render
-                // is the validation, and the engine worker records the
-                // acceptance into the receipt on its own success path. The
-                // honest unvalidated state stays visible in Settings'
-                // readiness report until then.
-                if (!check.GetProperty("available").GetBoolean()) continue;
-                var definition = ManagedModels.Find(check.GetProperty("modelId").GetString());
-                if (definition is null) continue;
-                string digest = check.GetProperty("modelDigest").GetString()!;
-                string backend = check.GetProperty("backend").GetString()!;
-                if (digest.Length != 64 || !digest.All(Uri.IsHexDigit) || backend.Length > 80 || backend.Length == 0) continue;
-                entries.Add(new(installation, digest, definition.Create(backend + "-" + digest[..16])));
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or
+                    OperationCanceledException or System.ComponentModel.Win32Exception or KeyNotFoundException or ArgumentException)
+                { } // A failed runner check must not hide the other installed models.
             }
             // Installations that fail their check are skipped, not fatal: the
             // engine serves the ones that validated.
@@ -142,9 +148,17 @@ public sealed class ManagedEngine : ILocalEngine
             if (status == "cancelled") return new(Cancelled: true);
             if (status != "completed")
             {
-                string code = record.TryGetProperty("failure", out var error) ? error.GetString() ?? "engineFailed" : "engineFailed";
+                string code = record.TryGetProperty("failure", out var error) || record.TryGetProperty("code", out error)
+                    ? error.GetString() ?? "engineFailed" : "engineFailed";
                 if (code.Length > 80 || !code.All(char.IsAsciiLetterOrDigit)) code = "engineFailed";
-                return new(Failure: new(code, "The local engine did not complete the edit. Check the prepared model in Settings."));
+                string message = code switch
+                {
+                    "modelMemoryFit" => "This model needs more memory alongside Rhino. Choose a smaller local model.",
+                    "systemMemoryPressure" => "This computer is low on memory. Close large documents or apps before trying again.",
+                    "memoryBudget" => "The render reached the model’s memory limit. Try a smaller output size or a smaller model.",
+                    _ => "The local engine did not complete the edit. Check the prepared model in Settings."
+                };
+                return new(Failure: new(code, message));
             }
             string path = Path.Combine(stateRoot, id.ToString("D"), "result.png");
             if (record.GetProperty("modelDigest").GetString() != entry.ModelDigest ||

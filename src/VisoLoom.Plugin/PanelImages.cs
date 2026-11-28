@@ -22,9 +22,12 @@ internal sealed class PanelImages : Panel
     private readonly Button inputButton = new() { Text = "Prepared input", ToolTip = "Show the exact image prepared for the next render" };
     private readonly ToggleButton source = new() { Text = "Source", ToolTip = "Show the Rhino image that belongs to the selected render" };
     private readonly ToggleButton result = new() { Text = "Result", ToolTip = "Show the generated image" };
-    private readonly Button allRenders = new() { Text = "All project renders…" };
-    private readonly StackLayout recentHeading;
-    private readonly WrappingLabel pickerLabel = VisoLoomPanel.CreateLabel("Recent renders");
+    private readonly Expander recentHistory = new() { Header = "Recent renders", Expanded = false };
+    private readonly GridView gallery = new()
+    {
+        Width = 1, Height = 145, RowHeight = 46, ShowHeader = false, Border = BorderType.None,
+        GridLines = GridLines.None, BackgroundColor = SystemColors.Control
+    };
     private readonly ImageView image = new() { Width = 1, Height = 140 };
     private readonly WrappingLabel caption = SettingsLayout.Secondary("");
     private readonly WrappingLabel note = VisoLoomPanel.CreateLabel("");
@@ -41,13 +44,24 @@ internal sealed class PanelImages : Panel
     private readonly Button imageActions = new() { Text = "More…", ToolTip = "Image actions and project history" };
     private readonly ContextMenu imageMenu = new();
     private readonly Button? setupToggle;
+    private readonly RenderComparisonStore comparisons;
     private bool canCompare;
     private bool canOpen;
     private readonly Panel frameSurface;
     private readonly Panel recentRule = SettingsLayout.Rule();
+    private readonly LinkedList<Guid> galleryCache = new();
+    private GalleryEntry[] galleryEntries = [];
+    private bool updatingGallery;
+
+    private sealed record GalleryEntry(Guid Id, DateTimeOffset Time, string View, bool IsCaptureTest)
+    {
+        public string Title => $"{(IsCaptureTest ? "Capture test · " : "")}{(string.IsNullOrWhiteSpace(View) ? "Rhino view" : View)} · {Time.ToLocalTime():g}";
+    }
     private readonly TableLayout dividerRow;
     private readonly Dictionary<Guid, Bitmap?> thumbnailImages = [];
     private Guid[] thumbnailIds = [];
+    private Dictionary<Guid, CompletedRender> memoryRenders = [];
+    private Dictionary<Guid, ProjectRenderRow> storedRenders = [];
     private int panelWidth;
     private bool primaryReviewsInput;
     private PanelInput? input;
@@ -62,16 +76,17 @@ internal sealed class PanelImages : Panel
     private string? restoringComparisonDigest;
     private bool disposed;
 
-    public PanelImages(Button? setupToggle = null)
+    public PanelImages(Button? setupToggle = null, RenderComparisonStore? comparisons = null)
     {
         var layout = new DynamicLayout { Spacing = new Size(0, 5) };
         this.setupToggle = setupToggle;
+        this.comparisons = comparisons ?? RenderComparisonStore.Default;
         var modes = SettingsLayout.Actions(source, result);
         var inspection = SettingsLayout.Actions(compare, open, imageActions);
         actions = SettingsLayout.Row(modes, inspection);
         actions.Visible = false;
         imageActions.Click += (_, _) => ShowImageActions();
-        if (setupToggle is null) layout.AddRow(actions);
+        layout.AddRow(actions);
         frameSurface = new Panel
         {
             Padding = 1, BackgroundColor = SettingsLayout.DividerColor,
@@ -95,11 +110,40 @@ internal sealed class PanelImages : Panel
         layout.AddRow(details);
         layout.AddRow(inputButton);
         layout.AddRow(recentRule);
-        recentHeading = SettingsLayout.Row(pickerLabel, allRenders);
-        layout.AddRow(recentHeading);
+        recentHistory.Content = gallery;
+        layout.AddRow(recentHistory);
         foreach (var tile in tiles)
             thumbnails.Items.Add(tile);
         layout.AddRow(thumbnails);
+        gallery.Columns.Add(new GridColumn
+        {
+            Expand = true,
+            DataCell = new ImageTextCell
+            {
+                ImageBinding = Binding.Delegate<GalleryEntry, Image>(entry => Thumbnail(entry.Id)!),
+                TextBinding = Binding.Property<GalleryEntry, string>(entry => entry.Title)
+            }
+        });
+        gallery.SelectedRowsChanged += (_, _) =>
+        {
+            if (!updatingGallery && gallery.SelectedItem is GalleryEntry entry)
+                SelectResult(entry.Id.ToString("N"), reveal: false);
+        };
+        recentHistory.ExpandedChanged += (_, _) =>
+        {
+            if (recentHistory.Expanded)
+            {
+                if (!ReferenceEquals(gallery.DataStore, galleryEntries)) SetGalleryEntries();
+                UpdateGallerySelection();
+                if (gallery.SelectedRow >= 0) gallery.ScrollToRow(gallery.SelectedRow);
+            }
+            else
+            {
+                gallery.DataStore = null;
+                ReleaseGalleryThumbnails();
+            }
+            UpdateNavigation();
+        };
         Content = layout;
         Visible = false;
         for (int i = 0; i < tiles.Length; i++)
@@ -113,7 +157,6 @@ internal sealed class PanelImages : Panel
             };
         }
         inputButton.Click += (_, _) => SelectInput();
-        allRenders.Click += (_, _) => BrowseProjectRenders();
         frameSurface.SizeChanged += (_, _) => FitPreview();
         SizeChanged += (_, _) => FitPreview();
         open.Click += (_, _) => Open();
@@ -151,7 +194,6 @@ internal sealed class PanelImages : Panel
         panelWidth = width;
         UpdateToolbar();
         var headingOrientation = width < 300 ? Orientation.Vertical : Orientation.Horizontal;
-        if (recentHeading.Orientation != headingOrientation) recentHeading.Orientation = headingOrientation;
         if (imageFooter.Orientation != headingOrientation) imageFooter.Orientation = headingOrientation;
         UpdateNavigation();
     }
@@ -181,10 +223,10 @@ internal sealed class PanelImages : Panel
 
     private bool HasResult(string? key) => Guid.TryParseExact(key, "N", out var id) && Array.IndexOf(thumbnailIds, id) >= 0;
 
-    private void SelectResult(string key)
+    private void SelectResult(string key, bool reveal = true)
     {
         SetSelection(key, notify: true);
-        ImagePresented?.Invoke(this, EventArgs.Empty);
+        if (reveal) ImagePresented?.Invoke(this, EventArgs.Empty);
     }
 
     private void SetSelection(string? key, bool notify)
@@ -213,7 +255,7 @@ internal sealed class PanelImages : Panel
 
     private void ShowSource()
     {
-        if (SelectedRender is not null)
+        if (SelectedRender is not null || savedComparison is not null)
             SetMode(ImageMode.Source);
         else if (selectedKey == InputKey)
             UpdateImageMode();
@@ -236,35 +278,83 @@ internal sealed class PanelImages : Panel
 
     private void UpdateThumbnails()
     {
-        var ids = recent.Select(item => item.Output.Metadata.ResultId)
-            .Concat(fileRows.Select(row => row.ResultId)).ToArray();
-        if (thumbnailIds.SequenceEqual(ids)) return;
-        foreach (var tile in tiles) tile.Image = null;
-        foreach (Guid id in thumbnailImages.Keys.Except(ids).ToArray())
+        var entries = recent.Select(render =>
         {
-            thumbnailImages[id]?.Dispose();
-            thumbnailImages.Remove(id);
-        }
-        thumbnailIds = ids;
+            var metadata = render.Output.Metadata;
+            return new GalleryEntry(metadata.ResultId, metadata.CompletedAt, render.Capture.ViewName, metadata.IsUnchangedReference);
+        }).Concat(fileRows.Select(row => new GalleryEntry(row.ResultId, row.CompletedAt, row.ViewName, row.IsCaptureTest)))
+            .OrderByDescending(entry => entry.Time).ToArray();
+        if (galleryEntries.SequenceEqual(entries)) return;
+
+        foreach (var tile in tiles) tile.Image = null;
+        gallery.DataStore = null;
+        ReleaseGalleryThumbnails();
+        foreach (var thumb in thumbnailImages.Values) thumb?.Dispose();
+        thumbnailImages.Clear();
+
+        galleryEntries = entries;
+        thumbnailIds = entries.Select(entry => entry.Id).ToArray();
+        memoryRenders = recent.ToDictionary(render => render.Output.Metadata.ResultId);
+        storedRenders = fileRows.ToDictionary(row => row.ResultId);
         for (int i = 0; i < tiles.Length; i++)
         {
             var tile = tiles[i];
-            tile.Visible = i < ids.Length;
+            tile.Visible = i < entries.Length;
             if (!tile.Visible) continue;
-            if (!thumbnailImages.TryGetValue(ids[i], out var thumb))
-            {
-                thumb = i < recent.Count ? MakeThumbnail(recent[i].Output) : MakeThumbnail(fileRows[i - recent.Count]);
-                thumbnailImages.Add(ids[i], thumb);
-            }
-            string kind = i < recent.Count
-                ? (recent[i].Output.Metadata.IsUnchangedReference ? "Capture test" : "Render")
-                : (fileRows[i - recent.Count].IsCaptureTest ? "Capture test" : "Render");
-            string toolTip = i < recent.Count
-                ? $"{kind} {i + 1} · {recent[i].Capture.ViewDescription} · {recent[i].Output.Metadata.CompletedAt.ToLocalTime():g}"
-                : $"{kind} {i + 1} · {fileRows[i - recent.Count].ViewName} · {fileRows[i - recent.Count].CompletedAt.ToLocalTime():g}";
+            Bitmap? thumb = ReadThumbnail(entries[i].Id);
+            thumbnailImages.Add(entries[i].Id, thumb);
             tile.Image = thumb;
-            tile.ToolTip = toolTip;
+            tile.Text = thumb is null ? "Image missing" : "";
+            tile.ToolTip = entries[i].Title;
         }
+        if (recentHistory.Expanded) SetGalleryEntries();
+    }
+
+    private void SetGalleryEntries()
+    {
+        updatingGallery = true;
+        try { gallery.DataStore = galleryEntries; }
+        finally { updatingGallery = false; }
+    }
+
+    private void UpdateGallerySelection()
+    {
+        if (!recentHistory.Expanded) return;
+        int index = Guid.TryParseExact(selectedKey, "N", out var id) ? Array.IndexOf(thumbnailIds, id) : -1;
+        if (gallery.SelectedRow == index) return;
+        updatingGallery = true;
+        try { gallery.SelectedRow = index; }
+        finally { updatingGallery = false; }
+    }
+
+    private Bitmap? Thumbnail(Guid id)
+    {
+        if (thumbnailImages.TryGetValue(id, out var cached)) return cached;
+        // Native grids request cells on demand. Keep only a small set of
+        // resized thumbnails across scrolling, in addition to the shortcuts.
+        const int cacheLimit = 48;
+        if (galleryCache.Count == cacheLimit)
+        {
+            var oldest = galleryCache.First!;
+            thumbnailImages.Remove(oldest.Value, out var image);
+            galleryCache.RemoveFirst();
+            image?.Dispose();
+        }
+        var thumb = ReadThumbnail(id);
+        thumbnailImages.Add(id, thumb);
+        galleryCache.AddLast(id);
+        return thumb;
+    }
+
+    private Bitmap? ReadThumbnail(Guid id) => memoryRenders.TryGetValue(id, out var render)
+        ? MakeThumbnail(render.Output)
+        : storedRenders.TryGetValue(id, out var stored) ? MakeThumbnail(stored) : null;
+
+    private void ReleaseGalleryThumbnails()
+    {
+        foreach (Guid id in galleryCache)
+            if (thumbnailImages.Remove(id, out var image)) image?.Dispose();
+        galleryCache.Clear();
     }
 
     // A project row's thumbnail comes from its own file on disk; a missing or
@@ -273,7 +363,9 @@ internal sealed class PanelImages : Panel
     {
         try
         {
-            using var decoded = new Bitmap(ProjectImagePath(row));
+            if (ReadProjectFile(row) is not { } png) return null;
+            using var stream = new MemoryStream(png, writable: false);
+            using var decoded = new Bitmap(stream);
             double scale = Math.Min(60d / decoded.Width, 38d / decoded.Height);
             return new Bitmap(decoded, Math.Max(1, (int)Math.Round(decoded.Width * scale)),
                 Math.Max(1, (int)Math.Round(decoded.Height * scale)), ImageInterpolation.High);
@@ -300,12 +392,11 @@ internal sealed class PanelImages : Panel
 
     private void UpdateNavigation()
     {
-        bool gallery = panelWidth >= 245 && thumbnailIds.Length > 0 && thumbnailImages.Values.All(image => image is not null);
-        thumbnails.Visible = gallery;
-        recentRule.Visible = recentHeading.Visible = thumbnailIds.Length > 0;
+        thumbnails.Visible = !recentHistory.Expanded && panelWidth >= 245 && thumbnailIds.Length > 0;
+        recentRule.Visible = recentHistory.Visible = thumbnailIds.Length > 0;
         UpdatePreparedInputVisibility();
-        if (!gallery) return;
-        int index = Array.FindIndex(thumbnailIds, id => id.ToString("N") == selectedKey);
+        UpdateGallerySelection();
+        int index = Guid.TryParseExact(selectedKey, "N", out var id) ? Array.IndexOf(thumbnailIds, id) : -1;
         for (int i = 0; i < tiles.Length; i++)
             if (tiles[i].Checked != (i == index)) tiles[i].Checked = i == index;
     }
@@ -315,8 +406,10 @@ internal sealed class PanelImages : Panel
 
     private void UpdateToolbar()
     {
-        compare.Visible = panelWidth >= 365 && selectedKey != InputKey;
-        open.Visible = panelWidth >= 300 && canOpen;
+        var orientation = panelWidth is > 0 and < 350 ? Orientation.Vertical : Orientation.Horizontal;
+        if (actions.Orientation != orientation) actions.Orientation = orientation;
+        compare.Visible = selectedKey != InputKey;
+        open.Visible = canOpen && (panelWidth == 0 || panelWidth >= 215);
         imageActions.Visible = ChoiceCount > 0;
     }
 
@@ -331,75 +424,9 @@ internal sealed class PanelImages : Panel
         if (!open.Visible && canOpen)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => Open()) { Text = "Open full resolution…" });
         imageMenu.Items.Add(new ButtonMenuItem((_, _) => Save()) { Text = "Save PNG…", Enabled = save.Visible });
-        imageMenu.Items.Add(new ButtonMenuItem((_, _) => BrowseProjectRenders())
-        { Text = "All project renders…", Enabled = thumbnailIds.Length > 0 });
         if (setupToggle is not null)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => setupToggle.PerformClick()) { Text = setupToggle.Text });
         imageMenu.Show(imageActions, new PointF(0, 0));
-    }
-
-    private void BrowseProjectRenders()
-    {
-        using var dialog = new Dialog
-        {
-            Title = "VisoLoom · Project renders",
-            ClientSize = new Size(460, 350),
-            MinimumSize = new Size(295, 230),
-            Resizable = true
-        };
-        var list = new ListBox { Width = 1 };
-        var entries = recent.Select(render =>
-        {
-            var result = render.Output.Metadata;
-            return (result.ResultId, result.CompletedAt, render.Capture.ViewName, IsCaptureTest: result.IsUnchangedReference);
-        }).Concat(fileRows.Select(row => (row.ResultId, row.CompletedAt, row.ViewName, row.IsCaptureTest)))
-            .OrderByDescending(entry => entry.CompletedAt).ToArray();
-        if (entries.Length == 0)
-            return;
-
-        const int pageSize = 50;
-        int pageCount = 1 + (entries.Length - 1) / pageSize;
-        int page = Math.Max(0, Array.FindIndex(entries, entry => entry.ResultId.ToString("N") == selectedKey)) / pageSize;
-        var previous = new Button { Text = "Previous" };
-        var next = new Button { Text = "Next" };
-        var pageLabel = VisoLoomPanel.CreateLabel("");
-        var show = new Button { Text = "Show render" };
-        var cancel = new Button { Text = "Cancel" };
-        var content = new DynamicLayout { Padding = 12, Spacing = new Size(6, 6) };
-        if (pageCount > 1)
-            content.AddRow(new TableLayout { Spacing = new Size(6, 0), Rows = { new TableRow(previous, new TableCell(pageLabel, true), next) } });
-        content.Add(list, xscale: true, yscale: true);
-        content.AddRow(new TableLayout { Spacing = new Size(6, 0), Rows = { new TableRow(null, cancel, show) } });
-        dialog.Content = content;
-        dialog.DefaultButton = show;
-        dialog.AbortButton = cancel;
-        string? selected = null;
-        dialog.Load += (_, _) => LoadPage();
-        previous.Click += (_, _) => { page--; LoadPage(); };
-        next.Click += (_, _) => { page++; LoadPage(); };
-        show.Click += (_, _) => { selected = list.SelectedKey; dialog.Close(); };
-        cancel.Click += (_, _) => dialog.Close();
-        dialog.ShowModal(this);
-        if (HasResult(selected))
-            SelectResult(selected!);
-
-        void LoadPage()
-        {
-            list.Items.Clear();
-            foreach (var entry in entries.Skip(page * pageSize).Take(pageSize))
-            {
-                string view = string.IsNullOrWhiteSpace(entry.ViewName) ? "Rhino view" : entry.ViewName;
-                string kind = entry.IsCaptureTest ? "Capture test · " : "";
-                list.Items.Add(new ListItem { Key = entry.ResultId.ToString("N"), Text = $"{kind}{view} · {entry.CompletedAt.ToLocalTime():g}" });
-            }
-            if (list.Items.Any(item => item.Key == selectedKey))
-                list.SelectedKey = selectedKey;
-            else
-                list.SelectedIndex = 0;
-            previous.Enabled = page > 0;
-            next.Enabled = page + 1 < pageCount;
-            pageLabel.Text = $"Page {page + 1} of {pageCount}";
-        }
     }
 
     private CompletedRender? SelectedRender => recent.FirstOrDefault(item => item.Output.Metadata.ResultId.ToString("N") == selectedKey);
@@ -455,7 +482,7 @@ internal sealed class PanelImages : Panel
         if (fileRow is not null && png is not null)
         {
             var digest = ContentDigest.Sha256(png);
-            var stored = RenderComparisonStore.Default.Find(fileRow.ResultId);
+            var stored = comparisons.Find(fileRow.ResultId);
             if (stored?.Frame == fileRow.Frame && stored.OutputSha256 == digest)
                 savedComparison = stored;
             else if (stored is null)
@@ -497,7 +524,7 @@ internal sealed class PanelImages : Panel
 
     private async Task RestoreComparisonAsync(ProjectRenderRow row, string digest)
     {
-        var record = await Task.Run(() => LocalHistory.FindComparison(row.ResultId)).ConfigureAwait(false);
+        var record = await Task.Run(() => LocalHistory.FindComparison(row.ResultId, comparisons)).ConfigureAwait(false);
         Application.Instance.AsyncInvoke(() =>
         {
             if (disposed || SelectedFileRow?.ResultId != row.ResultId || restoringComparisonDigest != digest)
@@ -521,7 +548,7 @@ internal sealed class PanelImages : Panel
             var processor = new RhinoImageProcessor();
             if (SelectedRender is { } item)
                 png = processor.CreateComparisonPreview(item.Capture.Png, item.Capture.Manifest.Frame, item.Output.Metadata.Plan.Final);
-            else if (savedComparison is { } comparison && RenderComparisonStore.Default.ReadSource(comparison) is { } source)
+            else if (savedComparison is { } comparison && comparisons.ReadSource(comparison) is { } source)
                 png = processor.CreateComparisonPreview(source, comparison.Capture, comparison.Frame);
             else
             {
@@ -654,7 +681,7 @@ internal sealed class PanelImages : Panel
             else if (SelectedFileRow is { } row && ReadProjectFile(row) is { } bytes)
             {
                 if (mode != ImageMode.Result && savedComparison is { } comparison &&
-                    RenderComparisonStore.Default.ReadSource(comparison) is { } original)
+                    comparisons.ReadSource(comparison) is { } original)
                 {
                     var snapshot = ComparisonSnapshot.Create(comparison, original, bytes, new RhinoImageProcessor());
                     ImageInspectionWindow.ShowComparison(this, snapshot, row.ViewName, startWithWipe: mode == ImageMode.Compare);

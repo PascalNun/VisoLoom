@@ -8,7 +8,7 @@ This plan records the next implementation sequence. The [Render specification](.
 
 ## First implementation pass
 
-The revised mockup covers the grouped provider picker, preview and render footer, comparison toolbar and expanded gallery. It models local startup with example statuses. The native plugin now saves verified comparison sources independently of rolling history and can reopen them from indexed results. It can also recover matching legacy sources when their capture history still exists. The project-relative render folder and relinking remain follow-up work. The dock layout and real automatic engine startup are covered by the next milestones.
+The revised mockup covers the grouped provider picker, preview and render footer, comparison toolbar and expanded gallery. It models local startup with example statuses. The native plugin now saves verified comparison sources independently of rolling history and can reopen them from indexed results. It can also recover matching legacy sources when their capture history still exists. The project-relative render folder and relinking remain follow-up work. The native panel now uses an anchored provider picker, an image toolbar and inline history. Installed local selections start the companion automatically. The worker checks macOS or Linux system pressure alongside its existing per-model budget. Windows GPU headroom remains part of the Windows runner work.
 
 ## Starting point
 

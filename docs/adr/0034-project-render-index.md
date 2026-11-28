@@ -14,4 +14,4 @@ When opening a result, verify its digest before offering its saved source. Verif
 
 ## Consequences
 
-The dock presents up to three recent thumbnails and opens a scrollable project list with pages of 50 records. PNGs are loaded only for recent thumbnails or a selected result. A missing or moved file retains its list entry and shows a clear message. Compare can reopen after a Rhino restart using the private archive. If the source is missing, the result remains available on its own. Cross-machine comparison requires access to both the saved result and the corresponding private archive.
+The dock presents up to three recent thumbnails and expands a bounded, scrollable thumbnail gallery of project renders. PNGs are loaded only for recent thumbnails or a selected result. A missing or moved file retains its list entry and shows a clear message. Compare can reopen after a Rhino restart using the private archive. If the source is missing, the result remains available on its own. Cross-machine comparison requires access to both the saved result and the corresponding private archive.
