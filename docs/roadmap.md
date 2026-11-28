@@ -2,6 +2,10 @@
 
 The local slice proves the scene and service boundary. The OpenAI editing adapter and native Settings are implemented, with a first real generation and PNG export completed; the Google, xAI and BFL adapters are wired for account-listed selection, and BFL renders through its documented FLUX 3 profiles (2026-11-25). Named Views, custom native display styles and two-point capture have initial Mac host evidence. UX and geometry preservation guide the next work; the phases are checkpoints, not recurring approval steps. See the [implementation review](development/phase-4-review.md) for remaining host and appearance checks.
 
+## Current implementation sequence
+
+The [render workflow plan](development/render-workflow-plan.md) brings the latest Rhino feedback into one sequence covering the model picker, image toolbar and recent-render gallery, durable source/result pairs, and automatic local engine startup with memory checks. It links to the separate fidelity, packaging, self-hosting and Library milestones. Use it for the current Render work and the sections below for the broader track history.
+
 ## Next: validate capture and everyday use
 
 Run the [Rhino acceptance checklist](development/plugin-smoke-test.md) on supported Apple Silicon and Windows hosts. Observe the first connection, view and resolution readouts, capture, source/result comparison, cancellation, reconnect and save. Test architectural sections, clipping, material inheritance and instance visibility. Measure pauses and memory at larger sizes. Fix confusing interactions and extraction gaps before adding more controls.

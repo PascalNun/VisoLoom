@@ -2,6 +2,8 @@
 
 Accepted design direction, 2026-11-27. This is the implementation target for the Rhino dock. The native implementation covers the setup layout, model and preset choices, result inspection, and paged project history. Docked operation on supported hosts remains part of acceptance.
 
+The [render workflow plan](../development/render-workflow-plan.md) records the November 28 follow-up for model selection, automatic local startup, the image toolbar, and durable comparison history. The sections below describe the baseline it builds on.
+
 ![Render panel with the grouped model picker open](render-panel-assets/model-picker.png)
 
 [Interactive mockup](render-panel-mockup.html) · [Settings design](settings-mockup.html). GitHub shows the HTML source. Download or clone the repository and open the mockup in a browser to try the controls. It uses authored façade-study images and simulates model choice, settings, preset editing, and rendering without a connection.
