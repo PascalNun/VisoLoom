@@ -58,6 +58,9 @@ internal sealed class PanelImages : Panel
     private Guid? failedInput;
     private Bitmap? bitmap;
     private Bitmap? comparisonSource;
+    private ComparisonRecord? savedComparison;
+    private string? restoringComparisonDigest;
+    private bool disposed;
 
     public PanelImages(Button? setupToggle = null)
     {
@@ -270,7 +273,7 @@ internal sealed class PanelImages : Panel
     {
         try
         {
-            using var decoded = new Bitmap(row.File);
+            using var decoded = new Bitmap(ProjectImagePath(row));
             double scale = Math.Min(60d / decoded.Width, 38d / decoded.Height);
             return new Bitmap(decoded, Math.Max(1, (int)Math.Round(decoded.Width * scale)),
                 Math.Max(1, (int)Math.Round(decoded.Height * scale)), ImageInterpolation.High);
@@ -431,13 +434,13 @@ internal sealed class PanelImages : Panel
             caption.Text = $"{(file.IsCaptureTest ? "Capture test" : "Result")} · {file.ViewName} · {FormatSize(file.Frame)}";
         else if (render is null)
             caption.Text = "";
-        string? path = render?.Saving.SavedPath ?? fileRow?.File;
+        string? path = render?.Saving.SavedPath ?? (fileRow is null ? null : ProjectImagePath(fileRow));
         provenance.Text = path is not null && fullDescription.Length > 0 ? fullDescription + "\n" + path : fullDescription;
         details.Visible = provenance.Text.Length > 0;
         // A file row names its file's own state; a missing file is information,
         // not a broken row.
         string summary = render is not null ? render.Saving.Summary : fileRow is { } row2
-            ? (png is not null ? "" : File.Exists(row2.File)
+            ? (png is not null ? "" : File.Exists(ProjectImagePath(row2))
                 ? "The saved file could not be read." : "The file could not be found. It may have been moved or deleted.")
             : "";
         if (summary is "Saved automatically." or "Saved to your chosen folder.") summary = "";
@@ -447,6 +450,20 @@ internal sealed class PanelImages : Panel
         bitmap = null;
         comparisonSource?.Dispose();
         comparisonSource = null;
+        savedComparison = null;
+        restoringComparisonDigest = null;
+        if (fileRow is not null && png is not null)
+        {
+            var digest = ContentDigest.Sha256(png);
+            var stored = RenderComparisonStore.Default.Find(fileRow.ResultId);
+            if (stored?.Frame == fileRow.Frame && stored.OutputSha256 == digest)
+                savedComparison = stored;
+            else if (stored is null)
+            {
+                restoringComparisonDigest = digest;
+                _ = RestoreComparisonAsync(fileRow, digest);
+            }
+        }
         if (png is not null && frame is { } size)
         {
             try
@@ -478,16 +495,40 @@ internal sealed class PanelImages : Panel
         UpdateImageMode();
     }
 
+    private async Task RestoreComparisonAsync(ProjectRenderRow row, string digest)
+    {
+        var record = await Task.Run(() => LocalHistory.FindComparison(row.ResultId)).ConfigureAwait(false);
+        Application.Instance.AsyncInvoke(() =>
+        {
+            if (disposed || SelectedFileRow?.ResultId != row.ResultId || restoringComparisonDigest != digest)
+                return;
+            restoringComparisonDigest = null;
+            if (record?.Frame == row.Frame && record.OutputSha256 == digest)
+                savedComparison = record;
+            UpdateImageMode();
+        });
+    }
+
     private bool LoadComparisonSource()
     {
         if (comparisonSource is not null)
             return true;
-        if (SelectedRender is not { } item || bitmap is null)
+        if (bitmap is null)
             return false;
         try
         {
-            var frame = item.Output.Metadata.Plan.Final;
-            var png = new RhinoImageProcessor().CreateComparisonPreview(item.Capture.Png, item.Capture.Manifest.Frame, frame);
+            byte[] png;
+            var processor = new RhinoImageProcessor();
+            if (SelectedRender is { } item)
+                png = processor.CreateComparisonPreview(item.Capture.Png, item.Capture.Manifest.Frame, item.Output.Metadata.Plan.Final);
+            else if (savedComparison is { } comparison && RenderComparisonStore.Default.ReadSource(comparison) is { } source)
+                png = processor.CreateComparisonPreview(source, comparison.Capture, comparison.Frame);
+            else
+            {
+                savedComparison = null;
+                SetNote("Source unavailable for this render.");
+                return false;
+            }
             using var stream = new MemoryStream(png, writable: false);
             comparisonSource = new Bitmap(stream);
             return true;
@@ -503,7 +544,7 @@ internal sealed class PanelImages : Panel
     private void UpdateImageMode()
     {
         bool reviewing = selectedKey == InputKey;
-        bool paired = SelectedRender is not null && bitmap is not null;
+        bool paired = (SelectedRender is not null || savedComparison is not null) && bitmap is not null;
         bool comparing = paired && mode == ImageMode.Compare;
         source.Checked = reviewing || mode == ImageMode.Source;
         result.Checked = !reviewing && mode == ImageMode.Result;
@@ -532,6 +573,17 @@ internal sealed class PanelImages : Panel
             };
             caption.Text = $"{kind} · {render.Capture.ViewName} · {FormatSize(frame)}";
         }
+        else if (SelectedFileRow is { } row && bitmap is not null)
+        {
+            string kind = mode switch
+            {
+                ImageMode.Source => "Source",
+                ImageMode.Compare => "Source and result",
+                _ => row.IsCaptureTest ? "Capture test" : "Result"
+            };
+            string availability = !paired && restoringComparisonDigest is null ? " · Source unavailable" : "";
+            caption.Text = $"{kind} · {row.ViewName} · {FormatSize(row.Frame)}{availability}";
+        }
         if (comparing)
             wipe.Invalidate();
     }
@@ -553,9 +605,10 @@ internal sealed class PanelImages : Panel
         if (row is null) return null;
         try
         {
-            if (File.Exists(row.File) && new FileInfo(row.File).Length <= 128L * 1024 * 1024)
+            string path = ProjectImagePath(row);
+            if (File.Exists(path) && new FileInfo(path).Length <= 128L * 1024 * 1024)
             {
-                byte[] bytes = File.ReadAllBytes(row.File);
+                byte[] bytes = File.ReadAllBytes(path);
                 if (PngHeader.ReadExport(bytes) == row.Frame)
                     return bytes;
             }
@@ -563,6 +616,9 @@ internal sealed class PanelImages : Panel
         catch (Exception) { }
         return null;
     }
+
+    private static string ProjectImagePath(ProjectRenderRow row) =>
+        File.Exists(row.File) ? row.File : row.AutomaticFile ?? row.File;
 
     private static string FormatSize(PixelSize size) => $"{size.Width:N0} × {size.Height:N0} px";
 
@@ -596,7 +652,16 @@ internal sealed class PanelImages : Panel
                     ImageInspectionWindow.ShowResult(this, item.Output.PngBytes, item.Output.Metadata.Plan.Final, $"{caption.Text}\n{item.Capture.DisplayStyle}");
             }
             else if (SelectedFileRow is { } row && ReadProjectFile(row) is { } bytes)
-                ImageInspectionWindow.ShowResult(this, bytes, row.Frame, $"{caption.Text}\n{row.DisplayStyle}\n{row.Model}");
+            {
+                if (mode != ImageMode.Result && savedComparison is { } comparison &&
+                    RenderComparisonStore.Default.ReadSource(comparison) is { } original)
+                {
+                    var snapshot = ComparisonSnapshot.Create(comparison, original, bytes, new RhinoImageProcessor());
+                    ImageInspectionWindow.ShowComparison(this, snapshot, row.ViewName, startWithWipe: mode == ImageMode.Compare);
+                }
+                else
+                    ImageInspectionWindow.ShowResult(this, bytes, row.Frame, $"{caption.Text}\n{row.DisplayStyle}\n{row.Model}");
+            }
         }
         catch (Exception) { SetNote("Rhino could not open this image for inspection."); }
     }
@@ -662,6 +727,7 @@ internal sealed class PanelImages : Panel
     {
         if (disposing)
         {
+            disposed = true;
             imageMenu.Dispose();
             image.Image = null;
             bitmap?.Dispose();

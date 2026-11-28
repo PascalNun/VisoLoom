@@ -6,7 +6,11 @@ A designer chooses a Rhino view, previews the exact image that will go to the se
 
 This plan records the next implementation sequence. The [Render specification](../ux/render-panel.md), [interactive mockup](../ux/render-panel-mockup.html), and [Settings design](../ux/settings-mockup.html) provide the detailed interaction and visual references.
 
-## What exists today
+## First implementation pass
+
+The revised mockup covers the grouped provider picker, preview and render footer, comparison toolbar and expanded gallery. It models local startup with example statuses. The native plugin now saves verified comparison sources independently of rolling history and can reopen them from indexed results. It can also recover matching legacy sources when their capture history still exists. The project-relative render folder and relinking remain follow-up work. The dock layout and real automatic engine startup are covered by the next milestones.
+
+## Starting point
 
 | Area | Current behavior |
 | --- | --- |

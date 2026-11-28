@@ -4,6 +4,10 @@ using VisoLoom.Protocol;
 
 namespace VisoLoom.Providers;
 
+public sealed record ComparisonRecord(Guid SceneId, Guid ResultId, DateTimeOffset CapturedAt,
+    PixelSize Capture, PixelSize Frame, PixelSize ModelCanvas, string SourceSha256, string OutputSha256,
+    bool IsUnchangedReference);
+
 // Owns the captured pair. The viewer must never fetch a new viewport image or
 // borrow bitmaps that a refreshed panel could dispose or replace underneath it.
 public sealed class ComparisonSnapshot
@@ -15,16 +19,16 @@ public sealed class ComparisonSnapshot
     public PixelSize Frame { get; }
     public PixelSize ModelCanvas { get; }
     public bool IsUnchangedReference { get; }
-    private ComparisonSnapshot(SceneManifest scene, byte[] source, ProviderResult output)
+    private ComparisonSnapshot(ComparisonRecord record, byte[] source, byte[] result)
     {
-        SceneId = scene.SceneId;
-        ResultId = output.Metadata.ResultId;
-        CapturedAt = scene.CapturedAt;
-        Frame = output.Metadata.Plan.Final;
-        ModelCanvas = output.Metadata.Plan.Native;
-        IsUnchangedReference = output.Metadata.IsUnchangedReference;
+        SceneId = record.SceneId;
+        ResultId = record.ResultId;
+        CapturedAt = record.CapturedAt;
+        Frame = record.Frame;
+        ModelCanvas = record.ModelCanvas;
+        IsUnchangedReference = record.IsUnchangedReference;
         this.source = source;
-        result = output.PngBytes;
+        this.result = result;
     }
     public Stream OpenSource() => new MemoryStream(source, writable: false);
     public Stream OpenResult() => new MemoryStream(result, writable: false);
@@ -46,33 +50,64 @@ public sealed class ComparisonSnapshot
         };
     }
 
-    public static ComparisonSnapshot Create(SceneManifest scene, byte[] reference, ProviderResult output, IImageProcessor? images = null)
+    public static ComparisonSnapshot Create(SceneManifest scene, byte[] reference, ProviderResult output, IImageProcessor? images = null) =>
+        Create(Describe(scene, reference, output), reference, output.PngBytes, images);
+
+    internal static ComparisonRecord Describe(SceneManifest scene, byte[] reference, ProviderResult output)
     {
-        const int maximumBytes = 67_108_864;
-        if (reference.Length > maximumBytes || output.PngBytes.Length > maximumBytes)
-            throw new ArgumentException("The comparison images exceed the inspection limit.");
-        // Clone before validation so the checked bytes are exactly those displayed.
-        byte[] source = reference.ToArray(), result = output.PngBytes.ToArray();
-        ResolutionPlanner.ValidateSize(scene.Frame);
-        var pass = scene.Passes.SingleOrDefault(p => p.Kind == PassKind.Reference && p.Status == PassStatus.Available);
-        var metadata = output.Metadata;
-        ResolutionPlanner.ValidateSize(metadata.Plan.Native);
-        ResolutionPlanner.ValidateSize(metadata.Plan.Final, ResolutionPlanner.ExportPixelLimit);
-        if (metadata.SceneId != scene.SceneId || metadata.ResultId == Guid.Empty || pass is null ||
-            metadata.SceneDigest != ContentDigest.Sha256(JsonSerializer.SerializeToUtf8Bytes(scene, WireJson.Options)) ||
-            metadata.Plan.Capture != scene.Frame ||
-            PngHeader.Read(source) != scene.Frame || PngHeader.ReadExport(result) != metadata.Plan.Final ||
-            pass.ByteCount != source.LongLength || pass.Sha256 != ContentDigest.Sha256(source) ||
-            metadata.OutputByteCount != result.LongLength || metadata.OutputSha256 != ContentDigest.Sha256(result))
-            throw new ArgumentException("The result and source do not belong to the same captured frame. No new capture was made.");
-        if (scene.Frame != metadata.Plan.Final)
+        var pass = scene.Passes?.SingleOrDefault(p => p.Kind == PassKind.Reference && p.Status == PassStatus.Available);
+        var result = output.Metadata;
+        if (result.SceneId != scene.SceneId || result.ResultId == Guid.Empty || result.Plan is null || pass is null ||
+            result.SceneDigest != ContentDigest.Sha256(JsonSerializer.SerializeToUtf8Bytes(scene, WireJson.Options)) ||
+            result.Plan.Capture != scene.Frame || pass.ByteCount != reference.LongLength ||
+            result.OutputByteCount != output.PngBytes.LongLength)
+            throw new ArgumentException("The result and source do not belong to the same captured frame.");
+        return new(scene.SceneId, result.ResultId, scene.CapturedAt, scene.Frame, result.Plan.Final,
+            result.Plan.Native, pass.Sha256!, result.OutputSha256, result.IsUnchangedReference);
+    }
+
+    public static ComparisonSnapshot Create(ComparisonRecord record, byte[] reference, byte[] output, IImageProcessor? images = null)
+    {
+        CheckSize(reference);
+        CheckSize(output);
+        byte[] source = reference.ToArray(), result = output.ToArray();
+        ValidateSource(record, source);
+        ValidateOutput(record, result);
+        if (record.Capture != record.Frame)
         {
             if (images is null)
                 throw new ArgumentException("The source must be fitted to the recorded export frame before comparison.");
-            source = images.NormalizeResult(source, SourcePlan(scene.Frame, metadata.Plan.Final));
-            if (source.Length > maximumBytes || PngHeader.ReadExport(source) != metadata.Plan.Final)
+            source = images.NormalizeResult(source, SourcePlan(record.Capture, record.Frame));
+            CheckSize(source);
+            if (PngHeader.ReadExport(source) != record.Frame)
                 throw new ArgumentException("The fitted comparison source has unexpected dimensions.");
         }
-        return new(scene, source, output with { PngBytes = result });
+        return new(record, source, result);
+    }
+
+    internal const int MaximumBytes = 67_108_864;
+
+    internal static void ValidateSource(ComparisonRecord record, byte[] source)
+    {
+        CheckSize(source);
+        ResolutionPlanner.ValidateSize(record.Capture);
+        if (record.SceneId == Guid.Empty || record.ResultId == Guid.Empty ||
+            PngHeader.Read(source) != record.Capture || ContentDigest.Sha256(source) != record.SourceSha256)
+            throw new ArgumentException("The source does not match the saved capture.");
+    }
+
+    internal static void ValidateOutput(ComparisonRecord record, byte[] output)
+    {
+        CheckSize(output);
+        ResolutionPlanner.ValidateSize(record.ModelCanvas);
+        ResolutionPlanner.ValidateSize(record.Frame, ResolutionPlanner.ExportPixelLimit);
+        if (PngHeader.ReadExport(output) != record.Frame || ContentDigest.Sha256(output) != record.OutputSha256)
+            throw new ArgumentException("The output does not match the saved render.");
+    }
+
+    private static void CheckSize(byte[] png)
+    {
+        if (png.Length > MaximumBytes)
+            throw new ArgumentException("The comparison images exceed the inspection limit.");
     }
 }

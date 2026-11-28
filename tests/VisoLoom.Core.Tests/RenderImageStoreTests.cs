@@ -162,10 +162,58 @@ public sealed class RenderImageStoreTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(real, "archive")));
     }
 
-    private static ProviderResult Output()
+    [Fact]
+    public async Task SavedComparisonReopensBothImagesAndChecksTheirIdentity()
     {
-        var scene = SceneFixture.Create(); byte[] png = SceneFixture.Png;
-        return new(png, new() { ResultId = Guid.NewGuid(), SceneId = scene.SceneId, SceneDigest = "fixture",
+        var scene = SceneFixture.Create();
+        var output = Output(scene);
+        string archive = Path.Combine(root, "archive");
+        var saved = new RenderImageStore(archive).Save(output);
+        string sources = Path.Combine(archive, "sources");
+        var store = new RenderComparisonStore(sources);
+        bool[] writes = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(() => store.TrySave(scene, SceneFixture.Png, output))));
+        Assert.All(writes, Assert.True);
+        Assert.Single(Directory.GetDirectories(sources));
+
+        var reopened = new RenderComparisonStore(sources);
+        var record = Assert.IsType<ComparisonRecord>(reopened.Find(output.Metadata.ResultId));
+        Assert.Null(reopened.Find(Guid.NewGuid()));
+        byte[] original = Assert.IsType<byte[]>(reopened.ReadSource(record));
+        byte[] result = File.ReadAllBytes(saved.AutomaticPath!);
+        var pair = ComparisonSnapshot.Create(record, original, result);
+        Assert.Equal(output.Metadata.ResultId, pair.ResultId);
+        Assert.Equal(SceneFixture.Png, original);
+        Assert.Throws<ArgumentException>(() => ComparisonSnapshot.Create(record, original, [.. result, 0]));
+        File.WriteAllBytes(Path.Combine(sources, record.ResultId.ToString("N"), "source.png"), [.. original, 0]);
+        Assert.Null(reopened.ReadSource(record));
+    }
+
+    [Fact]
+    public void RetainedHistoryRecoversOnlyTheMatchingCaptureAndRender()
+    {
+        var scene = SceneFixture.Create();
+        var output = Output(scene);
+        string history = Path.Combine(root, "history");
+        Directory.CreateDirectory(history);
+        File.WriteAllBytes(Path.Combine(history, "scene.json"), JsonSerializer.SerializeToUtf8Bytes(scene, WireJson.Options));
+        File.WriteAllBytes(Path.Combine(history, "result.json"), JsonSerializer.SerializeToUtf8Bytes(output.Metadata, WireJson.Options));
+        File.WriteAllBytes(Path.Combine(history, "reference.png"), SceneFixture.Png);
+        File.WriteAllBytes(Path.Combine(history, "result.png"), output.PngBytes);
+        var store = new RenderComparisonStore(Path.Combine(root, "sources"));
+
+        Assert.False(store.TryRecover(history, Guid.NewGuid()));
+        Assert.True(store.TryRecover(history, output.Metadata.ResultId));
+        Directory.Delete(history, recursive: true);
+        var record = Assert.IsType<ComparisonRecord>(store.Find(output.Metadata.ResultId));
+        Assert.Equal(SceneFixture.Png, store.ReadSource(record));
+    }
+
+    private static ProviderResult Output(SceneManifest? scene = null)
+    {
+        scene ??= SceneFixture.Create();
+        byte[] png = SceneFixture.Png;
+        return new(png, new() { ResultId = Guid.NewGuid(), SceneId = scene.SceneId, SceneDigest = ContentDigest.Sha256(JsonSerializer.SerializeToUtf8Bytes(scene, WireJson.Options)),
             ProviderId = "fixture", ModelId = "fixture", ModelVersion = "1", CompletedAt = DateTimeOffset.UtcNow,
             Plan = SceneFixture.Plan(scene.Frame), OutputSha256 = ContentDigest.Sha256(png), OutputByteCount = png.LongLength });
     }

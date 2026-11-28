@@ -951,7 +951,7 @@ internal sealed class CaptureCoordinator
                 : choice.ProviderId == "managed" && provider is LocalProviderClient local
                 ? await local.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : await provider.RenderAsync(captured.Manifest, assets, intent, plan, progress, ct).ConfigureAwait(false);
-            var saved = await Task.Run(() => SaveCompletedImage(directory, result, selectedOutputFolder), CancellationToken.None).ConfigureAwait(false);
+            var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, selectedOutputFolder), CancellationToken.None).ConfigureAwait(false);
             await OnUi(() =>
             {
                 RememberResult(captured, result, saved);
@@ -1041,7 +1041,7 @@ internal sealed class CaptureCoordinator
             using var provider = new LocalProviderClient(Endpoint, token, images: new RhinoImageProcessor());
             // RenderAsync uses the snapshot UUID and identical request bytes; changed capabilities conflict safely.
             var result = await provider.RenderAsync(captured.Manifest, new Dictionary<string, byte[]> { ["reference.png"] = captured.Png }, new RenderIntent { RequestedOutput = plan.Final }, plan, cancellationToken: ct).ConfigureAwait(false);
-            var saved = await Task.Run(() => SaveCompletedImage(directory, result, outputFolder)).ConfigureAwait(false);
+            var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, outputFolder)).ConfigureAwait(false);
             await OnUi(() =>
             {
                 RememberResult(captured, result, saved);
@@ -1110,7 +1110,8 @@ internal sealed class CaptureCoordinator
         if (saved.SavedPath is { Length: > 0 } path && result.Metadata.Plan.Final is { Width: > 0, Height: > 0 } frame)
             ProjectRenders = ProjectRenderIndex.Append(RhinoDoc.FromRuntimeSerialNumber(documentSerial),
                 new(result.Metadata.ResultId, path, ModelDisplay(result.Metadata), captured.ViewName, captured.DisplayStyle,
-                    frame.Width, frame.Height, result.Metadata.CompletedAt, result.Metadata.IsUnchangedReference),
+                    frame.Width, frame.Height, result.Metadata.CompletedAt, result.Metadata.IsUnchangedReference,
+                    saved.AutomaticPath),
                 ProjectRenders);
     }
 
@@ -1124,13 +1125,15 @@ internal sealed class CaptureCoordinator
         _ => metadata.ModelId
     };
 
-    private static ImageSaveReport SaveCompletedImage(string directory, ProviderResult result, string? folder)
+    private static ImageSaveReport SaveCompletedImage(string directory, CapturedScene capture, ProviderResult result, string? folder)
     {
         // Saving is never a reason to discard an accepted image or regenerate it.
         ImageSaveReport saved;
         try { saved = new RenderImageStore(RenderImageStore.DefaultFolder).Save(result, folder); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         { saved = new(null, null, ["The automatic image copy could not be saved. Use Save PNG… before closing Rhino."]); }
+        if (saved.SavedPath is not null && !RenderComparisonStore.Default.TrySave(capture.Manifest, capture.Png, result))
+            saved = saved with { Problems = [.. saved.Problems, "The source image could not be saved for later comparison."] };
         try { LocalHistory.SaveResult(directory, result); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { saved = saved with { Problems = saved.Problems.Concat(["Private result history could not be completed; the returned image remains available."]).ToArray() }; }
@@ -1198,6 +1201,23 @@ internal static class LocalHistory
 {
     private static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisoLoom", "history");
 
+    public static ComparisonRecord? FindComparison(Guid resultId)
+    {
+        var store = RenderComparisonStore.Default;
+        if (store.Find(resultId) is { } record)
+            return record;
+        try
+        {
+            if (Directory.Exists(Root))
+                foreach (string directory in Directory.EnumerateDirectories(Root)
+                    .Where(path => Guid.TryParseExact(Path.GetFileName(path), "N", out _)).Take(128))
+                    if (store.TryRecover(directory, resultId))
+                        return store.Find(resultId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
     public static string SaveCapture(CapturedScene capture, RenderIntent intent, ResolutionPlan plan, ProjectModelPin model,
         bool projectPinned, byte[] preparedReference)
     {
@@ -1207,7 +1227,8 @@ internal static class LocalHistory
             try
             {
                 if ((directory.Attributes & FileAttributes.ReparsePoint) == 0 &&
-                    new RenderImageStore(RenderImageStore.DefaultFolder).PreserveCompletedHistory(directory.FullName))
+                    new RenderImageStore(RenderImageStore.DefaultFolder).PreserveCompletedHistory(directory.FullName) &&
+                    RenderComparisonStore.Default.TryRecover(directory.FullName))
                     directory.Delete(true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // Cleanup cannot block a new capture.

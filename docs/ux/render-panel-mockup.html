@@ -19,6 +19,7 @@
       <button type="button" data-control="settings">Settings…</button>
     </header>
 
+    <div class="vr-viewport">
     <section id="vr-setup" class="vr-setup" aria-label="Render setup">
       <div class="vr-field">
         <label for="vr-view">View</label>
@@ -37,42 +38,22 @@
         <button type="button" data-control="edit-preset">Edit preset…</button>
         </div>
       </div>
-      <div class="vr-field">
+      <div class="vr-field vr-model-field">
         <span>Model</span>
         <button class="vr-model" type="button" data-control="models" aria-controls="vr-models" aria-expanded="false">
           <span><strong data-model-name></strong><small data-model-location></small></span><span aria-hidden="true">⌄</span>
         </button>
-      </div>
-      <div id="vr-models" class="vr-inset vr-models" hidden>
-        <section aria-labelledby="vr-this-computer">
-          <h3 id="vr-this-computer">This computer</h3>
-          <button class="vr-model-choice" type="button" data-model="flux3" aria-pressed="true"><span>FLUX 3 Image Klein</span><span class="vr-check" aria-hidden="true">✓</span></button>
-          <button class="vr-model-choice" type="button" data-model="flux2" aria-pressed="false"><span>FLUX.2 klein 4B</span><span class="vr-check" aria-hidden="true">✓</span></button>
-        </section>
-        <section aria-labelledby="vr-cloud">
-          <h3 id="vr-cloud">Cloud</h3>
-          <div class="vr-provider-group" role="group" aria-labelledby="vr-provider-0">
-            <small id="vr-provider-0">OpenAI</small>
-            <button class="vr-model-choice" type="button" data-model="sunburst" aria-pressed="false"><span>GPT Image 2.5 Sunburst</span><span class="vr-check" aria-hidden="true">✓</span></button>
-            <button class="vr-model-choice" type="button" data-model="sunburst26" aria-pressed="false"><span>GPT Image 2.6 Sunburst</span><span class="vr-check" aria-hidden="true">✓</span></button>
+        <div id="vr-models" class="vr-models" hidden>
+          <div class="vr-providers" aria-label="Where to render">
+            <button type="button" data-location="This computer">This computer</button>
+            <small>Cloud</small>
+            <button type="button" data-location="Cloud · OpenAI">OpenAI</button>
+            <button type="button" data-location="Cloud · Google">Google</button>
+            <button type="button" data-location="Cloud · xAI">xAI</button>
+            <button type="button" data-location="Cloud · Black Forest Labs">Black Forest Labs</button>
           </div>
-          <div class="vr-provider-group" role="group" aria-labelledby="vr-provider-1">
-            <small id="vr-provider-1">Google</small>
-            <button class="vr-model-choice" type="button" data-model="nano" aria-pressed="false"><span>Nano Banana 2.1</span><span class="vr-check" aria-hidden="true">✓</span></button>
-            <button class="vr-model-choice" type="button" data-model="nano2" aria-pressed="false"><span>Nano Banana 2 · Gemini 3.1 Flash Image</span><span class="vr-check" aria-hidden="true">✓</span></button>
-            <button class="vr-model-choice" type="button" data-model="nanolite" aria-pressed="false"><span>Nano Banana 2 Lite · Gemini 3.1 Flash Lite Image</span><span class="vr-check" aria-hidden="true">✓</span></button>
-          </div>
-          <div class="vr-provider-group" role="group" aria-labelledby="vr-provider-2">
-            <small id="vr-provider-2">xAI</small>
-            <button class="vr-model-choice" type="button" data-model="grok" aria-pressed="false"><span>Grok Imagine 2.0</span><span class="vr-check" aria-hidden="true">✓</span></button>
-            <button class="vr-model-choice" type="button" data-model="grok1" aria-pressed="false"><span>grok-imagine-image</span><span class="vr-check" aria-hidden="true">✓</span></button>
-          </div>
-          <div class="vr-provider-group" role="group" aria-labelledby="vr-provider-3">
-            <small id="vr-provider-3">Black Forest Labs</small>
-            <button class="vr-model-choice" type="button" data-model="bfl" aria-pressed="false"><span>FLUX 3 Image Klein</span><span class="vr-check" aria-hidden="true">✓</span></button>
-            <button class="vr-model-choice" type="button" data-model="bflFull" aria-pressed="false"><span>FLUX 3 Image</span><span class="vr-check" aria-hidden="true">✓</span></button>
-          </div>
-        </section>
+          <div class="vr-variants" aria-label="Models" data-variants></div>
+        </div>
       </div>
       <div class="vr-field" data-local>
         <label for="vr-steps">Sampling steps</label>
@@ -114,15 +95,6 @@
     </section>
 
     <section class="vr-preview" aria-label="Source and result">
-      <div class="vr-actions">
-        <button type="button" class="vr-primary" data-control="primary">Render view</button>
-        <button type="button" data-control="stop" hidden>Cancel</button>
-      </div>
-      <div class="vr-feedback" data-feedback hidden>
-        <small data-progress role="status"></small>
-        <progress aria-label="Render progress" data-meter hidden></progress>
-      </div>
-
       <div class="vr-preview-tools">
         <div class="vr-segments" role="group" aria-label="Preview">
           <button type="button" data-image="source" aria-pressed="false">Source</button>
@@ -142,23 +114,27 @@
       <label class="vr-comparison" data-comparison hidden>Source <input type="range" aria-label="Compare source and result" data-control="split" value="50"> Result</label>
       <small class="vr-caption" data-caption>Façade · 1,152 × 896 px · Saved</small>
       <div class="vr-recent">
-        <div class="vr-inspector-head"><strong>Recent renders</strong><button type="button" data-control="history">All project renders…</button></div>
-        <div class="vr-thumbnails">
-          <button type="button" data-recent="0" aria-label="Select façade render with edges" aria-pressed="true"><img src="render-panel-assets/facade-edges-thumb.webp" alt=""></button>
-          <button type="button" data-recent="1" aria-label="Select earlier façade render" aria-pressed="false"><img src="render-panel-assets/facade-thumb.webp" alt=""></button>
-          <button type="button" data-recent="2" aria-label="Select façade render with revised prompt" aria-pressed="false"><img src="render-panel-assets/facade-revised-thumb.webp" alt=""></button>
+        <div class="vr-inspector-head">
+          <button type="button" data-control="history" aria-expanded="false" aria-controls="vr-gallery">Recent renders ▾</button>
         </div>
+        <div class="vr-thumbnails" data-recent-strip></div>
+        <div id="vr-gallery" class="vr-history" aria-label="Project renders" hidden></div>
       </div>
     </section>
-
-    <dialog class="vr-text-dialog" data-history-dialog aria-labelledby="vr-history-title">
-      <div class="vr-inspector-head"><h3 id="vr-history-title">Project renders</h3><button type="button" data-control="close-history">Done</button></div>
-      <div class="vr-history" aria-label="Project render list">
-        <button type="button" data-recent="0"><img src="render-panel-assets/facade-edges-thumb.webp" alt=""><span>Façade<small>Rendered with edges</small></span></button>
-        <button type="button" data-recent="1"><img src="render-panel-assets/facade-thumb.webp" alt=""><span>Façade<small>Rendered</small></span></button>
-        <button type="button" data-recent="2"><img src="render-panel-assets/facade-revised-thumb.webp" alt=""><span>Façade<small>Rendered · Revised prompt</small></span></button>
+    </div>
+    <footer class="vr-footer">
+      <div class="vr-actions">
+        <button type="button" class="vr-primary" data-control="primary">Render view</button>
+        <button type="button" data-control="stop" hidden>Cancel</button>
       </div>
-    </dialog>
+      <div class="vr-feedback" data-feedback hidden>
+        <small data-progress role="status"></small>
+        <progress aria-label="Render progress" data-meter hidden></progress>
+      </div>
+
+    </footer>
+
+
     <dialog class="vr-text-dialog" data-preset-editor aria-labelledby="vr-preset-title">
       <div class="vr-preset-form">
         <div class="vr-inspector-head"><h3 id="vr-preset-title">Edit representation preset</h3><button type="button" data-control="new-preset">New preset</button></div>
@@ -224,21 +200,27 @@
   #visoloom-render-study strong { font-weight: 600; }
   #visoloom-render-study small { font-size: 11.5px; color: var(--vr-muted); }
   #visoloom-render-study .vr-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--vr-line); background: var(--vr-header); }
+  #visoloom-render-study .vr-viewport { max-height: min(750px, 72vh); overflow-y: auto; }
+  #visoloom-render-study .vr-footer { padding: 8px 12px; display: grid; gap: 5px; border-top: 1px solid var(--vr-line); background: var(--vr-header); }
   #visoloom-render-study .vr-setup, #visoloom-render-study .vr-preview { display: grid; min-width: 0; gap: 8px; padding: 10px 12px; }
   #visoloom-render-study .vr-field { display: grid; grid-template-columns: minmax(84px, .38fr) minmax(0, 1fr); align-items: center; gap: 6px 8px; }
   #visoloom-render-study .vr-field > select { width: 100%; }
   #visoloom-render-study .vr-model { display: flex; align-items: center; justify-content: space-between; gap: 5px; text-align: left; }
   #visoloom-render-study .vr-model strong, #visoloom-render-study .vr-model small { display: block; }
   #visoloom-render-study .vr-inset { display: grid; gap: 8px; margin-left: 2px; padding-left: 9px; border-inline-start: 2px solid var(--vr-line); }
-  #visoloom-render-study .vr-models section { display: grid; gap: 5px; }
-  #visoloom-render-study .vr-models section + section { border-top: 1px solid var(--vr-line); padding-top: 8px; }
+  #visoloom-render-study .vr-model-field { position: relative; }
+  #visoloom-render-study .vr-models { position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 1; display: grid;
+    grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 7px; background: var(--vr-panel);
+    border: 1px solid var(--vr-line); border-radius: 6px; box-shadow: 0 3px 12px #0002; }
+  #visoloom-render-study .vr-providers, #visoloom-render-study .vr-variants { display: grid; align-content: start; gap: 3px; min-width: 0; }
+  #visoloom-render-study .vr-providers button { text-align: left; background: transparent; border-color: transparent; }
+  #visoloom-render-study .vr-providers button[aria-pressed="true"] { background: var(--vr-selected); border-color: var(--vr-accent); }
+  #visoloom-render-study .vr-providers small { margin-top: 3px; padding: 5px 8px 0; border-top: 1px solid var(--vr-line); }
+  #visoloom-render-study .vr-variants { max-height: 218px; overflow-y: auto; padding-inline: 7px 1px; border-inline-start: 1px solid var(--vr-line); }
+  #visoloom-render-study .vr-model-choice { display: flex; justify-content: space-between; align-items: center; gap: 5px; min-height: 30px; text-align: start; }
+  #visoloom-render-study .vr-model-choice small { display: block; }
   #visoloom-render-study .vr-representation { display: flex; flex-wrap: wrap; gap: 5px; }
   #visoloom-render-study .vr-representation select { flex: 1 1 115px; }
-  #visoloom-render-study .vr-model-choice { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 41px; text-align: start; gap: 8px; }
-  #visoloom-render-study .vr-provider-group { min-width: 0; display: grid; gap: 4px; }
-  #visoloom-render-study .vr-provider-group + .vr-provider-group { margin-top: 5px; }
-  #visoloom-render-study .vr-provider-group > small { font-weight: 600; }
-  #visoloom-render-study .vr-model-choice { min-height: 32px; overflow-wrap: anywhere; }
   #visoloom-render-study .vr-settings-content section { margin-top: 12px; }
   #visoloom-render-study .vr-settings-content dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin: 5px 0 0; }
   #visoloom-render-study .vr-settings-content dd { margin: 0; color: var(--vr-muted); }
@@ -264,6 +246,14 @@
   #visoloom-render-study details[open] > summary { margin-bottom: 7px; }
   #visoloom-render-study .vr-preview { border-top: 1px solid var(--vr-line); }
   #visoloom-render-study .vr-actions { display: flex; gap: 5px; }
+  #visoloom-render-study .vr-actions button:first-child { flex: 1; min-height: 33px; }
+  #visoloom-render-study .vr-dock { container-type: inline-size; }
+  @container (max-width: 320px) {
+    #visoloom-render-study .vr-models { grid-template-columns: minmax(0, 1fr); }
+    #visoloom-render-study .vr-providers { display: flex; flex-wrap: wrap; }
+    #visoloom-render-study .vr-providers small { flex-basis: 100%; }
+    #visoloom-render-study .vr-variants { max-height: 142px; border-inline-start: 0; padding: 3px 0 0; border-top: 1px solid var(--vr-line); }
+  }
   #visoloom-render-study .vr-primary { flex: 1; min-height: 33px; background: var(--vr-primary); color: var(--vr-primary-text); font-weight: 600; }
   #visoloom-render-study .vr-feedback { display: grid; gap: 3px; }
   #visoloom-render-study progress { width: 100%; height: 8px; accent-color: var(--vr-accent); }
@@ -300,6 +290,12 @@
     flux3: { name: 'FLUX 3 Image Klein', location: 'This computer', steps: 16, maxSteps: 40 },
     flux2: { name: 'FLUX.2 klein 4B', location: 'This computer', steps: 4, maxSteps: 16 },
     sunburst: { name: 'GPT Image 2.5 Sunburst', location: 'Cloud · OpenAI' },
+    flare26: { name: 'GPT Image 2.6 Flare', location: 'Cloud · OpenAI' },
+    sunburstSnapshot: { name: 'GPT Image 2.5 Sunburst · 2026-09-08', location: 'Cloud · OpenAI' },
+    flare25: { name: 'GPT Image 2.5 Flare', location: 'Cloud · OpenAI' },
+    gpt2: { name: 'GPT Image 2', location: 'Cloud · OpenAI' },
+    gpt15: { name: 'GPT Image 1.5', location: 'Cloud · OpenAI' },
+    gptMini: { name: 'GPT Image 1 Mini', location: 'Cloud · OpenAI' },
     sunburst26: { name: 'GPT Image 2.6 Sunburst', location: 'Cloud · OpenAI' },
     nano: { name: 'Nano Banana 2.1', location: 'Cloud · Google' },
     nano2: { name: 'Nano Banana 2 · Gemini 3.1 Flash Image', location: 'Cloud · Google' },
@@ -314,7 +310,8 @@
   const images = [
     { source: 'render-panel-assets/facade-edges-source.webp', result: 'render-panel-assets/facade-edges-result.webp', label: 'Façade · Rendered with edges' },
     { source: 'render-panel-assets/facade-source.webp', result: 'render-panel-assets/facade-result.webp', label: 'Façade · Rendered' },
-    { source: 'render-panel-assets/facade-source.webp', result: 'render-panel-assets/facade-revised-result.webp', label: 'Façade · Rendered · Revised prompt' }
+    { source: 'render-panel-assets/facade-source.webp', result: 'render-panel-assets/facade-revised-result.webp', label: 'Façade · Revised prompt' },
+    { source: null, result: 'render-panel-assets/facade-result.webp', label: 'Façade · Earlier render' }
   ];
   const ui = {
     setup: pick('#vr-setup'), chooser: pick('#vr-models'), steps: pick('#vr-steps'),
@@ -335,14 +332,18 @@
   };
   const editor = pick('[data-preset-editor]');
   const settingsDialog = pick('[data-settings-dialog]');
-  const historyDialog = pick('[data-history-dialog]');
+  const localState = { flux2: 'Installed', flux3: 'Installed' };
+  let startup;
+  let pickerLocation = data[state.model].location;
+  const gallery = pick('#vr-gallery');
+  const panelBody = pick('.vr-viewport');
   let presetDraft;
   const presetName = pick('[data-preset-name]');
   const presetInstructions = pick('[data-preset-instructions]');
   const presetError = pick('[data-preset-error]');
   const promptDialog = pick('[data-prompt-dialog]');
   const selectedInstructions = () => personalPresets.get(ui.preset.value)?.instructions ?? instructions[ui.preset.value] ?? '';
-  let stage = 'ready';
+  let stage = 'initial';
   let size = 'viewport';
   let timer = null;
   let elapsed = 0;
@@ -355,7 +356,8 @@
   function chooseModel() {
     const model = data[state.model];
     pick('[data-model-name]').textContent = model.name;
-    pick('[data-model-location]').textContent = model.location;
+    pick('[data-model-location]').textContent = model.location +
+      (model.steps ? ' · ' + localState[state.model] : '');
     pick('[data-local]').hidden = !model.steps;
     ui.steps.replaceChildren();
     if (model.steps) {
@@ -369,7 +371,34 @@
     pick('[data-guidance-detail]').textContent = provider
       ? 'Sent to ' + provider + '. Layer and material names depend on your connection settings.'
       : 'Used on this computer.';
-    pressed('[data-model]', button => button.dataset.model === state.model);
+    updateVariants();
+  }
+
+  function updateVariants() {
+    const variants = pick('[data-variants]');
+    pressed('[data-location]', button => button.dataset.location === pickerLocation);
+    variants.replaceChildren();
+    for (const [id, model] of Object.entries(data)) {
+      if (model.location !== pickerLocation) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'vr-model-choice';
+      button.setAttribute('aria-pressed', String(id === state.model));
+      const label = document.createElement('span');
+      label.textContent = model.name;
+      if (model.steps) {
+        const status = document.createElement('small');
+        status.textContent = localState[id];
+        label.append(status);
+      }
+      const check = document.createElement('span');
+      check.className = 'vr-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.textContent = '✓';
+      button.append(label, check);
+      button.addEventListener('click', () => selectModel(id));
+      variants.append(button);
+    }
   }
 
   function selectedSize() {
@@ -392,8 +421,12 @@
     const dimensions = selectedSize();
     pick('[data-size-text]').textContent = dimensions ? dimensions[0].toLocaleString('en-US') + ' × ' + dimensions[1].toLocaleString('en-US') + ' px' : 'Enter a valid size';
     pressed('[data-size]', button => button.dataset.size === size);
-    control('primary').textContent = active ? 'Rendering…' : stage === 'ready' ? 'Render view' : 'Update preview';
-    control('primary').disabled = active || !dimensions;
+    const starting = local && localState[state.model] === 'Starting engine…';
+    const ready = stage === 'ready' && !starting;
+    control('primary').textContent = active ? 'Rendering…' : starting ? 'Starting engine…' :
+      ready ? 'Render view' : stage === 'initial' ? 'Preview view' : 'Update preview';
+    control('primary').classList.toggle('vr-primary', ready);
+    control('primary').disabled = active || starting || !dimensions;
     control('stop').hidden = !active;
     control('stop').textContent = local ? 'Cancel' : 'Stop waiting';
     ui.setup.querySelectorAll('button, select, input, textarea').forEach(item => item.disabled = active);
@@ -410,14 +443,17 @@
       ui.meter.removeAttribute('value');
     }
     const item = images[state.selected];
-    const compare = state.source === 'compare';
+    const compare = state.source === 'compare' && !!item.source;
+    pick('[data-image="source"]').disabled = !item.source;
+    control('compare').disabled = !item.source;
     const mode = compare ? 'result' : state.source;
     if (ui.main.getAttribute('src') !== item[mode]) ui.main.setAttribute('src', item[mode]);
     ui.main.alt = mode === 'source' ? 'Rhino façade capture' : 'Generated façade result';
     ui.layer.hidden = !compare;
     if (compare && ui.layer.getAttribute('src') !== item.source) ui.layer.setAttribute('src', item.source);
     ui.comparison.hidden = !compare;
-    ui.caption.textContent = item.label + ' · 1,152 × 896 px' + (mode === 'result' ? ' · Saved' : '');
+    ui.caption.textContent = item.label + ' · 1,152 × 896 px' +
+      (!item.source ? ' · Source unavailable for this render' : mode === 'result' ? ' · Saved' : '');
     pressed('[data-image]', button => button.dataset.image === state.source);
     pressed('[data-recent]', button => +button.dataset.recent === state.selected);
     control('compare').setAttribute('aria-pressed', String(compare));
@@ -429,17 +465,37 @@
     refresh();
   }
 
-  root.querySelectorAll('[data-model]').forEach(button => button.addEventListener('click', () => {
-    if (state.model !== button.dataset.model) {
-      state.model = button.dataset.model;
-      chooseModel();
-      invalidate();
-    }
+  function closePicker() {
     ui.chooser.hidden = true;
     control('models').setAttribute('aria-expanded', 'false');
     control('models').focus();
+  }
 
+  function selectModel(id, previewAfterStartup = false) {
+    if (state.model !== id) invalidate();
+    state.model = id;
+    if (data[id].steps && localState[id] !== 'Ready') {
+      clearTimeout(startup);
+      for (const key of Object.keys(localState)) localState[key] = 'Starting engine…';
+      startup = setTimeout(() => {
+        for (const key of Object.keys(localState)) localState[key] = 'Ready';
+        chooseModel();
+        if (previewAfterStartup && state.model === id) preparePreview();
+        else refresh();
+      }, 900);
+    }
+    chooseModel();
+    closePicker();
+    refresh();
+  }
+
+  root.querySelectorAll('[data-location]').forEach(button => button.addEventListener('click', () => {
+    pickerLocation = button.dataset.location;
+    updateVariants();
   }));
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !ui.chooser.hidden) closePicker();
+  });
   root.querySelectorAll('[data-size]').forEach(button => button.addEventListener('click', () => {
     if (size !== button.dataset.size) { size = button.dataset.size; invalidate(); }
   }));
@@ -448,16 +504,40 @@
     refresh();
 
   }));
-  root.querySelectorAll('[data-recent]').forEach(button => button.addEventListener('click', () => {
-    state.selected = +button.dataset.recent;
-    state.source = 'result';
-    if (historyDialog.open) historyDialog.close();
-    refresh();
+  function thumbnail(item, index, showLabel) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.recent = index;
+    button.setAttribute('aria-label', item.label);
+    const image = document.createElement('img');
+    image.src = item.result;
+    image.alt = '';
+    button.append(image);
+    if (showLabel) {
+      const caption = document.createElement('span');
+      caption.textContent = item.label;
+      button.append(caption);
+    }
+    button.addEventListener('click', () => {
+      state.selected = index;
+      state.source = 'result';
+      refresh();
+    });
+    return button;
+  }
 
-  }));
+  const strip = pick('[data-recent-strip]');
+  images.forEach((item, index) => {
+    if (index < 3) strip.append(thumbnail(item, index, false));
+    gallery.append(thumbnail(item, index, true));
+  });
   bind('setup', 'click', () => { state.setup = !state.setup; refresh(); });
-  bind('history', 'click', () => historyDialog.showModal());
-  bind('close-history', 'click', () => historyDialog.close());
+  bind('history', 'click', () => {
+    gallery.hidden = !gallery.hidden;
+    strip.hidden = !gallery.hidden;
+    control('history').setAttribute('aria-expanded', String(!gallery.hidden));
+    control('history').textContent = gallery.hidden ? 'Recent renders ▾' : 'Recent renders ▴';
+  });
   bind('settings', 'click', () => settingsDialog.showModal());
   bind('close-settings', 'click', () => settingsDialog.close());
   function loadPresetDraft(blank) {
@@ -538,15 +618,28 @@
   });
   bind('close-prompt', 'click', () => promptDialog.close());
   bind('models', 'click', () => {
-    ui.chooser.hidden = !ui.chooser.hidden;
-    control('models').setAttribute('aria-expanded', String(!ui.chooser.hidden));
+    if (!ui.chooser.hidden) { closePicker(); return; }
+    pickerLocation = data[state.model].location;
+    updateVariants();
+    ui.chooser.hidden = false;
+    control('models').setAttribute('aria-expanded', 'true');
   });
   for (const input of [ui.steps, ui.view, ui.preset, ui.prompt, control('width'), control('height')])
     input.addEventListener(input === ui.prompt ? 'input' : 'change', invalidate);
+  function preparePreview() {
+    stage = 'ready';
+    state.source = 'source';
+    state.selected = 0;
+    notice = 'Source ready.';
+    refresh();
+    panelBody.scrollTop += ui.frame.getBoundingClientRect().top - panelBody.getBoundingClientRect().top - 40;
+  }
+
   bind('primary', 'click', () => {
-    if (stage === 'stale') {
-      stage = 'ready'; state.source = 'source'; notice = 'Source ready.';
-      refresh(); return;
+    if (stage !== 'ready') {
+      if (data[state.model].steps && localState[state.model] !== 'Ready') selectModel(state.model, true);
+      else preparePreview();
+      return;
     }
     stage = 'running'; elapsed = 0;
     refresh();
