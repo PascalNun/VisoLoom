@@ -197,33 +197,32 @@ public static class PanelCheck
                 bool closedInitially = !picker.Options.Visible;
                 typeof(Button).GetMethod("OnClick", Private)!.Invoke(opener, [EventArgs.Empty]);
                 checks["opensBelowField"] = closedInitially && picker.Options.Visible && layout.Items[1].Control == picker.Options;
-                var grids = Field<List<GridView>>(picker, "lists");
-                var openAiList = grids[1];
-                var currentList = grids[2];
-                var bflList = grids[3];
-                var rows = Field<StackLayout>(picker, "rows");
-                var groups = rows.Items.Select(item => item.Control).OfType<StackLayout>().ToArray();
-                checks["providerHeadingsStayVisible"] = groups.Select(group => ((Label)group.Items[0].Control).Text)
-                    .SequenceEqual(["OpenAI", "Google", "Black Forest Labs"]);
-                checks["opensOnExactModel"] = currentList.SelectedRow == 0 && currentList.ToolTip.Contains("google-fixture-v1");
-                checks["longListStartsCompact"] = openAiList.DataStore.Cast<object>().Count() == 2 && openAiList.Height <= 48;
-                var more = groups[0].Children.OfType<LinkButton>().Single();
-                typeof(LinkButton).GetMethod("OnClick", Private)!.Invoke(more, [EventArgs.Empty]);
-                checks["fullListRemainsBounded"] = openAiList.DataStore.Cast<object>().Count() == 60 && openAiList.Height <= 140;
-                typeof(LinkButton).GetMethod("OnClick", Private)!.Invoke(more, [EventArgs.Empty]);
-                checks["collapseKeepsCurrentModel"] = openAiList.DataStore.Cast<object>().Count() == 2 &&
-                    currentList.SelectedRow == 0 && picked is null && picker.Options.Visible;
-                bflList.SelectedRow = 0;
-                checks["showsExactIdAndVersion"] = bflList.ToolTip.Contains("bfl-fixture") && bflList.ToolTip.Contains("Version · 2");
-                var row = bflList.DataStore.Cast<object>().Single();
-                typeof(Grid).GetMethod("OnCellClick", Private)!.Invoke(bflList,
-                    [new GridCellMouseEventArgs(bflList.Columns[0], 0, 0, row, MouseButtons.Primary,
-                        Keys.None, PointF.Empty, null, 1)]);
+                var list = Field<GridView>(picker, "list");
+                var options = list.DataStore.Cast<object>().ToArray();
+                string[] labels = options.Select(row => (string)row.GetType().GetProperty("Title")!.GetValue(row)!).ToArray();
+                checks["groupsShareOneList"] = labels[0] == "This computer" && labels[2] == "Cloud" && labels[3] == "OpenAI" &&
+                    labels[^4] == "Google" && labels[^2] == "Black Forest Labs";
+                checks["opensAtTopAndKeepsCompleteList"] = list.SelectedRow == -1 && options.Length == 68 && list.Height <= 301;
+                var marked = typeof(PanelChoicePicker).GetMethod("IsCurrent", Private)!;
+                checks["singleSavedChoiceMarked"] = options.Count(row => (bool)marked.Invoke(picker, [row])!) == 1 &&
+                    (bool)marked.Invoke(picker, [options[^3]])!;
+                ClickRow(2);
+                checks["sectionHeadingDoesNotSelect"] = picked is null && picker.Options.Visible;
+                ClickRow(options.Length - 1);
                 checks["selectsExactModelAndCloses"] = picked == bfl.Key && !picker.Options.Visible;
+
+                void ClickRow(int index) => typeof(Grid).GetMethod("OnCellClick", Private)!.Invoke(list,
+                    [new GridCellMouseEventArgs(list.Columns[0], index, 0, options[index], MouseButtons.Primary,
+                        Keys.None, PointF.Empty, null, 1)]);
 
                 var document = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Open a Rhino document first.");
                 using var panel = new VisoLoomPanel(document, CaptureCoordinator.ForDocument(document.RuntimeSerialNumber), false);
                 var action = Field<Button>(panel, "primary");
+                var footer = Field<Panel>(panel, "footer");
+                var scroll = Field<Scrollable>(panel, "scroll");
+                var images = Field<PanelImages>(panel, "images");
+                checks["footerOutsideScroll"] = footer.Children.Contains(action) && footer.Children.Contains(images.Toolbar) &&
+                    !scroll.Children.Contains(action) && !scroll.Children.Contains(images.Toolbar);
                 var surface = Field<Panel>(panel, "actionSurface");
                 var style = typeof(VisoLoomPanel).GetMethod("UpdatePrimaryAppearance", Private)!;
                 var mouse = new MouseEventArgs(MouseButtons.None, Keys.None, PointF.Empty, null, 0);

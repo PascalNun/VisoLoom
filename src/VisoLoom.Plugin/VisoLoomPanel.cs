@@ -84,6 +84,7 @@ public sealed class VisoLoomPanel : Panel
     private bool primaryFocused;
     private bool renderReady;
     private readonly Scrollable scroll;
+    private readonly Panel footer;
     private readonly Button cancel = new()
     {
         Text = "Cancel",
@@ -178,18 +179,25 @@ public sealed class VisoLoomPanel : Panel
             Spacing = new Size(5, 0),
             Rows = { new TableRow(new TableCell(actionSurface, true), cancel) }
         };
-        feedback = SettingsLayout.Stack(status, renderBar, livePreview, reconnect);
+        feedback = SettingsLayout.Stack(status, renderBar, reconnect);
         feedback.Spacing = 3;
         layout.AddRow(new Panel
         {
             Padding = new Padding(0, 6, 0, 0),
-            Content = SettingsLayout.Stack(disclosure, actions, feedback, images)
+            Content = SettingsLayout.Stack(livePreview, images)
         });
+        footer = new Panel
+        {
+            Padding = new Padding(12, 7, 12, 7),
+            Content = SettingsLayout.Stack(feedback, disclosure, actions, images.Toolbar)
+        };
         scroll = new Scrollable { Content = layout, Border = BorderType.None, ExpandContentWidth = true };
         var shell = new DynamicLayout();
         shell.AddRow(header);
         shell.AddRow(SettingsLayout.Rule());
         shell.Add(scroll, xscale: true, yscale: true);
+        shell.AddRow(SettingsLayout.Rule());
+        shell.AddRow(footer);
         Content = shell;
         SizeChanged += (_, _) =>
         {
@@ -320,7 +328,10 @@ public sealed class VisoLoomPanel : Panel
             {
                 model.Dismiss();
                 preset.Dismiss();
+                RevealImage();
             }
+            else
+                scroll.ScrollPosition = Point.Empty;
         };
         preset.ChoiceSelected += id =>
         {
@@ -396,6 +407,7 @@ public sealed class VisoLoomPanel : Panel
         cancel.Click += (_, _) => session.Cancel();
         session.Changed += SessionChanged;
         images.SelectionChanged += (_, _) => RefreshView();
+        images.ImagePresented += (_, _) => RevealImage();
         foreach (var menu in new[] { sourceView, samplingSteps })
         {
             // Polling a native layout while its menu is open can dismiss the menu.
@@ -677,7 +689,7 @@ public sealed class VisoLoomPanel : Panel
             status.Text = session.Status.TrimEnd('…') + " · " +
                 Math.Max(0, (int)(DateTime.UtcNow - started).TotalSeconds) + " s…";
         DrawLivePreview(live?.PreviewPath);
-        feedback.Visible = status.Visible || renderBar.Visible || livePreview.Visible || reconnect.Visible;
+        feedback.Visible = status.Visible || renderBar.Visible || reconnect.Visible;
     }
 
     private void DrawLivePreview(string? path)
@@ -945,6 +957,20 @@ public sealed class VisoLoomPanel : Panel
         primary.Text = session.PreviewPng is null ? "Preview view" : "Update preview";
         status.Text = message;
         status.Visible = feedback.Visible = true;
+    }
+
+    private void RevealImage()
+    {
+        Application.Instance.AsyncInvoke(() =>
+        {
+            if (!loaded || !images.Visible) return;
+            int top = (int)Math.Round(scroll.Content.PointFromScreen(images.PointToScreen(PointF.Empty)).Y);
+            var viewport = scroll.VisibleRect;
+            if (top >= viewport.Top && top + Math.Min(images.Height, 120) <= viewport.Bottom)
+                return;
+            int maximum = Math.Max(0, scroll.ScrollSize.Height - viewport.Height);
+            scroll.ScrollPosition = new Point(0, Math.Clamp(top - 6, 0, maximum));
+        });
     }
 
     private void UpdatePrimaryAppearance()

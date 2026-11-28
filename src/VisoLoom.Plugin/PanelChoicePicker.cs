@@ -9,12 +9,13 @@ internal sealed record PanelChoice(string Key, string Section, string Name, stri
 internal sealed class PanelChoicePicker : StackLayout
 {
     private const int RowHeight = 23;
-    private const int CondensedProviderRows = 2;
-    private readonly Button opener = new() { Width = 1 };
-    private readonly WrappingLabel destination = VisoLoomPanel.CreateLabel("");
+    private const int VisibleRows = 13;
+    private sealed record ChoiceRow(string Title, PanelChoice? Choice = null, bool Section = false);
+    private readonly Button opener = new() { Width = 1, Cursor = Cursors.Pointer };
+    private readonly WrappingLabel destination = SettingsLayout.Secondary("");
     private readonly StackLayout rows = SettingsLayout.Stack();
-    private readonly List<GridView> lists = [];
     private readonly Panel options;
+    private GridView? list;
     private IReadOnlyList<PanelChoice> choices = [];
     private PanelChoice? selection;
 
@@ -26,35 +27,27 @@ internal sealed class PanelChoicePicker : StackLayout
         rows.Spacing = 4;
         options = SettingsLayout.Inset(rows);
         options.Visible = false;
-        opener.Cursor = Cursors.Pointer;
         Items.Add(opener);
         Items.Add(destination);
         opener.Click += (_, _) =>
         {
-            if (options.Visible)
-            {
-                Dismiss();
-                return;
-            }
-
-            PopulateRows();
-            options.Visible = true;
-            Opened?.Invoke();
-            var active = lists.FirstOrDefault(list => list.SelectedRow >= 0) ?? lists.FirstOrDefault();
-            if (active is not null)
-                Application.Instance.AsyncInvoke(() =>
-                {
-                    if (options.Visible && lists.Contains(active))
-                        active.Focus();
-                });
+            if (options.Visible) Dismiss();
+            else Open();
         };
         opener.KeyDown += (_, e) =>
         {
-            if (e.Key == Keys.Escape && options.Visible)
+            if (e.Key == Keys.Down)
             {
-                Dismiss();
+                if (!options.Visible) Open();
+                if (list is { } grid && grid.DataStore is ChoiceRow[] items)
+                {
+                    grid.Focus();
+                    Move(grid, items, 1);
+                }
                 e.Handled = true;
             }
+            else
+                HandleEscape(e);
         };
     }
 
@@ -63,99 +56,76 @@ internal sealed class PanelChoicePicker : StackLayout
     public event Action? Opened;
     public void Dismiss() => options.Visible = false;
 
+    private void Open()
+    {
+        PopulateRows();
+        options.Visible = true;
+        opener.Focus();
+        Opened?.Invoke();
+    }
+
     public void Update(IReadOnlyList<PanelChoice> next, PanelChoice current)
     {
         if (selection == current && choices.SequenceEqual(next))
             return;
         selection = current;
         choices = next;
-        opener.Text = current.Name + " ▾";
-        opener.ToolTip = ChoiceDetails(current);
+        UpdateOpener();
         destination.Text = current.Status.Length == 0 ? current.Destination : $"{current.Destination} · {current.Status}";
         destination.Visible = destination.Text.Length != 0;
-        SettingsLayout.ConnectionStatus(destination, confirmed: false);
 
         if (options.Visible)
             PopulateRows();
+    }
+
+    private void UpdateOpener()
+    {
+        opener.Text = selection?.Name + "  ▾";
+        opener.ToolTip = selection is { } choice ? ChoiceDetails(choice) : null;
     }
 
     private void PopulateRows()
     {
         var old = rows.Items.Select(item => item.Control).ToArray();
         rows.Items.Clear();
-        lists.Clear();
         foreach (var control in old)
             control.Dispose();
 
-        foreach (var section in choices.GroupBy(choice => choice.Section))
+        var items = new List<ChoiceRow>();
+        foreach (var section in choices.Where(choice => choice.Section != "Diagnostics").GroupBy(choice => choice.Section))
         {
-            if (rows.Items.Count > 0)
-                rows.Items.Add(SettingsLayout.Rule());
-            if (section.Key == "Diagnostics")
+            items.Add(new(section.Key, Section: true));
+            foreach (var provider in section.GroupBy(choice => choice.Subgroup))
             {
-                rows.Items.Add(new Expander { Header = section.Key, Expanded = false, Content = ChoiceRows(section.ToArray(), 1) });
-                continue;
+                if (provider.Key.Length > 0) items.Add(new(provider.Key));
+                items.AddRange(provider.Select(Choice));
             }
-
-            rows.Items.Add(VisoLoomPanel.CreateLabel(section.Key, bold: true));
-            if (section.Key == "Cloud")
-            {
-                foreach (var provider in section.GroupBy(choice => choice.Subgroup))
-                    rows.Items.Add(ProviderChoices(provider.Key, provider.ToArray()));
-            }
-            else
-            {
-                var grid = ChoiceRows(section.ToArray(), section.Key == "Built-in presets" ? 7 : 4);
-                lists.Add(grid);
-                rows.Items.Add(grid);
-            }
+        }
+        list = ChoiceRows(items.ToArray(), VisibleRows);
+        rows.Items.Add(list);
+        var diagnostics = choices.Where(choice => choice.Section == "Diagnostics").Select(Choice).ToArray();
+        if (diagnostics.Length > 0)
+        {
+            rows.Items.Add(SettingsLayout.Rule());
+            rows.Items.Add(new Expander { Header = "Diagnostics", Expanded = false, Content = ChoiceRows(diagnostics, 1) });
         }
     }
 
-    private Control ProviderChoices(string provider, PanelChoice[] all)
-    {
-        // Keep the provider and its current choice visible when a large
-        // account catalogue is condensed. The full list scrolls under it.
-        PanelChoice[] shortList = all.Take(CondensedProviderRows).ToArray();
-        if (all.Length > CondensedProviderRows && all.FirstOrDefault(IsCurrent) is { } selected && !shortList.Contains(selected))
-            shortList[^1] = selected;
+    private static ChoiceRow Choice(PanelChoice entry) =>
+        new(entry.Status.Length > 0 ? $"{entry.Name} · {entry.Status}" : entry.Name, entry);
 
-        var grid = ChoiceRows(shortList, CondensedProviderRows);
-        lists.Add(grid);
-        var group = SettingsLayout.Stack(new Label { Text = provider, Font = SystemFonts.Bold() }, grid);
-        group.Spacing = 2;
-        if (all.Length <= CondensedProviderRows)
-            return group;
-
-        bool expanded = false;
-        var more = new LinkButton { Text = $"Show all {all.Length} models", Cursor = Cursors.Pointer };
-        more.ToolTip = $"Show all models from {provider}";
-        more.Click += (_, _) =>
-        {
-            expanded = !expanded;
-            SetRows(grid, expanded ? all : shortList, expanded ? 6 : CondensedProviderRows);
-            more.Text = expanded ? "Show fewer models" : $"Show all {all.Length} models";
-        };
-        more.KeyDown += (_, e) => HandleEscape(e);
-        group.Items.Add(SettingsLayout.Actions(more));
-        return group;
-    }
-
-    private GridView ChoiceRows(PanelChoice[] choices, int visibleRows)
+    private GridView ChoiceRows(ChoiceRow[] items, int visibleRows)
     {
         var grid = new GridView
         {
-            ShowHeader = false,
-            Border = BorderType.None,
-            GridLines = GridLines.None,
-            RowHeight = RowHeight,
-            Width = 1
+            ShowHeader = false, Border = BorderType.None, GridLines = GridLines.None,
+            RowHeight = RowHeight, Width = 1, Height = Math.Min(items.Length, visibleRows) * RowHeight + 2,
+            DataStore = items, BackgroundColor = SystemColors.Control
         };
         grid.Columns.Add(new GridColumn
         {
             Expand = true,
-            DataCell = new TextBoxCell { Binding = Binding.Property<PanelChoice, string>(row =>
-                row.Status.Length > 0 ? $"{row.Name} · {row.Status}" : row.Name) }
+            DataCell = new TextBoxCell { Binding = Binding.Property<ChoiceRow, string>(row => row.Title) }
         });
         grid.Columns.Add(new GridColumn
         {
@@ -163,91 +133,95 @@ internal sealed class PanelChoicePicker : StackLayout
             DataCell = new TextBoxCell
             {
                 TextAlignment = TextAlignment.Center,
-                Binding = Binding.Property<PanelChoice, string>(row => IsCurrent(row) ? "✓" : "")
+                Binding = Binding.Property<ChoiceRow, string>(row => IsCurrent(row) ? "✓" : "")
             }
         });
-        int hoveredRow = -1;
+        int hovered = -1;
         grid.CellFormatting += (_, e) =>
         {
-            if (e.Item is not PanelChoice row)
+            if (e.Item is not ChoiceRow row)
                 return;
-            bool selected = IsCurrent(row);
-            if (selected)
-                e.Font = SystemFonts.Bold();
-            if (selected || e.Row == hoveredRow)
-            {
-                e.ForegroundColor = SystemColors.ControlText;
-                e.BackgroundColor = Color.Blend(SystemColors.ControlBackground, SystemColors.Highlight,
-                    e.Row == hoveredRow ? 0.26f : 0.17f);
-            }
+            // The saved choice uses a persistent tint. Leave active keyboard
+            // selection colors to the host, which draws its own focus highlight.
+            if (e.Row == grid.SelectedRow && grid.HasFocus)
+                return;
+            bool marked = IsCurrent(row);
+            var surface = SystemColors.Control;
+            if (row.Choice is null || marked) e.Font = SystemFonts.Bold();
+            e.ForegroundColor = SystemColors.ControlText;
+            e.BackgroundColor = marked ? Color.Blend(surface, SystemColors.Highlight, 0.19f)
+                : e.Row == hovered ? Color.Blend(surface, SystemColors.Highlight, 0.10f)
+                : row.Section ? Color.Blend(surface, SystemColors.ControlText, 0.06f) : surface;
         };
-        grid.MouseMove += (_, e) => Hover(grid.GetCellAt(e.Location));
-        grid.MouseLeave += (_, _) => Hover(null);
-        grid.SelectionChanged += (_, _) =>
+        grid.MouseMove += (_, e) =>
         {
-            if (hoveredRow < 0)
-                UpdateTooltip(grid, grid.SelectedItem as PanelChoice);
+            var cell = grid.GetCellAt(e.Location);
+            Hover(cell?.Item is ChoiceRow { Choice: not null } ? cell.RowIndex : -1);
         };
-        SetRows(grid, choices, visibleRows);
+        grid.MouseLeave += (_, _) => Hover(-1);
         grid.CellClick += (_, e) =>
         {
-            if ((e.Buttons & MouseButtons.Primary) != 0)
-                Choose(e.Item);
+            if ((e.Buttons & MouseButtons.Primary) == 0)
+                return;
+            if (e.Item is ChoiceRow { Choice: { } choice })
+                Choose(choice);
+            else
+                grid.SelectedRow = -1;
         };
         grid.KeyDown += (_, e) =>
         {
-            if (e.Key == Keys.Enter)
+            if (e.Key is Keys.Up or Keys.Down)
             {
-                Choose(grid.SelectedItem);
+                Move(grid, items, e.Key == Keys.Down ? 1 : -1);
                 e.Handled = true;
             }
-            else
-                HandleEscape(e);
+            else if (e.Key is Keys.Enter or Keys.Space && grid.SelectedItem is ChoiceRow { Choice: { } choice })
+            {
+                Choose(choice);
+                e.Handled = true;
+            }
+            else HandleEscape(e);
         };
         return grid;
 
-        void Hover(GridCell? cell)
+        void Hover(int next)
         {
-            int next = cell?.RowIndex ?? -1;
-            if (hoveredRow == next)
-                return;
-            int previous = hoveredRow;
-            hoveredRow = next;
-            int count = (grid.DataStore as PanelChoice[])?.Length ?? 0;
-            if (previous >= 0 && previous < count) grid.ReloadData(previous);
-            if (next >= 0 && next < count) grid.ReloadData(next);
+            if (hovered == next) return;
+            int previous = hovered;
+            hovered = next;
+            if (previous >= 0) grid.ReloadData(previous);
+            if (next >= 0) grid.ReloadData(next);
             grid.Cursor = next >= 0 ? Cursors.Pointer : Cursors.Default;
-            UpdateTooltip(grid, next >= 0 ? cell?.Item as PanelChoice : grid.SelectedItem as PanelChoice);
+            grid.ToolTip = next >= 0 && items[next].Choice is { } choice ? ChoiceDetails(choice) : null;
         }
     }
 
-    private void SetRows(GridView grid, PanelChoice[] items, int visibleRows)
+    private static void Move(GridView grid, ChoiceRow[] items, int step)
     {
-        grid.Height = Math.Min(items.Length, visibleRows) * RowHeight + 2;
-        grid.DataStore = items;
-        int index = Array.FindIndex(items, IsCurrent);
-        grid.SelectedRow = index;
-        UpdateTooltip(grid, index < 0 ? null : items[index]);
+        int row = grid.SelectedRow < 0 && step < 0 ? items.Length : grid.SelectedRow;
+        for (int index = row + step; (uint)index < (uint)items.Length; index += step)
+        {
+            if (items[index].Choice is not { } choice) continue;
+            grid.SelectedRow = index;
+            grid.ToolTip = ChoiceDetails(choice);
+            grid.ScrollToRow(index);
+            break;
+        }
     }
 
-    private static void UpdateTooltip(GridView grid, PanelChoice? choice) =>
-        grid.ToolTip = choice is null ? null : ChoiceDetails(choice);
-
-    private bool IsCurrent(PanelChoice choice) => choice.Key == selection?.Key;
+    private bool IsCurrent(ChoiceRow row) => row.Choice is { } choice && choice.Key == selection?.Key;
 
     private void HandleEscape(KeyEventArgs e)
     {
-        if (e.Key != Keys.Escape)
-            return;
+        if (e.Key != Keys.Escape || !options.Visible) return;
         Dismiss();
         opener.Focus();
         e.Handled = true;
     }
 
-    private void Choose(object? candidate)
+    private void Choose(PanelChoice choice)
     {
-        if (!Enabled || !options.Visible || candidate is not PanelChoice choice ||
-            !choices.Any(available => available.Key == choice.Key))
+        if (!Enabled || !options.Visible || !choices.Any(available => available.Key == choice.Key))
             return;
         Dismiss();
         ChoiceSelected?.Invoke(choice.Key);

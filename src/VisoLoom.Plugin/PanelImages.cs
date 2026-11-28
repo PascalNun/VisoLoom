@@ -38,7 +38,11 @@ internal sealed class PanelImages : Panel
         ToolTip = "Move the divider between source and result" };
     private readonly Button save = new() { Text = "Save PNG…" };
     private readonly StackLayout actions;
-    private readonly StackLayout inspection;
+    private readonly Button imageActions = new() { Text = "More…", ToolTip = "Image actions and project history" };
+    private readonly ContextMenu imageMenu = new();
+    private readonly Button? setupToggle;
+    private bool canCompare;
+    private bool canOpen;
     private readonly Panel frameSurface;
     private readonly Panel recentRule = SettingsLayout.Rule();
     private readonly TableLayout dividerRow;
@@ -58,10 +62,13 @@ internal sealed class PanelImages : Panel
     public PanelImages(Button? setupToggle = null)
     {
         var layout = new DynamicLayout { Spacing = new Size(0, 5) };
+        this.setupToggle = setupToggle;
         var modes = SettingsLayout.Actions(source, result);
-        inspection = setupToggle is null ? SettingsLayout.Actions(compare, open) : SettingsLayout.Actions(setupToggle, compare, open);
+        var inspection = SettingsLayout.Actions(compare, open, imageActions);
         actions = SettingsLayout.Row(modes, inspection);
-        layout.AddRow(actions);
+        actions.Visible = false;
+        imageActions.Click += (_, _) => ShowImageActions();
+        if (setupToggle is null) layout.AddRow(actions);
         frameSurface = new Panel
         {
             Padding = 1, BackgroundColor = SettingsLayout.DividerColor,
@@ -115,14 +122,19 @@ internal sealed class PanelImages : Panel
         save.Click += (_, _) => Save();
     }
 
+    public Control Toolbar => actions;
     public event EventHandler? SelectionChanged;
+    public event EventHandler? ImagePresented;
     public int ChoiceCount => thumbnailIds.Length + (input is null ? 0 : 1);
     public bool IsShowingInput => selectedKey == InputKey && bitmap is not null;
     public bool InputFailed => input is not null && input.Id == failedInput;
     public void SelectInput()
     {
         if (input is not null)
+        {
             SetSelection(InputKey, notify: true);
+            ImagePresented?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void SetPrimaryReviewsInput(bool value)
@@ -134,9 +146,7 @@ internal sealed class PanelImages : Panel
     public void SetPanelWidth(int width)
     {
         panelWidth = width;
-        var orientation = width < 390 ? Orientation.Vertical : Orientation.Horizontal;
-        if (actions.Orientation != orientation) actions.Orientation = orientation;
-        inspection.HorizontalContentAlignment = HorizontalAlignment.Left;
+        UpdateToolbar();
         var headingOrientation = width < 300 ? Orientation.Vertical : Orientation.Horizontal;
         if (recentHeading.Orientation != headingOrientation) recentHeading.Orientation = headingOrientation;
         if (imageFooter.Orientation != headingOrientation) imageFooter.Orientation = headingOrientation;
@@ -158,15 +168,21 @@ internal sealed class PanelImages : Panel
         string? key = newResult && newest is { } id ? id.ToString("N") : newInput ? InputKey : selectedKey;
         if ((key != InputKey || input is null) && !HasResult(key))
             key = FirstResultKey() ?? (input is null ? null : InputKey);
-        Visible = ChoiceCount > 0;
+        actions.Visible = Visible = ChoiceCount > 0;
         SetSelection(key, notify: false);
+        if (newInput || newResult)
+            ImagePresented?.Invoke(this, EventArgs.Empty);
     }
 
     private string? FirstResultKey() => thumbnailIds.Length == 0 ? null : thumbnailIds[0].ToString("N");
 
     private bool HasResult(string? key) => Guid.TryParseExact(key, "N", out var id) && Array.IndexOf(thumbnailIds, id) >= 0;
 
-    private void SelectResult(string key) => SetSelection(key, notify: true);
+    private void SelectResult(string key)
+    {
+        SetSelection(key, notify: true);
+        ImagePresented?.Invoke(this, EventArgs.Empty);
+    }
 
     private void SetSelection(string? key, bool notify)
     {
@@ -212,6 +228,7 @@ internal sealed class PanelImages : Panel
         mode = next;
         UpdateImageMode();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
+        ImagePresented?.Invoke(this, EventArgs.Empty);
     }
 
     private void UpdateThumbnails()
@@ -292,6 +309,31 @@ internal sealed class PanelImages : Panel
 
     private void UpdatePreparedInputVisibility() =>
         inputButton.Visible = !primaryReviewsInput && input is not null && selectedKey != InputKey && thumbnailIds.Length > 0;
+
+    private void UpdateToolbar()
+    {
+        compare.Visible = panelWidth >= 365 && selectedKey != InputKey;
+        open.Visible = panelWidth >= 300 && canOpen;
+        imageActions.Visible = ChoiceCount > 0;
+    }
+
+    private void ShowImageActions()
+    {
+        var previous = imageMenu.Items.ToArray();
+        imageMenu.Items.Clear();
+        foreach (var item in previous) item.Dispose();
+        if (!compare.Visible && canCompare)
+            imageMenu.Items.Add(new ButtonMenuItem((_, _) => SetMode(mode == ImageMode.Compare ? ImageMode.Result : ImageMode.Compare))
+            { Text = mode == ImageMode.Compare ? "End comparison" : "Compare" });
+        if (!open.Visible && canOpen)
+            imageMenu.Items.Add(new ButtonMenuItem((_, _) => Open()) { Text = "Open full resolution…" });
+        imageMenu.Items.Add(new ButtonMenuItem((_, _) => Save()) { Text = "Save PNG…", Enabled = save.Visible });
+        imageMenu.Items.Add(new ButtonMenuItem((_, _) => BrowseProjectRenders())
+        { Text = "All project renders…", Enabled = thumbnailIds.Length > 0 });
+        if (setupToggle is not null)
+            imageMenu.Items.Add(new ButtonMenuItem((_, _) => setupToggle.PerformClick()) { Text = setupToggle.Text });
+        imageMenu.Show(imageActions, new PointF(0, 0));
+    }
 
     private void BrowseProjectRenders()
     {
@@ -468,8 +510,7 @@ internal sealed class PanelImages : Panel
         compare.Checked = comparing;
         source.Enabled = reviewing || paired;
         result.Enabled = thumbnailIds.Length > 0;
-        compare.Visible = !reviewing;
-        compare.Enabled = paired;
+        canCompare = compare.Enabled = paired;
         compare.ToolTip = paired ? "Compare with the original Rhino capture" : "Source image unavailable for this saved render";
         wipe.Visible = divider.Visible = dividerRow.Visible = comparing;
         Bitmap? shown = !reviewing && mode == ImageMode.Source ? comparisonSource : bitmap;
@@ -477,7 +518,8 @@ internal sealed class PanelImages : Panel
             image.Image = shown;
         image.Visible = !comparing && shown is not null;
         frameSurface.Visible = comparing || image.Visible;
-        open.Visible = bitmap is not null;
+        canOpen = bitmap is not null;
+        UpdateToolbar();
         save.Visible = !reviewing && (SelectedRender is not null || SelectedFileRow is not null && bitmap is not null);
         if (SelectedRender is { } render)
         {
@@ -620,6 +662,7 @@ internal sealed class PanelImages : Panel
     {
         if (disposing)
         {
+            imageMenu.Dispose();
             image.Image = null;
             bitmap?.Dispose();
             comparisonSource?.Dispose();
