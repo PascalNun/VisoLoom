@@ -38,7 +38,7 @@
         <button type="button" data-control="edit-preset">Edit preset…</button>
         </div>
       </div>
-      <div class="vr-field vr-model-field">
+      <div class="vr-field">
         <span>Model</span>
         <button class="vr-model" type="button" data-control="models" aria-controls="vr-models" aria-expanded="false">
           <span><strong data-model-name></strong><small data-model-location></small></span><span aria-hidden="true">⌄</span>
@@ -208,10 +208,9 @@
   #visoloom-render-study .vr-model { display: flex; align-items: center; justify-content: space-between; gap: 5px; text-align: left; }
   #visoloom-render-study .vr-model strong, #visoloom-render-study .vr-model small { display: block; }
   #visoloom-render-study .vr-inset { display: grid; gap: 8px; margin-left: 2px; padding-left: 9px; border-inline-start: 2px solid var(--vr-line); }
-  #visoloom-render-study .vr-model-field { position: relative; }
-  #visoloom-render-study .vr-models { position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 1; display: grid;
-    grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 7px; background: var(--vr-panel);
-    border: 1px solid var(--vr-line); border-radius: 6px; box-shadow: 0 3px 12px #0002; }
+  #visoloom-render-study .vr-models { grid-column: 1 / -1; display: grid;
+    grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 2px 0 2px 9px;
+    border-inline-start: 2px solid var(--vr-line); }
   #visoloom-render-study .vr-providers, #visoloom-render-study .vr-variants { display: grid; align-content: start; gap: 3px; min-width: 0; }
   #visoloom-render-study .vr-providers button { text-align: left; background: transparent; border-color: transparent; }
   #visoloom-render-study .vr-providers button[aria-pressed="true"] { background: var(--vr-selected); border-color: var(--vr-accent); }

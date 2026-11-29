@@ -29,6 +29,7 @@ public sealed class VisoLoomPanel : Panel
     // the bar never pretends otherwise.
     private readonly StackLayout feedback;
     private bool startingEngine;
+    private bool localStartupRequested;
     private string? engineError;
     private IReadOnlyList<VisoLoom.Protocol.ManagedModelDefinition> installedModels = [];
     private bool checkingInventory;
@@ -137,6 +138,7 @@ public sealed class VisoLoomPanel : Panel
         setup.Items.Add(representation);
         setup.Items.Add(preset.Options);
         setup.Items.Add(Field("Model", model));
+        setup.Items.Add(model.Options);
         sampling = Field("Sampling steps", samplingSteps);
         sampling.Visible = false;
         setup.Items.Add(sampling);
@@ -167,7 +169,8 @@ public sealed class VisoLoomPanel : Panel
         guidance.Content = SettingsLayout.Inset(advanced);
         setup.Items.Add(SettingsLayout.Rule());
         setup.Items.Add(guidance);
-        var layout = new DynamicLayout { Padding = new Padding(12, 8, 12, 12), Spacing = new Size(6, 0) };
+        var setupPadding = new Padding(12, 8, 12, 12);
+        var layout = new DynamicLayout { Padding = setupPadding, Spacing = new Size(6, 0) };
         setupSection = SettingsLayout.Stack(setup, SettingsLayout.Rule());
         setupSection.Spacing = 0;
         layout.AddRow(setupSection);
@@ -202,35 +205,17 @@ public sealed class VisoLoomPanel : Panel
         shell.Add(scroll, xscale: true, yscale: true);
         shell.AddRow(SettingsLayout.Rule());
         shell.AddRow(footer);
-        // Keep the picker attached to Model without moving the prompt or preview.
-        // The dock owns its overlay, so it also clips it on panel resize.
-        var layers = new PixelLayout();
-        var dismissPicker = new Drawable { Visible = false };
-        var modelSurface = new Panel { Visible = false, Padding = 1, Content = model.Options };
-        layers.Add(shell, Point.Empty);
-        layers.Add(dismissPicker, Point.Empty);
-        layers.Add(modelSurface, Point.Empty);
-        Content = layers;
-        dismissPicker.MouseDown += (_, _) => model.Dismiss();
-        model.Closed += () => modelSurface.Visible = dismissPicker.Visible = false;
+        Content = shell;
         model.Opened += () =>
         {
             preset.Dismiss();
-            dismissPicker.Visible = modelSurface.Visible = true;
-            PositionModelPicker();
-            Application.Instance.AsyncInvoke(() =>
-            {
-                if (loaded && modelSurface.Visible) PositionModelPicker();
-            });
             if (loaded && connectAutomatically) _ = RefreshInstalledModelsAsync();
         };
-        scroll.Scroll += (_, _) => model.Dismiss();
         SizeChanged += (_, _) => LayoutDock();
 
         void LayoutDock()
         {
             if (Size.Width <= 0) return;
-            shell.Size = dismissPicker.Size = Size;
             var orientation = Size.Width < 300 ? Orientation.Vertical : Orientation.Horizontal;
             foreach (var field in fields)
                 if (field.Orientation != orientation) field.Orientation = orientation;
@@ -240,27 +225,9 @@ public sealed class VisoLoomPanel : Panel
             if (outputSize.Orientation != sizeOrientation) outputSize.Orientation = sizeOrientation;
             guidanceSummary.Visible = Size.Width >= 310;
             images.SetPanelWidth(Size.Width);
-            if (modelSurface.Visible) PositionModelPicker();
+            model.SetDockWidth(Math.Max(1, Size.Width - setupPadding.Horizontal - 12));
         }
 
-        void PositionModelPicker()
-        {
-            int width = Math.Max(1, this.Width - 24);
-            PointF anchor = layers.PointFromScreen(model.PointToScreen(new PointF(0, model.Height)));
-            int footerTop = (int)layers.PointFromScreen(footer.PointToScreen(PointF.Empty)).Y;
-            int top = Math.Max(0, (int)anchor.Y + 4);
-            int minimum = width < 345 ? 224 : 184;
-            if (footerTop - top < minimum)
-            {
-                int above = top - model.Height - 8;
-                top = above >= minimum ? Math.Max(0, above - 290) : Math.Max(0, footerTop - minimum);
-            }
-            int height = Math.Clamp(footerTop - top - 4, minimum, 310);
-            modelSurface.BackgroundColor = SettingsLayout.DividerColor;
-            modelSurface.Width = width;
-            model.SetMenuSize(width - 2, height);
-            layers.Move(modelSurface, 12, top);
-        }
         lightSymbol = LoadSymbol("light");
         darkSymbol = LoadSymbol("dark");
         symbol.Image = lightSymbol;
@@ -422,17 +389,17 @@ public sealed class VisoLoomPanel : Panel
             close.Click += (_, _) => dialog.Close();
             dialog.ShowModal(this);
         };
-        model.ChoiceSelected += async key =>
+        model.ChoiceSelected += key =>
         {
             if (RhinoDoc.FromRuntimeSerialNumber(serial) is not { } document)
                 return;
             engineError = null;
+            localStartupRequested = false;
+            session.ForgetExitedLocalEngine();
             session.ChooseModel(document, key);
+            RequestLocalStartup();
             UpdateModels();
             Refresh();
-            if (connectAutomatically && key.StartsWith("managed:", StringComparison.Ordinal) && NeedsLocalEngine() &&
-                !startingEngine && !session.IsConnecting)
-                await StartLocalEngineAsync(previewAfter: false);
         };
         ConnectionSettings.Changed += ConnectionChanged;
         UpdateModels();
@@ -440,7 +407,7 @@ public sealed class VisoLoomPanel : Panel
         {
             if (NeedsLocalEngine())
             {
-                if (!startingEngine && !session.IsConnecting) await StartLocalEngineAsync(previewAfter: true);
+                if (!IsStartingLocalEngine) await StartLocalEngineAsync(previewAfter: true);
                 return;
             }
             ApplyCustomSize();
@@ -487,6 +454,7 @@ public sealed class VisoLoomPanel : Panel
             LayoutDock();
             timer.Start();
             if (connectAutomatically) _ = RefreshInstalledModelsAsync();
+            RequestLocalStartup();
             Refresh();
             // Covers a start-time refresh that could not reach the network:
             // the panel open retries once a session has not yet listed.
@@ -508,6 +476,8 @@ public sealed class VisoLoomPanel : Panel
         // disposal would assign disposed bitmaps and take Rhino's runtime down.
         if (!loaded)
             return;
+        if (connectAutomatically && session.ForgetExitedLocalEngine())
+            RequestLocalStartup();
         RefreshView();
         if (connectAutomatically && session.SelectedProvider == "local" && session.CaptureTestSelected)
             _ = session.TryConnectAutomaticallyAsync();
@@ -664,8 +634,11 @@ public sealed class VisoLoomPanel : Panel
             current = new("", providerKey == "managed" ? "This computer" : "Cloud", PinnedModelName(saved), destination,
                 "Unavailable", Subgroup: CloudProviderName(providerKey), ModelId: saved.ModelId, Version: saved.ModelVersion);
         }
-        if (providerKey == "managed" && startingEngine)
-            current = current with { Status = "Starting engine…" };
+        if (providerKey == "managed" && profile is null)
+        {
+            if (IsStartingLocalEngine) current = current with { Status = "Starting engine…" };
+            else if (engineError is not null) current = current with { Status = "Couldn’t start" };
+        }
         if (session.SelectedProvider == "local" && !session.CaptureTestSelected)
             current = current with { Key = "", Name = "Choose a model…", Destination = "" };
         model.Update(choices, current);
@@ -722,6 +695,7 @@ public sealed class VisoLoomPanel : Panel
 
     private void SessionChanged(object? sender, EventArgs e)
     {
+        StartRequestedEngine();
         UpdateModels();
         Refresh();
     }
@@ -961,11 +935,11 @@ public sealed class VisoLoomPanel : Panel
                     : session.ModelUnavailableMessage);
                 if (NeedsLocalEngine())
                 {
-                    primary.Text = startingEngine ? "Starting engine…" : engineError is null ? "Preview view" : "Retry preview";
-                    status.Text = startingEngine ? "Checking the installed models…" : engineError ?? "";
+                    primary.Text = IsStartingLocalEngine ? "Starting engine…" : engineError is null ? "Preview view" : "Retry preview";
+                    status.Text = IsStartingLocalEngine ? "Checking the installed models…" : engineError ?? "";
                     status.Visible = status.Text.Length != 0;
                     primary.ToolTip = "Prepare the Rhino view. The local engine starts if needed.";
-                    primary.Enabled = !startingEngine && !session.IsConnecting;
+                    primary.Enabled = !IsStartingLocalEngine;
                     UpdatePrimaryAppearance();
                 }
                 return;
@@ -1089,6 +1063,22 @@ public sealed class VisoLoomPanel : Panel
         session.ManagedModels.All(ready => ready.Id != session.RequestedManagedModelId) &&
         !session.IsBusy;
 
+    private bool IsStartingLocalEngine => startingEngine || session.IsConnecting;
+
+    private void RequestLocalStartup()
+    {
+        if (!connectAutomatically || !loaded || !NeedsLocalEngine()) return;
+        localStartupRequested = true;
+        StartRequestedEngine();
+    }
+
+    private void StartRequestedEngine()
+    {
+        if (!localStartupRequested || !loaded || IsStartingLocalEngine || session.IsBusy) return;
+        localStartupRequested = false;
+        if (NeedsLocalEngine()) _ = StartLocalEngineAsync(previewAfter: false);
+    }
+
     private async Task StartLocalEngineAsync(bool previewAfter)
     {
         if (RhinoDoc.FromRuntimeSerialNumber(serial) is not { } document) return;
@@ -1102,10 +1092,10 @@ public sealed class VisoLoomPanel : Panel
             await session.CheckLocalEngineAsync();
             if (loaded && session.SelectedProvider == "managed" && session.SelectedModel is not null)
                 session.RememberModel(document);
-            if (!StillSelected()) return;
-            if (session.SelectedModel is null)
+            if (!ShowingLocalModel()) return;
+            if (NeedsLocalEngine())
                 throw new InvalidOperationException("This model did not pass the engine check. Check its files in Settings or choose another model.");
-            if (previewAfter && loaded)
+            if (previewAfter && session.SelectedModel is not null && session.RequestedManagedModelId == requested)
             {
                 ApplyCustomSize();
                 RefreshView();
@@ -1113,16 +1103,17 @@ public sealed class VisoLoomPanel : Panel
             }
         }
         catch (Exception ex) when (ex is ProviderException or InvalidOperationException)
-        { if (StillSelected()) engineError = ex.Message; }
+        { if (ShowingLocalModel()) engineError = ex.Message; }
         catch (Exception ex) when (ex is OperationCanceledException or IOException)
-        { if (StillSelected()) engineError = "The engine could not start. Check Local models in Settings."; }
+        { if (ShowingLocalModel()) engineError = "The engine could not start. Check Local models in Settings."; }
         finally
         {
             startingEngine = false;
+            localStartupRequested = false;
             if (loaded) { UpdateModels(); RefreshView(); }
         }
 
-        bool StillSelected() => loaded && session.SelectedProvider == "managed" && session.RequestedManagedModelId == requested;
+        bool ShowingLocalModel() => loaded && session.SelectedProvider == "managed";
     }
 
     private void SetCustomSize(PixelSize size)

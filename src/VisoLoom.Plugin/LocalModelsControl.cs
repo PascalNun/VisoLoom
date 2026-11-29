@@ -330,13 +330,13 @@ internal sealed class LocalModelsControl : Panel
     {
         int ready = coordinator?.ManagedModels.Count ?? 0;
         bool running = ready != 0;
-        engineStatus.Text = engineBusy ? "Checking model files…"
+        bool checking = engineBusy || coordinator?.IsConnecting == true;
+        engineStatus.Text = checking ? "Checking model files…"
             : engineError ?? (coordinator is null ? "Open a Rhino document to use local models."
-                : running ? ready == 1 ? "Running · 1 model ready" : $"Running · {ready} models ready" : "Stopped");
-        SettingsLayout.ConnectionStatus(engineStatus, running && !engineBusy && engineError is null);
-        checkEngine.Text = engineBusy ? "Checking…" : running ? "Check engine"
-            : LocalEngineHost.CanStart ? "Start engine" : "Check engine";
-        checkEngine.Enabled = coordinator is not null && !engineBusy;
+                : running ? ready == 1 ? "1 model ready" : $"{ready} models ready" : "Starts when a local model is selected.");
+        SettingsLayout.ConnectionStatus(engineStatus, running && !checking && engineError is null);
+        checkEngine.Text = checking ? "Checking…" : "Check engine";
+        checkEngine.Enabled = coordinator is not null && !checking;
     }
 
     private async Task CheckEngineAsync()

@@ -196,11 +196,16 @@ public static class PanelCheck
                 var images = Field<PanelImages>(panel, "images");
                 // Use the active control tree, with synthetic rows supplied only to the picker.
                 picker.Update([local, .. openAi, current, bfl], current);
-                var prompt = Field<TextArea>(panel, "prompt");
-                var originalPrompt = prompt.PointToScreen(PointF.Empty);
+                var setup = Field<StackLayout>(panel, "setup");
+                var setupRows = setup.Items.Select(item => item.Control).ToList();
+                var preset = Field<PanelChoicePicker>(panel, "preset");
+                int pickerRow = setupRows.IndexOf(picker.Options);
+                bool pickerStartsCollapsed = !picker.Options.Visible;
                 typeof(Button).GetMethod("OnClick", Private)!.Invoke(opener, [EventArgs.Empty]);
-                checks["opensWithoutMovingSetup"] = picker.Options.Visible && originalPrompt == prompt.PointToScreen(PointF.Empty) &&
-                    !scroll.Children.Contains(picker.Options);
+                checks["opensInlineLikePresets"] = pickerStartsCollapsed && picker.Options.Visible &&
+                    setupRows.Contains(preset.Options) && pickerRow > 0 && setupRows[pickerRow - 1] is StackLayout modelRow &&
+                    modelRow.Items.Any(item => item.Control == picker) &&
+                    scroll.Children.Contains(picker.Options) && !footer.Children.Contains(picker.Options);
                 var providerLayout = Field<StackLayout>(picker, "providerLayout");
                 var providers = providerLayout.Children.OfType<ToggleButton>().ToDictionary(button => button.Text);
                 checks["providersStayVisible"] = new[] { "This computer", "OpenAI", "Google", "Black Forest Labs" }.All(providers.ContainsKey);

@@ -77,6 +77,7 @@ internal sealed class CaptureCoordinator
     private bool closed;
     private readonly FrameOverlay overlay = new();
     private bool automaticConnection;
+    private LocalDevelopmentCredentials? hostedConnection;
     private DateTime nextConnectionAttempt;
     private ResolutionPlan? savedPlan;
     private PreparedCapture? preview;
@@ -675,7 +676,30 @@ internal sealed class CaptureCoordinator
         LocalModel = null;
         ManagedModels = [];
         automaticConnection = false;
+        hostedConnection = null;
         SetStatus("Local connection saved for this session.", isGuidance: true);
+    }
+
+    public bool ForgetExitedLocalEngine()
+    {
+        if (closed || IsBusy || IsConnecting || hostedConnection is not { } connection || LocalEngineHost.IsRunning(connection))
+            return false;
+        hostedConnection = null;
+        automaticConnection = false;
+        token = "";
+        LocalModel = null;
+        ManagedModels = [];
+        if (SelectedProvider is "local" or "managed") InvalidatePreview();
+        Changed?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    private void UseLocalConnection(LocalDevelopmentCredentials connection)
+    {
+        Endpoint = connection.Endpoint;
+        token = connection.Token;
+        automaticConnection = true;
+        hostedConnection = LocalEngineHost.Owns(connection) ? connection : null;
     }
 
     // Called on the UI thread; discovery never captures or uploads a Rhino scene.
@@ -698,9 +722,7 @@ internal sealed class CaptureCoordinator
             {
                 if (!closed && token.Length == 0)
                 {
-                    Endpoint = connection.Endpoint;
-                    token = connection.Token;
-                    automaticConnection = true;
+                    UseLocalConnection(connection);
                     ManagedModels = LocalProviderClient.ActiveManagedModels(capabilities);
                     LocalModel = SelectedManagedModel(selectedManagedModelId);
                     if (SelectedProvider == "local")
@@ -732,6 +754,7 @@ internal sealed class CaptureCoordinator
         IsConnecting = true;
         try
         {
+            Changed?.Invoke(this, EventArgs.Empty);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(95));
             var connection = await LocalEngineHost.FindAsync(deadline.Token);
             CapabilitiesResponse? capabilities = null;
@@ -764,9 +787,7 @@ internal sealed class CaptureCoordinator
             if (SelectedProvider is "local" or "managed" && (LocalModel != model || Endpoint != connection.Endpoint))
                 InvalidatePreview();
             LocalModel = SelectedManagedModel(selectedManagedModelId);
-            Endpoint = connection.Endpoint;
-            token = connection.Token;
-            automaticConnection = true;
+            UseLocalConnection(connection);
             return model;
         }
         catch
@@ -780,6 +801,7 @@ internal sealed class CaptureCoordinator
                 {
                     token = "";
                     automaticConnection = false;
+                    hostedConnection = null;
                 }
             }
             throw;
@@ -805,8 +827,7 @@ internal sealed class CaptureCoordinator
                 throw new InvalidOperationException("The source document closed before connection.");
             if (reconnect && connection.Endpoint != Endpoint)
                 throw new InvalidOperationException("The local destination changed. Start a new capture test instead of reconnecting the saved job.");
-            Endpoint = connection.Endpoint;
-            token = connection.Token;
+            UseLocalConnection(connection);
             return true;
         }).ConfigureAwait(false);
     }

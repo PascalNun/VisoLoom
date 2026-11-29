@@ -19,6 +19,12 @@ public static class LocalEngineHost
     public static bool CanStart => File.Exists(Path.Combine(HostFolder, "dotnet-path")) &&
         File.Exists(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
 
+    public static bool Owns(LocalDevelopmentCredentials connection) =>
+        ReferenceEquals(Volatile.Read(ref current)?.Credentials, connection);
+
+    public static bool IsRunning(LocalDevelopmentCredentials connection) =>
+        Volatile.Read(ref current) is { } session && ReferenceEquals(session.Credentials, connection) && IsRunning(session.Process);
+
     public static Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken ct) =>
         Volatile.Read(ref current) is { } session && IsRunning(session.Process)
             ? Task.FromResult<LocalDevelopmentCredentials?>(session.Credentials)
@@ -106,7 +112,9 @@ public static class LocalEngineHost
                     ct.ThrowIfCancellationRequested();
                     try
                     {
-                        await provider.DiscoverAsync(ct).ConfigureAwait(false);
+                        var capabilities = await provider.DiscoverAsync(ct).ConfigureAwait(false);
+                        if (LocalProviderClient.ActiveManagedModels(capabilities).Count == 0)
+                            throw new ProviderException("modelUnavailable", "The engine found no usable local models. Check the runtime and model files in Settings.");
                         Volatile.Write(ref current, new Session(process, credentials));
                         ready = true;
                         return credentials;

@@ -10,6 +10,7 @@ internal sealed class PanelChoicePicker : StackLayout
 {
     private const int RowHeight = 23;
     private const int VisibleRows = 13;
+    private const int PickerHeight = 260;
     private sealed record ChoiceRow(string Title, PanelChoice? Choice = null, bool Section = false);
     private readonly Button opener = new() { Width = 1, Cursor = Cursors.Pointer };
     private readonly WrappingLabel destination = SettingsLayout.Secondary("");
@@ -22,7 +23,6 @@ internal sealed class PanelChoicePicker : StackLayout
     private readonly Dictionary<string, ToggleButton> providerButtons = [];
     private string? shownProvider;
     private int dockWidth;
-    private int menuHeight = 260;
     private GridView? list;
     private IReadOnlyList<PanelChoice> choices = [];
     private PanelChoice? selection;
@@ -38,10 +38,7 @@ internal sealed class PanelChoicePicker : StackLayout
         grouped.VerticalContentAlignment = VerticalAlignment.Top;
         grouped.Items[0].Expand = false;
         grouped.Items[1].Expand = true;
-        options = groupProviders ? new Panel
-        {
-            Padding = 7, BackgroundColor = SystemColors.ControlBackground, Content = grouped
-        } : SettingsLayout.Inset(rows);
+        options = SettingsLayout.Inset(groupProviders ? grouped : rows);
         options.Visible = false;
         Items.Add(opener);
         Items.Add(destination);
@@ -70,21 +67,18 @@ internal sealed class PanelChoicePicker : StackLayout
     public Control Options => options;
     public event Action<string>? ChoiceSelected;
     public event Action? Opened;
-    public event Action? Closed;
     private bool isOpen;
 
     public void Dismiss()
     {
         if (!isOpen) return;
         isOpen = options.Visible = false;
-        Closed?.Invoke();
     }
 
-    public void SetMenuSize(int width, int height)
+    public void SetDockWidth(int width)
     {
-        if (dockWidth == width && menuHeight == height) return;
+        if (dockWidth == width) return;
         dockWidth = width;
-        menuHeight = height;
         if (isOpen && groupProviders) PopulateProviders();
     }
 
@@ -203,7 +197,7 @@ internal sealed class PanelChoicePicker : StackLayout
             button.Checked = name == group.Key;
 
         int overhead = dockWidth < 280 ? 190 : dockWidth < 345 ? 153 : 48;
-        int available = Math.Clamp((menuHeight - overhead) / RowHeight, 2, VisibleRows);
+        int available = Math.Clamp((PickerHeight - overhead) / RowHeight, 2, VisibleRows);
         variants.Items.Add(VisoLoomPanel.CreateLabel(group.Key == "This computer" ? "Installed models" : group.Key, bold: true));
         var items = group.Select(Choice).ToArray();
         list = ChoiceRows(items, available);
