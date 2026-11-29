@@ -6,6 +6,7 @@
 # With check="saving", export authored pixels and choose only temporary folders.
 # With check="model-pins", check pin persistence in an isolated headless file.
 # With check="model-chooser", exercise provider switching and exact selection.
+# With check="server-model", check HTTPS model identity using fixture-only settings.
 # With check="project-history", check records across save/reopen in an isolated file.
 # With check="instances", verify block metadata and placement resolution in
 # isolated headless documents.
@@ -32,6 +33,7 @@ with open(manifest) as handle:
     model_pins = fixture.get("check") == "model-pins"
     project_history = fixture.get("check") == "project-history"
     model_chooser = fixture.get("check") == "model-chooser"
+    server_model = fixture.get("check") == "server-model"
     sizes = fixture.get("check") == "sizes"
 
 
@@ -57,8 +59,8 @@ before = state()
 report = {"before": before, "passed": False}
 try:
     assembly = Assembly.LoadFrom(assembly_path)
-    check_type = "VisoLoom.NativeChecks." + ("SavingCheck" if saving else "SettingsCheck" if settings else "InstanceMetadataCheck" if instance_metadata else "PanelCheck" if panel or model_pins or sizes or project_history or model_chooser else "CatalogueCheck" if catalogue else "InspectionCheck")
-    method = "RunSizes" if sizes else "RunModelPins" if model_pins else "RunProjectHistory" if project_history else "RunModelChooser" if model_chooser else "Run"
+    check_type = "VisoLoom.NativeChecks." + ("SavingCheck" if saving else "SettingsCheck" if settings else "InstanceMetadataCheck" if instance_metadata else "PanelCheck" if panel or model_pins or sizes or project_history or model_chooser or server_model else "CatalogueCheck" if catalogue else "InspectionCheck")
+    method = "RunSizes" if sizes else "RunModelPins" if model_pins else "RunProjectHistory" if project_history else "RunModelChooser" if model_chooser else "RunServerSelection" if server_model else "Run"
     assembly.GetType(check_type).GetMethod(method).Invoke(None, Array[Object]([os.path.join(directory, "ui.json")]))
     with open(os.path.join(directory, "ui.json")) as handle:
         ui = json.load(handle)
@@ -106,7 +108,7 @@ try:
             "errorFeedbackRetained": any(s["action"] == "error" and s["status"] == "Fixture connection failed. Check Settings." for s in states),
             "noSubmission": all(not s["previewSubmitted"] for s in states)
         }
-    elif model_pins or sizes or instance_metadata or project_history or model_chooser:
+    elif model_pins or sizes or instance_metadata or project_history or model_chooser or server_model:
         report["viewerChecks"] = results
     elif catalogue:
         report["viewerChecks"] = {

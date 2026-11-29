@@ -4,9 +4,10 @@ using VisoLoom.Protocol;
 
 namespace VisoLoom.Plugin;
 
-internal sealed record RenderModelProfile(string ProviderId, ModelCapabilities Capabilities, long? MaximumInputBytes = null)
+internal sealed record RenderModelProfile(string ProviderId, ModelCapabilities Capabilities, long? MaximumInputBytes = null, Uri? ServerOrigin = null, long? MaximumInputPixels = null)
 {
-    public ProjectModelPin Identity => new(ProviderId == "managed" ? "local" : ProviderId, Capabilities.Id, Capabilities.Version);
+    public ProjectModelPin Identity => new(ProviderId == "managed" ? "local" : ProviderId, Capabilities.Id, Capabilities.Version,
+        ServerOrigin is null ? null : ConnectionSettings.ServerId(ServerOrigin));
 
     public ResolutionPlan Plan(PixelSize size) => Plan(size, size);
 
@@ -20,7 +21,7 @@ internal sealed record RenderModelProfile(string ProviderId, ModelCapabilities C
             : ResolutionPlanner.PlanFreeFrame(capture, output, Capabilities.Resolution);
 }
 
-internal sealed record ProjectModelPin(string ProviderId, string ModelId, string ModelVersion)
+internal sealed record ProjectModelPin(string ProviderId, string ModelId, string ModelVersion, string? ServerId = null)
 {
     public const string DocumentKey = "VisoLoom\\ModelPinV1";
 
@@ -31,11 +32,10 @@ internal sealed record ProjectModelPin(string ProviderId, string ModelId, string
         try
         {
             var pin = JsonSerializer.Deserialize<ProjectModelPin>(json, WireJson.Options);
-            return pin is not null && IsIdentifier(pin.ProviderId) && IsIdentifier(pin.ModelId) && IsIdentifier(pin.ModelVersion) ? pin : null;
+            return pin is not null && ServerModelProfile.IsIdentifier(pin.ProviderId) &&
+                ServerModelProfile.IsIdentifier(pin.ModelId) && ServerModelProfile.IsIdentifier(pin.ModelVersion) &&
+                (pin.ProviderId == "server" ? pin.ServerId is { Length: 64 } id && id.All(Uri.IsHexDigit) : pin.ServerId is null) ? pin : null;
         }
         catch (JsonException) { return null; }
     }
-
-    private static bool IsIdentifier(string? value) => value is { Length: > 0 and < 128 } &&
-        value.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '-' or '_' or ':' or '+' or '@');
 }

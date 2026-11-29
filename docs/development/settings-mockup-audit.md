@@ -72,7 +72,7 @@ The rest of this audit stayed open after that pass. The gap-fix pass of the same
 - **Your server** — the section exists with an address, an optional access token kept in the credential store, and a read-only Check connection against the server's capabilities endpoint.
 - **Image saving** — the recorded copy ("Extra copy enabled", "Remove copy folder") with one folder button.
 
-**Open on purpose:** a render through Your server needs the office transport ([ADR 0017](../adr/0017-local-inference-and-model-prompts.md)) and ships with that work, not this one. Native Rhino walkthroughs of the changed Settings pages remain a hands-on step.
+The later [Your server implementation](../architecture/your-server.md) adds authenticated HTTPS rendering and an inline group in the Render model picker.
 
 ## Model catalogue, 23.11.2026
 

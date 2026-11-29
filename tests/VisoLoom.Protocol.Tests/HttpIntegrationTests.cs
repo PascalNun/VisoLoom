@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using VisoLoom.Core;
@@ -395,6 +396,121 @@ public sealed class HttpIntegrationTests
     }
 
     [Fact]
+    public async Task YourServerRendersReviewedBytesOverAuthenticatedHttps()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(san.Build());
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        string certificateFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".pfx");
+        try
+        {
+            File.WriteAllBytes(certificateFile, certificate.Export(X509ContentType.Pfx));
+            var engine = new FixtureEngine
+            {
+                WaitForRelease = true,
+                ReportedStep = new JobStepProgress { Phase = "generating", Step = 1, Steps = 4, PreviewPath = "server-preview.png" }
+            };
+            await using var host = await RunningServer.Start(configure: o => o with
+            {
+                Office = new(new Uri($"https://127.0.0.1:{o.Port}/"), IPAddress.Loopback, certificateFile),
+                LocalEngine = engine
+            });
+            using var untrusted = LocalProviderClient.ForServer(host.Origin, host.Token);
+            await Assert.ThrowsAsync<ProviderException>(() => untrusted.DiscoverAsync());
+            using var unauthorized = LocalProviderClient.ForServer(host.Origin, "wrong", handler: TrustFixtureCertificate());
+            var denied = await Assert.ThrowsAsync<ProviderException>(() => unauthorized.DiscoverAsync());
+            Assert.Equal("authenticationRequired", denied.Code);
+            using var discovery = LocalProviderClient.ForServer(host.Origin, host.Token, handler: TrustFixtureCertificate());
+            var model = Assert.Single((await discovery.DiscoverAsync()).Models);
+            Assert.Equal(engine.Models[0].Id, model.Id);
+            Assert.Equal(engine.Models[0].Version, model.Version);
+            Assert.Equal(0, engine.Calls);
+
+            using var handler = TrustFixtureCertificate();
+            using var unauthorizedHost = new HttpClient(handler, disposeHandler: false) { BaseAddress = host.Origin };
+            using var wrongOrigin = new HttpRequestMessage(HttpMethod.Get, "/api/v1/capabilities");
+            wrongOrigin.Headers.Host = $"127.0.0.1:{(host.Origin.Port == 65535 ? 65534 : host.Origin.Port + 1)}";
+            wrongOrigin.Headers.Authorization = new("Bearer", host.Token);
+            using var denial = await unauthorizedHost.SendAsync(wrongOrigin);
+            Assert.Equal(HttpStatusCode.Forbidden, denial.StatusCode);
+
+            using var renderer = LocalProviderClient.ForServer(host.Origin, host.Token, model.Id, new FixtureCodec(),
+                handler: TrustFixtureCertificate());
+            var scene = SceneFixture.Create();
+            var plan = ResolutionPlanner.Plan(scene.Frame, scene.Frame, model.Resolution);
+            byte[] prepared = HeaderFixture(plan.Native);
+            var intent = new RenderIntent { RequestedOutput = scene.Frame, EffectivePrompt = PreservationRules.Objective };
+            var reported = new TaskCompletionSource<ProviderProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var render = renderer.RenderPreparedAsync(scene, new Dictionary<string, byte[]> { ["reference.png"] = SceneFixture.Png },
+                intent, plan, prepared, new CollectorProgress(progress =>
+                {
+                    if (progress.Step == 1) reported.TrySetResult(progress);
+                }));
+            try
+            {
+                var live = await reported.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(4, live.Steps);
+                Assert.Null(live.PreviewPath);
+            }
+            finally { engine.Release.TrySetResult(); }
+            var result = await render;
+            Assert.Equal("server", result.Metadata.ProviderId);
+            Assert.Equal(model.Version, result.Metadata.ModelVersion);
+            Assert.Equal(plan, result.Metadata.Plan);
+            Assert.Equal(SceneFixture.Png, result.PngBytes);
+            Assert.Equal(ContentDigest.Sha256(prepared), engine.InputHash);
+            Assert.Equal(intent.EffectivePrompt, engine.Submission!.Intent.EffectivePrompt);
+            Assert.Equal(1, engine.Calls);
+        }
+        finally { File.Delete(certificateFile); }
+
+        HttpClientHandler TrustFixtureCertificate() => new()
+        {
+            AllowAutoRedirect = false, UseProxy = false,
+            ServerCertificateCustomValidationCallback = (_, offered, _, errors) => offered is not null &&
+                (errors & ~System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors) == 0 &&
+                offered.RawData.AsSpan().SequenceEqual(certificate.RawData)
+        };
+    }
+
+    [Fact]
+    public void YourServerAcceptsCompatibleThirdPartyProfilesAndExcludesDiagnostics()
+    {
+        var author = ManagedModels.KleinFourBit.Create("release-1") with { Id = "studio-edit", DisplayName = "Studio Edit" };
+        var duplicate = author with { Id = "ambiguous" };
+        var raw = ReferenceCapabilities.Create() with
+        {
+            Models = [ReferenceCapabilities.Create().Models.Single(), author, duplicate,
+                duplicate with { Version = "release-2" }, author with { Id = "missing-input", RequiredPasses = [PassKind.Depth] }]
+        };
+        var caps = LocalProviderClient.CompatibleServerCapabilities(raw);
+        Assert.Equal(author, Assert.Single(caps.Models));
+        var scene = SceneFixture.Create();
+        var plan = ResolutionPlanner.Plan(scene.Frame, scene.Frame, author.Resolution);
+        byte[] prepared = HeaderFixture(plan.Native);
+        var submission = new JobSubmission
+        {
+            ClientRequestId = scene.SceneId, ModelId = author.Id, ModelVersion = author.Version,
+            CapabilityRevision = caps.CapabilityRevision, SceneDigest = ContentDigest.Sha256(JsonSerializer.SerializeToUtf8Bytes(scene, WireJson.Options)),
+            Intent = new() { EffectivePrompt = PreservationRules.Objective, RequestedOutput = scene.Frame },
+            Plan = plan, PreparedReference = new(plan.Native, prepared.LongLength, ContentDigest.Sha256(prepared))
+        };
+        Assert.Empty(SubmissionValidator.Validate(submission, scene, prepared, caps, allowServerModels: true));
+        Assert.Contains(SubmissionValidator.Validate(submission, scene, prepared, caps), error => error.Code == "unsupportedModel");
+    }
+
+    [Theory]
+    [InlineData("http://192.0.2.1/")]
+    [InlineData("https://192.0.2.1/subpath")]
+    [InlineData("https://username@192.0.2.1/")]
+    public void YourServerRequiresAnExplicitHttpsOrigin(string address) =>
+        Assert.Throws<ArgumentException>(() => LocalProviderClient.ForServer(new Uri(address), "fixture"));
+
+    [Fact]
     public async Task ManagedEditUsesReviewedBytesAndDurableIdentityWithoutRepeatingInference()
     {
         var engine = new FixtureEngine();
@@ -629,7 +745,7 @@ public sealed class HttpIntegrationTests
         private WebApplication app = null!;
         private ReferenceServerOptions options = null!;
         public string Token => options.BearerToken;
-        public Uri Origin => new($"http://127.0.0.1:{options.Port}/");
+        public Uri Origin => options.Office?.Origin ?? new($"http://127.0.0.1:{options.Port}/");
         public string DevelopmentHandoffPath => options.DevelopmentHandoffPath!;
 
         public static async Task<RunningServer> Start(bool slow = false, Func<ReferenceServerOptions, ReferenceServerOptions>? configure = null)
@@ -647,7 +763,7 @@ public sealed class HttpIntegrationTests
             };
             if (configure is not null)
                 options = configure(options);
-            if (options.DevelopmentHandoffPath is null)
+            if (options.Office is null && options.DevelopmentHandoffPath is null)
                 options = options with
                 {
                     DevelopmentHandoffPath = Path.Combine(Path.GetTempPath(),

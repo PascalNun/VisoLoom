@@ -6,9 +6,9 @@ public static class EndpointPolicy
 {
     public static void RequireLocalEndpoint(Uri endpoint)
     {
-        // Literal loopback avoids DNS rebinding and accidental LAN/cloud disclosure. Office transport is deferred.
+        // Literal loopback keeps automatic engine discovery on this computer.
         if (!endpoint.IsAbsoluteUri || endpoint.Scheme is not ("http" or "https") || !IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out var address) || !IPAddress.IsLoopback(address) || endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.AbsolutePath != "/")
-            throw new ArgumentException("Use an explicit loopback origin such as http://127.0.0.1:5179. Office and cloud connections are not enabled.");
+            throw new ArgumentException("Use an explicit loopback origin such as http://127.0.0.1:5179.");
     }
 
     public static string RequireOutputPath(string path, Guid jobId, string outputId)
@@ -23,8 +23,8 @@ public static class EndpointPolicy
     {
         // A server under Your server is a deliberate remote destination the user
         // enters; it shares none of the automatic loopback handoff's trust.
-        if (!endpoint.IsAbsoluteUri || endpoint.Scheme is not ("http" or "https") || endpoint.Host.Length == 0
-            || endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
-            throw new ArgumentException("Enter a plain server origin, for example https://studio.example.");
+        if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttps || endpoint.Host.Length == 0
+            || endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.AbsolutePath != "/")
+            throw new ArgumentException("Enter an HTTPS server address, for example https://studio.example.");
     }
 }

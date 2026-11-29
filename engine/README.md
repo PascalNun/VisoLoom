@@ -122,8 +122,9 @@ The development launcher reads a private `~/.local/share/VisoLoom/engine-prototy
 {
   "python": "/absolute/runtime/bin/python",
   "script": "/absolute/VisoLoom/engine/engine.py",
-  "installation": "/absolute/private/installation.json",
-  "modelDirectory": "/absolute/prepared-model"
+  "installations": [
+    { "installation": "/absolute/private/installation.json", "modelDirectory": "/absolute/prepared-model" }
+  ]
 }
 ```
 

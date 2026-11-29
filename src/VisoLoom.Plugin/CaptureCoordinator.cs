@@ -29,8 +29,14 @@ internal sealed class CaptureCoordinator
     // edit on a small computer shows its real pace instead of one silent string.
     private static string LocalStatusLabel(string providerId, ProviderProgress progress)
     {
-        if (providerId != "managed")
+        if (providerId == "local")
             return "Returning the unchanged reference…";
+        if (providerId == "server")
+        {
+            if (progress.Step is { } step && progress.Steps is { } total && step > 0 && step <= total)
+                return $"Rendering on your server · step {step} of {total}…";
+            return "Rendering on your server…";
+        }
         switch (progress.Phase)
         {
             case "checkingLocalFiles":
@@ -99,6 +105,7 @@ internal sealed class CaptureCoordinator
     private string selectedXaiModelId = "";
     private string selectedBflModelId = "";
     private string selectedManagedModelId = "";
+    private string selectedServerModelId = "";
     public bool UsingProjectPin => SelectedModelKey == ProjectModelKey;
     public bool CaptureTestSelected { get; private set; }
     public string SelectedProvider => !UsingProjectPin ? SelectedModelKey : ProjectPin?.ProviderId switch
@@ -108,6 +115,7 @@ internal sealed class CaptureCoordinator
         "google" => "google",
         "xai" => "xai",
         "bfl" => "bfl",
+        "server" => "server",
         _ => ""
     };
     public string SelectedModelKey
@@ -116,7 +124,7 @@ internal sealed class CaptureCoordinator
         set
         {
             if (selectedModelKey == value || IsBusy || closed ||
-                value is not ("local" or "openai" or "google" or "xai" or "bfl" or "managed"))
+                value is not ("local" or "openai" or "google" or "xai" or "bfl" or "managed" or "server"))
                 return;
             selectedModelKey = value;
             InvalidatePreview();
@@ -124,6 +132,8 @@ internal sealed class CaptureCoordinator
                 SetStatus(ModelUnavailableMessage);
             else if (IsCloud(SelectedProvider))
                 SetStatus(CloudStatus(SelectedProvider), isGuidance: true);
+            else if (SelectedProvider == "server")
+                SetStatus("Preview the view to render on your server.", isGuidance: true);
             else if (SelectedProvider == "managed")
                 SetStatus("Preview the view to render on this computer.", isGuidance: true);
             else
@@ -288,6 +298,7 @@ internal sealed class CaptureCoordinator
                 "google" => GoogleSelection(),
                 "xai" => XaiSelection(),
                 "bfl" => BflSelection(),
+                "server" => ServerSelection(),
                 "managed" when local is not null &&
                     VisoLoom.Protocol.ManagedModels.Find(local.Id) is { } definition => new("managed", local, definition.MaximumImageBytes),
                 _ => null
@@ -351,10 +362,23 @@ internal sealed class CaptureCoordinator
                 ? new("bfl", BflImageProvider.AccountModel(id))
                 : null;
     }
+    private RenderModelProfile? ServerSelection()
+    {
+        if (ConnectionSettings.ServerOrigin is not { } origin || ConnectionSettings.ServerCapabilities is not { } capabilities)
+            return null;
+        var id = UsingProjectPin ? ProjectPin?.ModelId : selectedServerModelId;
+        var model = capabilities.Models.FirstOrDefault(model => model.Id == id);
+        if (model is null) return null;
+        long limit = Math.Min(capabilities.MaximumImageBytes,
+            VisoLoom.Protocol.ManagedModels.Find(model.Id)?.MaximumImageBytes ?? capabilities.MaximumImageBytes);
+        return new("server", model, limit, origin, capabilities.MaximumDecodedPixels);
+    }
+
     public string ModelUnavailableMessage => UsingProjectPin
         ? ProjectPin is { } pin && CompatibilityCatalogueStore.Current?.Find(pin.ProviderId, pin.ModelId) is { Retired: true }
             ? "This project's saved model is retired. Choose another model in the Model menu."
             : "This project's saved model is unavailable. Reconnect it in Settings or choose another model."
+        : SelectedProvider == "server" ? "Choose an available model or check Your server in Settings."
         : "No local model is connected. Check the connection in Settings.";
     // The representation default is a per-user preference: the last chosen
     // preset id persists in Rhino settings, restored when it still exists.
@@ -377,6 +401,7 @@ internal sealed class CaptureCoordinator
         "google" => ConnectionSettings.GoogleIsReady,
         "xai" => ConnectionSettings.XaiIsReady,
         "bfl" => ConnectionSettings.BflIsReady,
+        "server" => ConnectionSettings.ServerToken.Length != 0,
         "local" or "managed" => token.Length != 0,
         _ => false
     };
@@ -482,6 +507,15 @@ internal sealed class CaptureCoordinator
             SelectedBflModelId = key["bfl:".Length..];
         else if (key.StartsWith("managed:", StringComparison.Ordinal))
             SelectedManagedModelId = key["managed:".Length..];
+        else if (key.StartsWith("server:", StringComparison.Ordinal))
+        {
+            string id = key["server:".Length..];
+            if (ConnectionSettings.ServerCapabilities?.Models.Any(model => model.Id == id) != true) return;
+            selectedServerModelId = id;
+            InvalidatePreview();
+            SelectedModelKey = "server";
+            SetStatus("Preview the view to render on your server.", isGuidance: true);
+        }
         else
             SelectedModelKey = key;
 
@@ -589,7 +623,7 @@ internal sealed class CaptureCoordinator
                 "bfl" => BflImageProvider.Origin,
                 _ => OpenAiImageProvider.Origin
             }
-            : Endpoint;
+            : model.ServerOrigin ?? Endpoint;
         return new(model, destination, model.Identity == ProjectPin, SelectedPreset, UserPrompt, cloud && ConnectionSettings.IncludeNames, SamplingSteps);
     }
 
@@ -624,6 +658,8 @@ internal sealed class CaptureCoordinator
             var choice = CurrentChoice();
             var captureSize = ResolutionPlanner.CaptureSize(SceneBuilder.ViewportSize(view), size);
             var plan = choice.Model.Plan(captureSize, size);
+            if (plan.Native.Pixels > choice.Model.MaximumInputPixels)
+                throw new ArgumentException("The prepared image exceeds your server’s pixel limit. Choose a smaller size.");
             CapturedScene captured;
             // ADR 0030: the frame conduit is disabled around the capture call,
             // so the overlay never reaches a saved source image.
@@ -635,9 +671,12 @@ internal sealed class CaptureCoordinator
             finally { overlay.Resume(); }
             if (NamedView.Name is { } name)
                 captured = captured with { ViewName = name };
+            if (choice.ProviderId == "server")
+                captured = captured with { Manifest = ServerScene(captured.Manifest) };
             var intent = IsCloud(choice.ProviderId)
                 ? ScenePromptComposer.Compose(captured.Manifest, choice.Preset, choice.UserPrompt, plan, choice.IncludeNames)
                 : VisoLoom.Protocol.ManagedModels.Find(choice.Model.Capabilities.Id) is { } definition ? definition.Compose(choice.Preset, choice.UserPrompt, size, choice.SamplingSteps)
+                : choice.ProviderId == "server" ? ServerModelProfile.Compose(choice.Preset, choice.UserPrompt, size)
                 : new RenderIntent { RequestedOutput = size };
             byte[] prepared = choice.ProviderId != "local"
                 ? new RhinoImageProcessor().PrepareReference(captured.Png, plan) : captured.Png;
@@ -664,6 +703,12 @@ internal sealed class CaptureCoordinator
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
+    internal static SceneManifest ServerScene(SceneManifest manifest) => manifest with
+    {
+        Layers = [], Materials = [], Objects = [], Bindings = [], Instances = [], Clipping = [], Warnings = [],
+        Passes = manifest.Passes.Where(pass => pass.Kind == PassKind.Reference).ToArray()
+    };
+
     public static CaptureCoordinator ForDocument(uint serial)
     {
         if (!Sessions.TryGetValue(serial, out var session))
@@ -881,6 +926,7 @@ internal sealed class CaptureCoordinator
             "google" => ConnectionSettings.GoogleApiKey,
             "xai" => ConnectionSettings.XaiApiKey,
             "bfl" => ConnectionSettings.BflApiKey,
+            "server" => ConnectionSettings.ServerToken,
             _ => ""
         };
         // Connecting stores the key; consent travels with the connection.
@@ -894,7 +940,7 @@ internal sealed class CaptureCoordinator
         CanReconnect = false;
         SetStatus(IsCloud(choice.ProviderId)
             ? "Checking " + CloudName(choice.ProviderId) + " image editing…"
-            : "Checking local server…");
+            : choice.ProviderId == "server" ? "Checking your server…" : "Checking local server…");
         outputDestination = ProjectImageStorage.Destination(doc);
         _ = RunAsync(prepared, key, cloudAllowed, outputDestination, cancellation.Token);
     }
@@ -911,7 +957,7 @@ internal sealed class CaptureCoordinator
             // jobs need this computer's engine connection to be where the
             // preview planned it. A cloud destination is never the loopback
             // endpoint, and no local refresh belongs before a cloud submission.
-            if (!IsCloud(choice.ProviderId))
+            if (choice.ProviderId is "local" or "managed")
             {
                 await RefreshAutomaticConnectionAsync(reconnect: false, ct).ConfigureAwait(false);
                 if (Endpoint != choice.Destination)
@@ -923,6 +969,7 @@ internal sealed class CaptureCoordinator
                 "google" => new GoogleImageProvider(key, cloudAllowed, new RhinoImageProcessor(), modelId: choice.Model.Capabilities.Id),
                 "xai" => new XaiImageProvider(key, cloudAllowed, new RhinoImageProcessor(), modelId: choice.Model.Capabilities.Id),
                 "bfl" => new BflImageProvider(key, cloudAllowed, new RhinoImageProcessor(), modelId: choice.Model.Capabilities.Id),
+                "server" => LocalProviderClient.ForServer(choice.Destination, key, choice.Model.Capabilities.Id, new RhinoImageProcessor()),
                 _ => new LocalProviderClient(choice.Destination, token, modelId: choice.Model.Capabilities.Id,
                     images: new RhinoImageProcessor())
             };
@@ -941,6 +988,7 @@ internal sealed class CaptureCoordinator
                     throw new InvalidOperationException("The scene or settings changed while connecting. Preview again before rendering. No image was sent.");
                 return true;
             }).ConfigureAwait(false);
+            string uploadLabel = choice.ProviderId == "server" ? "Sending the prepared view to your server…" : "Uploading reference to this computer…";
             savedPlan = plan;
             string directory = await Task.Run(() => LocalHistory.SaveCapture(captured, intent, plan, choice.Model.Identity,
                 choice.ProjectPinned, prepared.PreparedPng), ct).ConfigureAwait(false);
@@ -957,7 +1005,7 @@ internal sealed class CaptureCoordinator
                 LiveProgress = null;
                 SetStatus(IsCloud(choice.ProviderId)
                     ? "Sending the captured view and selected context to " + CloudName(choice.ProviderId) + "…"
-                    : "Uploading reference to this computer…");
+                    : uploadLabel);
                 return true;
             }).ConfigureAwait(false);
             // Every progress report publishes the live record beside its
@@ -968,13 +1016,13 @@ internal sealed class CaptureCoordinator
                 LiveProgress = p;
                 SetStatus(p.Stage switch
             {
-                "queued" => IsCloud(choice.ProviderId) ? "Queued at " + CloudName(choice.ProviderId) + "…" : "Queued on the local server…",
+                "queued" => IsCloud(choice.ProviderId) ? "Queued at " + CloudName(choice.ProviderId) + "…" : choice.ProviderId == "server" ? "Queued on your server…" : "Queued on the local server…",
                 "rendering" => IsCloud(choice.ProviderId) ? "Rendering…" : LocalStatusLabel(choice.ProviderId, p),
                 "downloading" => "Checking returned PNG…",
                 "generating" => IsCloud(choice.ProviderId) ? "Generating with " + CloudName(choice.ProviderId) + "…" : "Generating…",
                 "preparing" => IsCloud(choice.ProviderId) ? "Checking the prepared reference for " + CloudName(choice.ProviderId) + "…" : "Checking the prepared reference…",
                 "processing" => "Restoring the complete Rhino frame…",
-                _ => "Uploading reference to this computer…"
+                _ => uploadLabel
                 });
                 Changed?.Invoke(this, EventArgs.Empty);
             })));
@@ -987,7 +1035,7 @@ internal sealed class CaptureCoordinator
                 ? await xai.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : provider is BflImageProvider bfl
                 ? await bfl.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
-                : choice.ProviderId == "managed" && provider is LocalProviderClient local
+                : choice.ProviderId is ("managed" or "server") && provider is LocalProviderClient local
                 ? await local.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : await provider.RenderAsync(captured.Manifest, assets, intent, plan, progress, ct).ConfigureAwait(false);
             var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, destination), CancellationToken.None).ConfigureAwait(false);
@@ -1161,6 +1209,7 @@ internal sealed class CaptureCoordinator
         "xai" => "xAI · " + metadata.ModelId,
         "bfl" => "BFL · " + metadata.ModelId,
         "managed" => "Local · " + metadata.ModelId,
+        "server" => "Your server · " + metadata.ModelId,
         _ => metadata.ModelId
     };
 
@@ -1324,6 +1373,7 @@ internal static class LocalHistory
                     "google" => "googleCloud",
                     "xai" => "xaiCloud",
                     "bfl" => "bflCloud",
+                    "server" => "yourServer",
                     _ => "loopbackReferenceServer"
                 },
                 preparedReferenceSha256 = ContentDigest.Sha256(preparedReference)

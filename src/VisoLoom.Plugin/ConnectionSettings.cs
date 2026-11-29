@@ -51,7 +51,12 @@ internal static class ConnectionSettings
     public static string ServerToken => serverToken;
     // A server is connected once a check of this Rhino session confirmed it.
     public static bool ServerConnected { get; private set; }
-    public static string ServerModel { get; private set; } = "";
+    public static CapabilitiesResponse? ServerCapabilities { get; private set; }
+    public static Uri? ServerOrigin => Uri.TryCreate(ServerAddress, UriKind.Absolute, out var origin) && origin.Scheme == Uri.UriSchemeHttps
+        ? origin : null;
+
+    public static string ServerId(Uri origin) => ContentDigest.Sha256(System.Text.Encoding.UTF8.GetBytes(origin.GetLeftPart(UriPartial.Authority)));
+    private static string ServerCredential(Uri origin) => ServerCredentialOrigin + "/" + ServerId(origin);
     public static event EventHandler? Changed;
     // The fixture assembly has no registered plug-in; dereference fails
     // loudly there instead of silently reading nothing.
@@ -94,7 +99,25 @@ internal static class ConnectionSettings
         bflApiKey = ReadKey(BflCredentialOrigin);
         huggingFaceToken = ReadKey(HuggingFaceCredentialOrigin);
         ServerAddress = Preferences.GetString("Server.Address", "") ?? "";
-        serverToken = ReadKey(ServerCredentialOrigin);
+        serverToken = "";
+        ServerCapabilities = null;
+        ServerConnected = false;
+        if (ServerOrigin is { } origin)
+        {
+            try
+            {
+                EndpointPolicy.RequireUserServerEndpoint(origin);
+                bool legacy = !Preferences.GetBool("Server.ScopedCredential", false);
+                serverToken = ReadKey(legacy ? ServerCredentialOrigin : ServerCredential(origin));
+                if (serverToken.Length > 0 && Preferences.GetString("Server.Capabilities", "") is { Length: > 0 and <= 524288 } saved)
+                {
+                    var cache = JsonSerializer.Deserialize<ServerCache>(saved, WireJson.Options);
+                    if (cache?.Capabilities is not null && cache.ServerId == ServerId(origin))
+                        ServerCapabilities = LocalProviderClient.CompatibleServerCapabilities(cache.Capabilities);
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or JsonException or ProviderException) { }
+        }
         // The last successful model lists are the session's starting menu: the
         // background refresh (AccountListRefresh) keeps them current online.
         availableOpenAiModels = ReadListedModels(OpenAiListedKey);
@@ -165,31 +188,36 @@ internal static class ConnectionSettings
         availableGoogleModels = [];
         availableXaiModels = [];
         availableBflModels = [];
-        NotifyChanged();
-    }
-
-    public static void ConfigureServer(string address)
-    {
-        ServerAddress = address;
-        Preferences.SetString("Server.Address", address);
+        serverToken = "";
         ServerConnected = false;
-        ServerModel = "";
+        ServerCapabilities = null;
         NotifyChanged();
     }
 
-    public static void SetServerToken(string? token)
+    public static void ConfigureServer(Uri origin, string token, CapabilitiesResponse capabilities)
     {
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            try { Credentials.Forget(ServerCredentialOrigin); } catch (Exception ex) when (StoreUnavailable(ex)) { }
-            serverToken = "";
-        }
-        else
-        {
-            Credentials.Set(ServerCredentialOrigin, token);
-            serverToken = token;
-        }
+        string cache = JsonSerializer.Serialize(new ServerCache(ServerId(origin), capabilities), WireJson.Options);
+        var oldOrigin = ServerOrigin;
+        Credentials.Set(ServerCredential(origin), token);
+        Preferences.SetBool("Server.ScopedCredential", true);
+        Preferences.SetString("Server.Address", origin.AbsoluteUri);
+        Preferences.SetString("Server.Capabilities", cache);
+        ServerAddress = origin.AbsoluteUri;
+        serverToken = token;
+        ServerCapabilities = capabilities;
+        ServerConnected = true;
+        ForgetServerCredential(ServerCredentialOrigin);
+        if (oldOrigin is not null && oldOrigin != origin) ForgetServerCredential(ServerCredential(oldOrigin));
+        NotifyChanged();
     }
+
+    private static void ForgetServerCredential(string origin)
+    {
+        try { Credentials.Forget(origin); }
+        catch (Exception ex) when (StoreUnavailable(ex)) { }
+    }
+
+    private sealed record ServerCache(string ServerId, CapabilitiesResponse Capabilities);
 
     // Entering the token is the consent to use it (ADR 0032): no extra
     // confirmation exists, and forgetting removes it everywhere. A store
@@ -210,21 +238,16 @@ internal static class ConnectionSettings
         NotifyChanged();
     }
 
-    public static void SetServerChecked(string modelName)
-    {
-        ServerConnected = modelName.Length != 0;
-        ServerModel = modelName;
-        NotifyChanged();
-    }
-
     public static void DisconnectServer()
     {
+        if (ServerOrigin is { } origin) Credentials.Forget(ServerCredential(origin));
+        if (!Preferences.GetBool("Server.ScopedCredential", false)) Credentials.Forget(ServerCredentialOrigin);
+        Preferences.SetString("Server.Address", "");
+        Preferences.SetString("Server.Capabilities", "");
         ServerAddress = "";
         serverToken = "";
         ServerConnected = false;
-        ServerModel = "";
-        Preferences.SetString("Server.Address", "");
-        Credentials.Forget(ServerCredentialOrigin);
+        ServerCapabilities = null;
         NotifyChanged();
     }
 

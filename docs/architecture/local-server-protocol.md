@@ -1,6 +1,6 @@
 # Local and office HTTP protocol proposal
 
-Status: protocol `1.0` implemented under `/api/v1` for the loopback reference server. Office deployment remains deferred. See [development instructions](../../DEVELOPMENT.md) and [implementation review](../development/phase-4-review.md).
+Status: protocol `1.0` runs under `/api/v1` for the loopback reference server and the opt-in [HTTPS host](your-server.md). See [development instructions](../../DEVELOPMENT.md) and [implementation review](../development/phase-4-review.md).
 
 The protocol is independent of .NET, Python, ComfyUI, FLUX, or deployment hardware. Use JSON control messages and multipart binary assets, with an asynchronous job resource. The reference implementation can use ASP.NET Core; a later Python inference service can implement the same wire contract.
 
@@ -30,7 +30,7 @@ Server states: `queued -> running -> completed | failed | cancelled`. Cancellati
 
 Initial reference-server proposal: one worker, bounded queue, configurable upload/capture limits, private per-user disk storage, and a 24-hour development retention default advertised by capabilities. On restart, incomplete accepted jobs become `failed/serverRestarted`; completed jobs and idempotency mappings remain readable until expiry. This is a deliberate development contract, not a resilient enterprise scheduler.
 
-The development client polls at one second plus jitter. Future office/inference adapters should use bounded backoff and respect `Retry-After`. Cancel local polling promptly but represent remote status honestly. Never apply automatic POST retries to a cloud API without a documented safe deduplication strategy.
+The client polls at one second plus jitter. Higher-volume deployments should introduce bounded backoff and respect `Retry-After`. Cancel local polling promptly but represent remote status honestly. Never apply automatic POST retries to a cloud API without a documented safe deduplication strategy.
 
 ## Validation and errors
 
@@ -42,7 +42,7 @@ Return `400` for malformed input, `401/403` for authentication/authorization, `4
 
 ## Transport security
 
-The reference service binds loopback only and requires a locally generated token supplied through its environment. Token acquisition is developer setup, never hardcoded source. There is no unauthenticated option. Validate Host, reject browser Origin requests and disable cross-origin access. Future office endpoints require authenticated HTTPS and a configured allowlist; certificate errors must not be bypassed.
+The reference service binds loopback only and requires a locally generated token supplied through its environment. Token acquisition is developer setup, never hardcoded source. There is no unauthenticated option. Validate Host, reject browser Origin requests and disable cross-origin access. The opt-in host binds a specific interface over HTTPS and verifies the configured Host and bearer token. The Rhino client requires a trusted certificate and uses the explicit origin supplied in Settings.
 
 Use the same policy on discovery, submission, polling and outputs. Do not forward Authorization or provider API keys to a redirect, signed output URL, or new host. Local protocol output links must be relative to the configured origin. Cloud output URLs require an adapter-specific trusted-origin policy and no credential forwarding. Server-side model/network routing is controlled by the operator, never a client-supplied fetch URL.
 
@@ -50,7 +50,7 @@ Use a proven HTTP server and streaming APIs rather than implementing HTTP or mul
 
 ## Implemented development profile (2026-10-11)
 
-The accepted general protocol is deliberately narrowed for the first slice:
+These are the default settings for the loopback development profile:
 
 - Literal IPv4 loopback port 5179 only; required environment-supplied random bearer token. No unauthenticated switch or office listener. One local operator identity; token rotation does not create a separate billing principal. Multi-user office authorization is deferred.
 - Exactly `request` (`application/json`), `scene` (`application/json`), `reference.png` (`image/png`) multipart parts. No archive, URL fetching or geometry transport. A maximum of eight connections and two simultaneous body readers bound upload memory; four accepted unfinished jobs, one worker.

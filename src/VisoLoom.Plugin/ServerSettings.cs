@@ -1,6 +1,4 @@
 using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Text.Json;
 using Eto.Forms;
 using VisoLoom.Protocol;
 using VisoLoom.Providers;
@@ -9,7 +7,7 @@ namespace VisoLoom.Plugin;
 
 internal static class ServerSettings
 {
-    public delegate Task<IReadOnlyList<string>> Discover(string endpoint, string token, CancellationToken ct);
+    public delegate Task<CapabilitiesResponse> Discover(Uri endpoint, string token, CancellationToken ct);
 
     public static Control CreateControl(Discover? discover = null) => new ServerSection(discover);
 
@@ -22,6 +20,7 @@ internal static class ServerSettings
         private readonly Button toggle = new() { Text = "Add server…" };
         private readonly TextBox address = new() { Width = 1 };
         private readonly PasswordBox token = new() { Width = 1 };
+        private readonly WrappingLabel tokenHint = SettingsLayout.Secondary("");
         private readonly Button check = new() { Text = "Check connection", Enabled = false };
         private readonly Button remove = new() { Text = "Remove server", Visible = false };
         private readonly WrappingLabel feedback = VisoLoomPanel.CreateLabel("");
@@ -33,9 +32,9 @@ internal static class ServerSettings
             feedback.Visible = false;
             var form = SettingsLayout.Inset(SettingsLayout.Stack(
                 VisoLoomPanel.CreateLabel("Server address"), address,
-                SettingsLayout.Secondary("A VisoLoom server on another machine, for example https://studio.example."),
-                VisoLoomPanel.CreateLabel("Server access token, if required"), token,
-                SettingsLayout.Secondary("Only if the server's operator gave you one. It is kept in this computer's credential store."),
+                SettingsLayout.Secondary("Enter the HTTPS address of a VisoLoom-compatible server."),
+                VisoLoomPanel.CreateLabel("Access token"), token,
+                tokenHint,
                 SettingsLayout.Actions(check, remove), feedback));
             form.Visible = false;
             Content = SettingsLayout.Stack(
@@ -48,7 +47,12 @@ internal static class ServerSettings
             };
             address.TextChanged += (_, _) => { if (!busy) check.Enabled = address.Text.Trim().Length != 0; };
             check.Click += async (_, _) => await CheckAsync();
-            remove.Click += (_, _) => ConnectionSettings.DisconnectServer();
+            remove.Click += (_, _) =>
+            {
+                try { ConnectionSettings.DisconnectServer(); SetFeedback(""); }
+                catch (Exception ex) when (ConnectionSettings.StoreUnavailable(ex))
+                { SetFeedback("The access token could not be removed from this computer’s credential store."); }
+            };
             ConnectionSettings.Changed += ConnectionChanged;
             Reload();
         }
@@ -69,13 +73,25 @@ internal static class ServerSettings
                 address.Focus();
                 return;
             }
+            Uri origin;
             try
             {
-                EndpointPolicy.RequireUserServerEndpoint(new Uri(entered));
+                if (entered.Any(char.IsWhiteSpace)) throw new UriFormatException();
+                origin = new Uri(entered, UriKind.Absolute);
+                EndpointPolicy.RequireUserServerEndpoint(origin);
             }
             catch (Exception ex) when (ex is UriFormatException or ArgumentException)
             {
                 SetFeedback(ex is ArgumentException argument ? argument.Message : "Enter the server address, for example https://studio.example.");
+                return;
+            }
+            string accessToken = token.Text.Trim();
+            if (accessToken.Length == 0 && origin == ConnectionSettings.ServerOrigin)
+                accessToken = ConnectionSettings.ServerToken;
+            if (accessToken.Length == 0)
+            {
+                SetFeedback("Enter your server’s access token.");
+                token.Focus();
                 return;
             }
             busy = true;
@@ -85,12 +101,12 @@ internal static class ServerSettings
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                var models = await discover(entered, token.Text.Trim(), timeout.Token);
+                var capabilities = await discover(origin, accessToken, timeout.Token);
                 if (lifetime.IsCancellationRequested) return;
-                ConnectionSettings.SetServerToken(token.Text.Trim());
-                ConnectionSettings.ConfigureServer(entered);
-                ConnectionSettings.SetServerChecked(models.Count == 0 ? "" : models[0]);
-                SetFeedback(models.Count == 0 ? "The server offers no image models to use." : "Model list up to date.");
+                ConnectionSettings.ConfigureServer(origin, accessToken, capabilities);
+                token.Text = "";
+                SetFeedback(capabilities.Models.Count == 0 ? "This server offers no compatible image-editing models."
+                    : "Choose a model under Your server in the Render panel.");
             }
             catch (ProviderException ex) { if (!lifetime.IsCancellationRequested) SetFeedback(ex.Message); }
             catch (ArgumentException ex) { if (!lifetime.IsCancellationRequested) SetFeedback(ex.Message); }
@@ -115,10 +131,15 @@ internal static class ServerSettings
         {
             bool added = ConnectionSettings.ServerAddress.Length != 0;
             bool connected = ConnectionSettings.ServerConnected;
-            name.Text = added ? new Uri(ConnectionSettings.ServerAddress).Host : "No server added";
-            status.Text = connected
-                ? "Connected · " + ConnectionSettings.ServerModel
-                : added ? "Saved · Check the connection." : "Use a model running on another machine";
+            name.Text = Uri.TryCreate(ConnectionSettings.ServerAddress, UriKind.Absolute, out var saved)
+                ? saved.Authority : added ? "Server address needs updating" : "No server added";
+            int count = ConnectionSettings.ServerCapabilities?.Models.Count ?? 0;
+            string models = count == 1 ? "1 image model" : $"{count} image models";
+            status.Text = connected ? $"Connected · {models}" : count > 0 ? $"Saved · {models}"
+                : added ? "Saved · Check connection" : "Use a model running on another machine";
+            tokenHint.Text = ConnectionSettings.ServerToken.Length > 0
+                ? "Token saved. Leave blank to check the same address, or enter a new token."
+                : "Use the access token supplied by your server administrator.";
             SettingsLayout.ConnectionStatus(status, connected);
             toggle.Text = added ? "Manage…" : "Add server…";
             remove.Visible = added;
@@ -152,22 +173,10 @@ internal static class ServerSettings
             base.Dispose(disposing);
         }
 
-        private static async Task<IReadOnlyList<string>> DiscoverAsync(string endpoint, string token, CancellationToken ct)
+        private static async Task<CapabilitiesResponse> DiscoverAsync(Uri endpoint, string token, CancellationToken ct)
         {
-            using var client = new HttpClient { BaseAddress = new Uri(endpoint), Timeout = TimeSpan.FromSeconds(20) };
-            if (token.Length != 0)
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var response = await client.GetAsync("api/v1/capabilities", ct);
-            if (!response.IsSuccessStatusCode)
-                throw new ProviderException("serverCheckFailed", response.StatusCode == System.Net.HttpStatusCode.Unauthorized
-                    ? "The server did not accept this access token."
-                    : "The server did not answer with its model list.");
-            var body = await response.Content.ReadAsStringAsync(ct);
-            var capabilities = JsonSerializer.Deserialize<CapabilitiesResponse>(body, WireJson.Options)
-                ?? throw new ProviderException("serverCheckFailed", "The server did not answer with its model list.");
-            if (capabilities.ProtocolVersion != "1.0")
-                throw new ProviderException("serverCheckFailed", "The server runs a different VisoLoom protocol version.");
-            return capabilities.Models.Select(model => model.DisplayName).ToArray();
+            using var client = LocalProviderClient.ForServer(endpoint, token);
+            return await client.DiscoverAsync(ct);
         }
     }
 }

@@ -10,17 +10,38 @@ public sealed class LocalProviderClient : IRenderProvider
 {
     private readonly HttpClient client;
     private CapabilitiesResponse? capabilities;
-    private readonly string modelId;
+    private readonly string? modelId;
+    private readonly bool yourServer;
+    private bool IsPreparedEdit => modelId is not null && modelId != ReferenceCapabilities.ModelId;
+    private string ServerName => yourServer ? "Your server" : "The local engine";
     private readonly IImageProcessor? images;
     public LocalProviderClient(Uri endpoint, string token, HttpMessageHandler? handler = null, string modelId = ReferenceCapabilities.ModelId, IImageProcessor? images = null)
+        : this(endpoint, token, handler, modelId, images, yourServer: false) { }
+
+    public static LocalProviderClient ForServer(Uri endpoint, string token, string? modelId = null,
+        IImageProcessor? images = null, HttpMessageHandler? handler = null) =>
+        new(endpoint, token, handler, modelId, images, yourServer: true);
+
+    private LocalProviderClient(Uri endpoint, string token, HttpMessageHandler? handler, string? modelId, IImageProcessor? images, bool yourServer)
     {
-        EndpointPolicy.RequireLocalEndpoint(endpoint);
-        if (modelId != ReferenceCapabilities.ModelId && ManagedModels.Find(modelId) is null)
-            throw new ArgumentException("The local model is not supported.");
+        this.yourServer = yourServer;
+        if (yourServer)
+        {
+            EndpointPolicy.RequireUserServerEndpoint(endpoint);
+            if (modelId is not null && (!ServerModelProfile.IsIdentifier(modelId) || modelId == ReferenceCapabilities.ModelId))
+                throw new ArgumentException("Choose an image-editing model from your server.");
+        }
+        else
+        {
+            EndpointPolicy.RequireLocalEndpoint(endpoint);
+            if (modelId != ReferenceCapabilities.ModelId && ManagedModels.Find(modelId) is null)
+                throw new ArgumentException("The local model is not supported.");
+        }
         this.modelId = modelId;
         this.images = images;
-        if (string.IsNullOrWhiteSpace(token) || token.Any(char.IsControl))
-            throw new ArgumentException("A session token is required.");
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 4089 || token.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) ||
+            yourServer && token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '.' or '_' or '~' or '+' or '/' or '=')))
+            throw new ArgumentException(yourServer ? "Enter your server’s access token." : "A session token is required.");
         client = new HttpClient(handler ?? new HttpClientHandler
         {
             AllowAutoRedirect = false,
@@ -49,9 +70,9 @@ public sealed class LocalProviderClient : IRenderProvider
         var capabilities = await DiscoverAsync(cancellationToken).ConfigureAwait(false);
         return new()
         {
-            ProviderId = "local",
+            ProviderId = yourServer ? "server" : "local",
             CapabilityRevision = capabilities.CapabilityRevision,
-            Models = capabilities.Models.Where(m => m.Id == modelId).ToArray(),
+            Models = modelId is null ? capabilities.Models : capabilities.Models.Where(m => m.Id == modelId).ToArray(),
             MaximumImageBytes = capabilities.MaximumImageBytes,
             MaximumDecodedPixels = capabilities.MaximumDecodedPixels
         };
@@ -67,15 +88,43 @@ public sealed class LocalProviderClient : IRenderProvider
         catch (HttpRequestException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            throw new ProviderException("engineUnavailable", "The local engine did not respond. Start the engine and try again.");
+            throw new ProviderException("engineUnavailable", yourServer
+                ? "Your server did not respond over HTTPS. Check the address, certificate and network connection."
+                : "The local engine did not respond. Start the engine and try again.");
         }
-        if (value.ProtocolVersion != "1.0" || value.Models is null || !value.SceneSchemaVersions.Contains("1.0") || value.MaximumImageBytes <= 0 || value.MaximumImageBytes > 67_108_864 || value.MaximumDecodedPixels <= 0 || !value.Models.Any(m => m.Id == ReferenceCapabilities.ModelId && m.IsDevelopmentPassthrough && !m.SupportsPrompt))
-            throw new ProviderException("unsupportedCapabilities", "The server does not support this capture-test protocol.");
-        if (value.Models.Count(m => m.Id == modelId) != 1 || ManagedModels.Find(modelId) is { } definition &&
-            !SameManagedProfile(definition, value.Models.Single(m => m.Id == modelId)))
-            throw new ProviderException("modelUnavailable", "The selected local model is not ready. Check it in VisoLoom Settings.");
+        if (yourServer)
+        {
+            value = CompatibleServerCapabilities(value);
+            if (modelId is not null && !value.Models.Any(model => model.Id == modelId))
+                throw new ProviderException("modelUnavailable", "The selected server model is unavailable. Refresh the model list in Settings.");
+        }
+        else
+        {
+            if (value.ProtocolVersion != "1.0" || value.Models is null || !value.SceneSchemaVersions.Contains("1.0") ||
+                value.MaximumImageBytes <= 0 || value.MaximumImageBytes > 67_108_864 || value.MaximumDecodedPixels <= 0 ||
+                !value.Models.Any(m => m.Id == ReferenceCapabilities.ModelId && m.IsDevelopmentPassthrough && !m.SupportsPrompt))
+                throw new ProviderException("unsupportedCapabilities", "The server does not support this capture-test protocol.");
+            if (value.Models.Count(m => m.Id == modelId) != 1 || ManagedModels.Find(modelId) is { } definition &&
+                !SameManagedProfile(definition, value.Models.Single(m => m.Id == modelId)))
+                throw new ProviderException("modelUnavailable", "The selected local model is not ready. Check it in VisoLoom Settings.");
+        }
         capabilities = value;
         return value;
+    }
+
+    public static CapabilitiesResponse CompatibleServerCapabilities(CapabilitiesResponse value)
+    {
+        if (value.ProtocolVersion != "1.0" || value.SceneSchemaVersions?.Contains("1.0") != true ||
+            value.AuthenticationModes?.Contains("bearer") != true || value.CapabilityRevision is not { Length: > 0 and <= 128 } ||
+            value.Models is not { Count: <= 128 } || value.MaximumJsonBytes is <= 0 or > 2_097_152 ||
+            value.MaximumImageBytes is <= 0 or > 67_108_864 || value.MaximumUploadBytes <= 0 ||
+            value.MaximumDecodedPixels <= 0 || value.MaximumParts < 3)
+            throw new ProviderException("unsupportedCapabilities", "This server does not offer the authenticated VisoLoom v1 rendering protocol.");
+        return value with { Models = value.Models
+            .Where(ServerModelProfile.CanEdit)
+            .Where(model => ManagedModels.Find(model.Id) is not { } definition || SameManagedProfile(definition, model))
+            .GroupBy(model => model.Id, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray() };
     }
 
     public Task<ProviderResult> RenderAsync(SceneManifest scene, IReadOnlyDictionary<string, byte[]> assets, RenderIntent intent, ResolutionPlan plan, IProgress<ProviderProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -89,6 +138,7 @@ public sealed class LocalProviderClient : IRenderProvider
     private async Task<ProviderResult> RenderCoreAsync(SceneManifest scene, IReadOnlyDictionary<string, byte[]> assets,
         RenderIntent intent, ResolutionPlan plan, byte[]? preparedReference, IProgress<ProviderProgress>? progress, CancellationToken cancellationToken)
     {
+        if (modelId is null) throw new InvalidOperationException("Choose a server model before rendering.");
         if (modelId == ReferenceCapabilities.ModelId && plan.Final != scene.Frame)
         {
             if (images is null || plan != ResolutionPlanner.ReferencePlan(scene.Frame, intent.RequestedOutput))
@@ -110,12 +160,12 @@ public sealed class LocalProviderClient : IRenderProvider
         var caps = capabilities ?? await DiscoverAsync(cancellationToken).ConfigureAwait(false);
         if (assets.Count != 1 || !assets.TryGetValue("reference.png", out var image))
             throw new ArgumentException("Only reference.png is supported.");
-        if (ManagedModels.Find(modelId) is not null)
+        if (IsPreparedEdit)
         {
             if (SceneValidator.Validate(scene).Count != 0)
                 throw new ProviderException("invalidAsset", "A valid captured scene is required.");
             var pass = scene.Passes.Single(p => p.Kind == PassKind.Reference && p.Status == PassStatus.Available);
-            if (SceneValidator.Validate(scene).Count != 0 || PngHeader.Read(image) != scene.Frame ||
+            if (PngHeader.Read(image) != scene.Frame ||
                 pass.ByteCount != image.LongLength || pass.Sha256 != ContentDigest.Sha256(image) || images is null)
                 throw new ProviderException("invalidAsset", "The reference does not match the captured scene.");
             image = preparedReference ?? images.PrepareReference(image, plan);
@@ -133,14 +183,18 @@ public sealed class LocalProviderClient : IRenderProvider
             Intent = intent,
             Plan = plan,
             SceneDigest = sceneHash,
-            PreparedReference = ManagedModels.Find(modelId) is not null ? new(plan.Native, image.LongLength, ContentDigest.Sha256(image)) : null
+            PreparedReference = IsPreparedEdit ? new(plan.Native, image.LongLength, ContentDigest.Sha256(image)) : null
         };
-        var issues = SubmissionValidator.Validate(submission, scene, image, caps);
+        var issues = SubmissionValidator.Validate(submission, scene, image, caps, allowServerModels: yourServer);
         if (issues.Count != 0)
             throw new ProviderException(issues[0].Code, issues[0].Message);
+        if (yourServer && plan.Native.Pixels > caps.MaximumDecodedPixels)
+            throw new ProviderException("unsupportedResolution", "The prepared image exceeds your server’s pixel limit.");
         byte[] requestBytes = JsonSerializer.SerializeToUtf8Bytes(submission, WireJson.Options);
         if (sceneBytes.Length > caps.MaximumJsonBytes || requestBytes.Length > caps.MaximumJsonBytes)
             throw new ProviderException("metadataTooLarge", "The scene metadata exceeds the server limit.");
+        if (yourServer && (long)sceneBytes.Length + requestBytes.Length + image.Length > caps.MaximumUploadBytes)
+            throw new ProviderException("assetTooLarge", "The prepared request exceeds your server’s upload limit.");
         JobResponse? job = null;
         try
         {
@@ -178,11 +232,13 @@ public sealed class LocalProviderClient : IRenderProvider
                 lastRevision = job.Revision;
                 progress?.Report(new(job.State == ServerJobState.Queued ? "queued" : "rendering", job.Id,
                     job.StepProgress?.Phase, job.StepProgress?.Step, job.StepProgress?.Steps, job.StepProgress?.EtaSeconds,
-                    job.StepProgress?.PreviewPath));
+                    yourServer ? null : job.StepProgress?.PreviewPath));
                 await Task.Delay(1000 + Random.Shared.Next(250), cancellationToken).ConfigureAwait(false);
                 job = await JsonAsync<JobResponse>(HttpMethod.Get, $"/api/v1/jobs/{job.Id:D}", null, cancellationToken).ConfigureAwait(false);
             }
 
+            if (job.Id == Guid.Empty || job.Id != acceptedJobId || job.Revision < lastRevision)
+                throw new ProviderException("invalidJob", "The server returned inconsistent job state.");
             return await DownloadAsync(job, scene, image, sceneHash, plan, progress, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -198,12 +254,14 @@ public sealed class LocalProviderClient : IRenderProvider
                         await Task.Delay(100, timeout.Token).ConfigureAwait(false);
                         cancelled = await JsonAsync<JobResponse>(HttpMethod.Get, $"/api/v1/jobs/{job.Id:D}", null, timeout.Token).ConfigureAwait(false);
                     }
+                    if (cancelled.Id != job.Id)
+                        throw new ProviderException("invalidJob", "The server returned inconsistent cancellation state.");
                     if (cancelled.State == ServerJobState.Completed)
                         return await DownloadAsync(cancelled, scene, image, sceneHash, plan, progress, timeout.Token).ConfigureAwait(false);
                     if (cancelled.State == ServerJobState.Cancelled)
-                        throw new ProviderException("cancelled", "Local job cancelled after its worker stopped.", job.Id);
+                        throw new ProviderException("cancelled", "The server confirmed the render was cancelled.", job.Id);
                     if (cancelled.State == ServerJobState.Failed)
-                        throw new ProviderException("cancelled", "The local job stopped without a result.", job.Id);
+                        throw new ProviderException("cancelled", "The render stopped without a result.", job.Id);
                 }
                 catch (ProviderException ex) when (ex.Code == "cancelled")
                 {
@@ -214,7 +272,7 @@ public sealed class LocalProviderClient : IRenderProvider
                 }
             }
 
-            throw new ProviderException("cancelUnconfirmed", "Stopped waiting. The local server may still finish the accepted job.", job?.Id);
+            throw new ProviderException("cancelUnconfirmed", "Stopped waiting. The server may still finish the accepted job.", job?.Id);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -225,14 +283,16 @@ public sealed class LocalProviderClient : IRenderProvider
     private async Task<ProviderResult> DownloadAsync(JobResponse job, SceneManifest scene, byte[] image, string sceneHash, ResolutionPlan plan, IProgress<ProviderProgress>? progress, CancellationToken ct)
     {
         if (job.State != ServerJobState.Completed || job.Result is not { } result)
-            throw new ProviderException(job.Failure?.Code ?? "cancelled", $"The local job did not complete ({job.Failure?.Code ?? "cancelled"}).", job.Id);
+            throw new ProviderException(job.Failure?.Code ?? "cancelled", $"The render did not complete ({job.Failure?.Code ?? "cancelled"}).", job.Id);
         if (result.Outputs is not { Count: 1 } || result.SceneId != scene.SceneId || result.SceneDigest != sceneHash || (modelId == ReferenceCapabilities.ModelId ? !result.IsUnchangedReference || !result.Plan.IsExact : result.IsUnchangedReference) || result.ModelId != modelId || result.Plan != plan || result.ModelVersion != capabilities!.Models.Single(m => m.Id == modelId).Version)
             throw new ProviderException("invalidResult", "The result does not match the captured scene.", job.Id);
         var output = result.Outputs[0];
+        if (output is null || output.OutputId != (IsPreparedEdit ? "result" : "reference"))
+            throw new ProviderException("invalidResult", "The server did not return the expected image.", job.Id);
         string path = EndpointPolicy.RequireOutputPath(output.DownloadPath, job.Id, output.OutputId);
-        if (output.MimeType != "image/png" || output.Size != plan.Native || output.ByteCount <= 0 || output.ByteCount > (ManagedModels.Find(modelId) is not null ? 16_777_216 : capabilities!.MaximumImageBytes) ||
+        if (output.MimeType != "image/png" || output.Size != plan.Native || output.ByteCount <= 0 || output.ByteCount > (yourServer || !IsPreparedEdit ? capabilities!.MaximumImageBytes : 16_777_216) ||
             modelId == ReferenceCapabilities.ModelId && (output.ByteCount != image.LongLength || output.Sha256 != ContentDigest.Sha256(image)))
-            throw new ProviderException("invalidResult", "The output metadata differs from the unchanged reference.", job.Id);
+            throw new ProviderException("invalidResult", "The returned image metadata does not match the reviewed request.", job.Id);
         progress?.Report(new("downloading", job.Id));
         using var response = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         await RequireSuccess(response, ct).ConfigureAwait(false);
@@ -241,21 +301,21 @@ public sealed class LocalProviderClient : IRenderProvider
         byte[] bytes = await ReadBounded(response.Content, output.ByteCount, ct).ConfigureAwait(false);
         if (bytes.LongLength != output.ByteCount || ContentDigest.Sha256(bytes) != output.Sha256 || PngHeader.Read(bytes) != plan.Native ||
             modelId == ReferenceCapabilities.ModelId && !bytes.AsSpan().SequenceEqual(image))
-            throw new ProviderException("invalidResult", "The returned image failed reference validation.", job.Id);
+            throw new ProviderException("invalidResult", "The returned image failed validation.", job.Id);
         byte[] native = bytes;
-        if (ManagedModels.Find(modelId) is not null)
+        if (IsPreparedEdit)
         {
             progress?.Report(new("processing", job.Id));
             bytes = images!.NormalizeResult(native, plan);
             if (PngHeader.ReadExport(bytes) != plan.Final)
-                throw new ProviderException("invalidResult", "The restored local image has the wrong dimensions.");
+                throw new ProviderException("invalidResult", "The restored image has the wrong dimensions.");
         }
         return new(bytes, new RenderResult
         {
             ResultId = job.Id,
             SceneId = scene.SceneId,
             SceneDigest = sceneHash,
-            ProviderId = "local",
+            ProviderId = yourServer ? "server" : "local",
             ModelId = result.ModelId,
             ModelVersion = result.ModelVersion,
             Plan = result.Plan,
@@ -263,14 +323,14 @@ public sealed class LocalProviderClient : IRenderProvider
             RemoteJobId = job.Id.ToString("D"),
             OutputSha256 = ContentDigest.Sha256(bytes),
             OutputByteCount = bytes.LongLength,
-            NativeOutputSha256 = ManagedModels.Find(modelId) is not null ? output.Sha256 : null,
-            NativeOutputByteCount = ManagedModels.Find(modelId) is not null ? output.ByteCount : null,
+            NativeOutputSha256 = IsPreparedEdit ? output.Sha256 : null,
+            NativeOutputByteCount = IsPreparedEdit ? output.ByteCount : null,
             IsUnchangedReference = result.IsUnchangedReference,
             ConsumedPasses = result.ConsumedPasses,
             OmittedPasses = result.OmittedPasses,
             ProcessingHistory = result.ProcessingHistory,
             Warnings = result.Warnings
-        }) { NativePngBytes = ManagedModels.Find(modelId) is not null ? native : null };
+        }) { NativePngBytes = IsPreparedEdit ? native : null };
     }
 
     private static bool SameManagedProfile(ManagedModelDefinition definition, ModelCapabilities model)
@@ -312,10 +372,14 @@ public sealed class LocalProviderClient : IRenderProvider
         }
     }
 
-    private static async Task RequireSuccess(HttpResponseMessage response, CancellationToken ct)
+    private async Task RequireSuccess(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode)
             return;
+        if (yourServer && response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new ProviderException("authenticationRequired", "Your server did not accept the access token. Check it in Settings.");
+        if (yourServer && (int)response.StatusCode is >= 300 and < 400)
+            throw new ProviderException("serverRedirect", "Your server redirected the request. Enter its final HTTPS address in Settings.");
         string code = response.StatusCode == HttpStatusCode.Unauthorized ? "authenticationRequired" : "serverRejected";
         try
         {
@@ -327,7 +391,7 @@ public sealed class LocalProviderClient : IRenderProvider
         {
         }
 
-        throw new ProviderException(code, $"The reference server rejected the request (HTTP {(int)response.StatusCode}, {code}).");
+        throw new ProviderException(code, $"{ServerName} rejected the request (HTTP {(int)response.StatusCode}, {code}).");
     }
 
     private static async Task<byte[]> ReadBounded(HttpContent content, long maximum, CancellationToken ct)

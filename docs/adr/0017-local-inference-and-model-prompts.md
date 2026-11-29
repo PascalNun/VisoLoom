@@ -1,6 +1,6 @@
 # ADR 0017 — Local engines, self-hosted connections and concise editing prompts
 
-Status: Implementation direction confirmed by the user on 2026-10-14. The Draw Things calibration, prepared Mac engine/service bridge and local Settings/model selection are implemented. Loaded Rhino acceptance, production installation, Windows inference and office-connection UI remain open.
+Status: Implementation direction confirmed by the user on 2026-10-14. The Draw Things calibration, prepared Mac engine/service bridge and local Settings/model selection are implemented. Loaded Rhino acceptance, production installation, Windows inference and managed deployment remain open. The [Your server workflow](../architecture/your-server.md) supports opt-in authenticated HTTPS rendering.
 
 ## Decision
 

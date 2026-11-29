@@ -612,6 +612,10 @@ public sealed class VisoLoomPanel : Panel
         AddCloud("bfl", "Black Forest Labs", BflImageProvider.AccountModel(BflImageProvider.ModelId),
             ConnectionSettings.BflIsReady, ConnectionSettings.AvailableBflModels.Where(model => BflImageProvider.IsCuratedModel(model.Id)));
 
+        foreach (var server in ConnectionSettings.ServerCapabilities?.Models ?? [])
+            choices.Add(new("server:" + server.Id, "Your server", ModelName(server.DisplayName),
+                "Your server · " + ConnectionSettings.ServerOrigin?.Authority, ModelId: server.Id, Version: server.Version));
+
         var profile = session.SelectedModel;
         choices.Add(new("local", "Diagnostics", "Capture test", "This computer"));
 
@@ -633,9 +637,11 @@ public sealed class VisoLoomPanel : Panel
                 "google" => "Cloud · Google",
                 "xai" => "Cloud · xAI",
                 "bfl" => "Cloud · Black Forest Labs",
+                "server" => "Your server",
                 _ => "Model"
             };
-            current = new("", providerKey == "managed" ? "This computer" : "Cloud", PinnedModelName(saved), destination,
+            string section = providerKey switch { "managed" => "This computer", "server" => "Your server", _ => "Cloud" };
+            current = new("", section, PinnedModelName(saved), destination,
                 "Unavailable", Subgroup: CloudProviderName(providerKey), ModelId: saved.ModelId, Version: saved.ModelVersion);
         }
         if (providerKey == "managed" && profile is null)
@@ -816,6 +822,7 @@ public sealed class VisoLoomPanel : Panel
         disclosure.Text = session.SelectedProvider switch
         {
             "managed" => "",
+            "server" => $"Sends the prepared image, prompt and framing to {ConnectionSettings.ServerOrigin?.Authority}.",
             "openai" => "Sends the source image and scene guidance to OpenAI.",
             "google" => "Sends the source image and scene guidance to Google.",
             "xai" => "Sends the source image and scene guidance to xAI.",
@@ -844,6 +851,7 @@ public sealed class VisoLoomPanel : Panel
         sceneContext.Text = session.SelectedProvider switch
         {
             "managed" => "Uses the Rhino capture and the composed prompt on this computer.",
+            "server" => "Sends the prepared image, composed prompt, camera, framing and units to your server.",
             "openai" or "google" or "xai" or "bfl" => "Uses the Rhino capture, composed prompt, camera, framing, units, active clipping planes and material context. Names depend on your connection settings.",
             "local" when captureTest => "Returns the captured image.",
             _ => "Choose a model to see what it uses."
@@ -851,6 +859,7 @@ public sealed class VisoLoomPanel : Panel
         guidanceSummary.Text = session.SelectedProvider switch
         {
             "managed" => "Image and prompt",
+            "server" => "Image, prompt and framing",
             "openai" or "google" or "xai" or "bfl" => "Image, prompt and Rhino context",
             _ => ""
         };

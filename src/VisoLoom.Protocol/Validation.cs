@@ -60,7 +60,7 @@ public static class PngHeader
 
 public static class SubmissionValidator
 {
-    public static IReadOnlyList<ValidationIssue> Validate(JobSubmission request, SceneManifest scene, byte[] reference, CapabilitiesResponse capabilities)
+    public static IReadOnlyList<ValidationIssue> Validate(JobSubmission request, SceneManifest scene, byte[] reference, CapabilitiesResponse capabilities, bool allowServerModels = false)
     {
         var issues = SceneValidator.Validate(scene).ToList();
         if (issues.Count != 0)
@@ -74,14 +74,16 @@ public static class SubmissionValidator
             Error("capabilityChanged", "capabilityRevision", "Discover capabilities again before submitting.");
         var model = capabilities.Models.SingleOrDefault(m => m.Id == request.ModelId && m.Version == request.ModelVersion);
         var definition = ManagedModels.Find(request.ModelId);
-        bool managed = definition is not null && model is not null;
+        bool preparedEdit = model is not null && (definition is not null || allowServerModels && ServerModelProfile.CanEdit(model));
+        int promptLimit = definition?.MaximumPromptBytes ?? ServerModelProfile.MaximumPromptBytes;
+        long imageLimit = definition?.MaximumImageBytes ?? capabilities.MaximumImageBytes;
         if (model is null)
             Error("unsupportedModel", "modelId", "The selected model is not available.");
-        if (!managed && (request.ModelId != ReferenceCapabilities.ModelId || request.ModelVersion != ReferenceCapabilities.ModelVersion))
+        if (!preparedEdit && (request.ModelId != ReferenceCapabilities.ModelId || request.ModelVersion != ReferenceCapabilities.ModelVersion))
             Error("unsupportedModel", "modelId", "The selected model is not supported.");
-        if (!managed && (request.PreparedReference is not null || request.Plan is null || !request.Plan.IsExact || request.Plan.Capture != scene.Frame || request.Intent is null || request.Intent.RequestedOutput != scene.Frame || request.Intent.PresetId != ReferenceCapabilities.ModelId || !string.IsNullOrEmpty(request.Intent.UserPrompt) || !string.IsNullOrEmpty(request.Intent.EffectivePrompt)))
+        if (!preparedEdit && (request.PreparedReference is not null || request.Plan is null || !request.Plan.IsExact || request.Plan.Capture != scene.Frame || request.Intent is null || request.Intent.RequestedOutput != scene.Frame || request.Intent.PresetId != ReferenceCapabilities.ModelId || !string.IsNullOrEmpty(request.Intent.UserPrompt) || !string.IsNullOrEmpty(request.Intent.EffectivePrompt)))
             Error("unsupportedIntent", "intent", "Passthrough supports an exact capture only; modes and prompts have no effect.");
-        if (managed)
+        if (preparedEdit)
         {
             try
             {
@@ -89,24 +91,24 @@ public static class SubmissionValidator
                     request.PreparedReference is not { } prepared || prepared.Size != request.Plan.Native || prepared.ByteCount != reference.LongLength || prepared.Sha256 != ContentDigest.Sha256(reference) ||
                     request.Intent.DisclosedContextFields is not { Count: 0 } || string.IsNullOrEmpty(request.Intent.EffectivePrompt) || request.Intent.EffectivePrompt.Contains('\0') ||
                     !request.Intent.EffectivePrompt.Contains(PreservationRules.Objective, StringComparison.Ordinal) ||
-                    Encoding.UTF8.GetByteCount(request.Intent.EffectivePrompt) > definition!.MaximumPromptBytes)
+                    Encoding.UTF8.GetByteCount(request.Intent.EffectivePrompt) > promptLimit)
                     Error("unsupportedIntent", "intent", "Preview a complete prepared frame and bounded local editing prompt.");
             }
             catch (Exception ex) when (ex is ArgumentException or OverflowException)
             { Error("unsupportedIntent", "plan", "The local model frame plan is not supported."); }
         }
-        if (!managed && !ResolutionPlanner.Supports(scene.Frame, capabilities.Models[0].Resolution))
+        if (!preparedEdit && model is not null && !ResolutionPlanner.Supports(scene.Frame, model.Resolution))
             Error("unsupportedResolution", "frame", "The capture exceeds the model's limits.");
         if (scene.Passes.Any(p => p.Status == PassStatus.Available && p.Kind != PassKind.Reference))
             Error("unsupportedPass", "passes", "Only the reference pass may be uploaded.");
         var pass = scene.Passes.FirstOrDefault(p => p.Kind == PassKind.Reference && p.Status == PassStatus.Available);
-        if (pass is null || pass.FileName != "reference.png" || !managed && (pass.ByteCount != reference.LongLength || pass.Sha256 != ContentDigest.Sha256(reference)))
+        if (pass is null || pass.FileName != "reference.png" || !preparedEdit && (pass.ByteCount != reference.LongLength || pass.Sha256 != ContentDigest.Sha256(reference)))
             Error("invalidAsset", "reference", "The reference does not match its manifest.");
-        if (reference.LongLength > capabilities.MaximumImageBytes || managed && reference.LongLength > definition!.MaximumImageBytes)
+        if (reference.LongLength > capabilities.MaximumImageBytes || preparedEdit && reference.LongLength > imageLimit)
             Error("assetTooLarge", "reference", "The reference exceeds the image byte limit.");
         try
         {
-            if (PngHeader.Read(reference) != (managed ? request.Plan?.Native : scene.Frame))
+            if (PngHeader.Read(reference) != (preparedEdit ? request.Plan?.Native : scene.Frame))
                 Error("invalidAsset", "reference", "PNG dimensions differ from the capture frame.");
         }
         catch (ArgumentException)

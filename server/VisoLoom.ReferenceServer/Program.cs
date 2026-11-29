@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using VisoLoom.Core;
@@ -34,11 +35,17 @@ namespace VisoLoom.ReferenceServer
             var builder = WebApplication.CreateBuilder(args);
             // No request-body, token, source-path or framework exception logs in normal operation.
             builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls($"http://127.0.0.1:{options.Port}");
+            var certificate = options.Office is { } office
+                ? X509CertificateLoader.LoadPkcs12FromFile(office.CertificateFile, office.CertificatePassword)
+                : null;
+            if (options.Office is null)
+                builder.WebHost.UseUrls($"http://127.0.0.1:{options.Port}");
             builder.WebHost.ConfigureKestrel(k =>
             {
                 k.Limits.MaxRequestBodySize = options.MaximumRequestBytes;
                 k.Limits.MaxConcurrentConnections = 8;
+                if (options.Office is { } https)
+                    k.Listen(https.BindAddress, https.Origin.Port, listener => listener.UseHttps(certificate!));
             });
             builder.Services.AddSingleton(options);
             builder.Services.AddSingleton<JobStore>();
@@ -69,7 +76,8 @@ namespace VisoLoom.ReferenceServer
             };
             caps = caps with
             {
-                Models = options.LocalEngine is { } engine ? caps.Models.Concat(engine.Models).ToArray() : caps.Models,
+                Models = options.Office is not null ? options.LocalEngine?.Models ?? []
+                    : options.LocalEngine is { } engine ? caps.Models.Concat(engine.Models).ToArray() : caps.Models,
             };
             caps = caps with
             {
@@ -78,12 +86,20 @@ namespace VisoLoom.ReferenceServer
             byte[] expectedTokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(options.BearerToken));
             var uploadSlots = new SemaphoreSlim(2);
             app.Lifetime.ApplicationStopped.Register(uploadSlots.Dispose);
+            if (certificate is not null)
+                app.Lifetime.ApplicationStopped.Register(certificate.Dispose);
             app.Use(async (context, next) =>
             {
                 try
                 {
-                    if (context.Request.Headers.ContainsKey("Origin") || context.Request.Headers.ContainsKey("Forwarded") || context.Request.Headers.ContainsKey("X-Forwarded-Host") || !IPAddress.TryParse(context.Request.Host.Host.Trim('[', ']'), out var host) || !IPAddress.IsLoopback(host) || context.Request.Host.Port != options.Port || context.Connection.RemoteIpAddress is { } remote && !IPAddress.IsLoopback(remote))
-                        throw new ProtocolFailure(403, "policyDenied", "The development server accepts direct loopback requests only.");
+                    bool allowed = options.Office is { } https
+                        ? context.Request.IsHttps && https.Accepts(context.Request.Host)
+                        : IPAddress.TryParse(context.Request.Host.Host.Trim('[', ']'), out var host) && IPAddress.IsLoopback(host) &&
+                            context.Request.Host.Port == options.Port &&
+                            (context.Connection.RemoteIpAddress is not { } remote || IPAddress.IsLoopback(remote));
+                    if (!allowed || context.Request.Headers.ContainsKey("Origin") || context.Request.Headers.ContainsKey("Forwarded") ||
+                        context.Request.Headers.ContainsKey("X-Forwarded-Host"))
+                        throw new ProtocolFailure(403, "policyDenied", "Use the server’s configured address and transport.");
                     var authorization = context.Request.Headers.Authorization.ToString();
                     if (!authorization.StartsWith("Bearer ", StringComparison.Ordinal) || authorization.Length > 4096 || !CryptographicOperations.FixedTimeEquals(expectedTokenHash, SHA256.HashData(Encoding.UTF8.GetBytes(authorization[7..]))))
                         throw new ProtocolFailure(401, "authenticationRequired", "A valid session token is required.");

@@ -165,6 +165,49 @@ public static class PanelCheck
         }));
     }
 
+    public static void RunServerSelection(string report)
+    {
+        string path = Path.Combine(Path.GetDirectoryName(report)!, "server-model.3dm");
+        var model = ManagedModels.KleinFourBit.Create("server-fixture");
+        SetConnection("https://studio.example", model);
+        using var document = RhinoDoc.CreateHeadless(null) ?? throw new InvalidOperationException("Could not create the server fixture.");
+        var session = CaptureCoordinator.ForDocument(document.RuntimeSerialNumber);
+        session.ChooseModel(document, "server:" + model.Id);
+        var chosen = session.SelectedModel;
+        bool choosesExactModel = chosen?.Capabilities == model && chosen.ServerOrigin?.Host == "studio.example" && session.IsConfigured;
+        if (!document.SaveAs(path)) throw new IOException("Could not save the server model fixture.");
+        using var reopened = RhinoDoc.OpenHeadless(path) ?? throw new IOException("Could not reopen the server model fixture.");
+        var restored = CaptureCoordinator.ForDocument(reopened.RuntimeSerialNumber);
+        bool restoresModel = restored.UsingProjectPin && restored.SelectedModel?.Identity == chosen?.Identity;
+        SetConnection("https://another.example", model);
+        bool forbidsSubstitution = restored.SelectedModel is null && !restored.IsConfigured;
+        restored.ChooseModel(reopened, "server:" + model.Id);
+        bool explicitSwitchWorks = restored.SelectedModel?.ServerOrigin?.Host == "another.example";
+
+        var source = SceneFixture.Create() with
+        {
+            Layers = [new() { Id = Guid.NewGuid(), Name = "Private layer" }],
+            Materials = [new() { Id = Guid.NewGuid(), Name = "Private material" }]
+        };
+        var uploaded = CaptureCoordinator.ServerScene(source);
+        bool excludesProjectMetadata = uploaded.Layers.Count == 0 && uploaded.Materials.Count == 0 &&
+            uploaded.SceneId == source.SceneId && uploaded.Frame == source.Frame && uploaded.Camera == source.Camera &&
+            uploaded.Passes.Single() == source.Passes.Single(pass => pass.Kind == PassKind.Reference);
+        File.WriteAllText(report, JsonSerializer.Serialize(new
+        {
+            choosesExactModel, restoresModel, forbidsSubstitution, explicitSwitchWorks, excludesProjectMetadata
+        }));
+
+        static void SetConnection(string address, ModelCapabilities profile)
+        {
+            typeof(ConnectionSettings).GetProperty(nameof(ConnectionSettings.ServerAddress))!.SetValue(null, address);
+            typeof(ConnectionSettings).GetProperty(nameof(ConnectionSettings.ServerCapabilities))!.SetValue(null,
+                ReferenceCapabilities.Create() with { Models = [profile] });
+            typeof(ConnectionSettings).GetField("serverToken", BindingFlags.NonPublic | BindingFlags.Static)!
+                .SetValue(null, "authored-fixture");
+        }
+    }
+
     public static void RunModelChooser(string report)
     {
         var local = new PanelChoice("managed:fixture", "This computer", "Local fixture", "This computer");
