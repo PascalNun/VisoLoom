@@ -6,15 +6,19 @@ using VisoLoom.Protocol;
 namespace VisoLoom.Plugin;
 
 internal sealed record ProjectRenderRow(Guid ResultId, string File, string Model, string ViewName,
-    string DisplayStyle, int Width, int Height, DateTimeOffset CompletedAt, bool IsCaptureTest, string? AutomaticFile = null)
+    string DisplayStyle, int Width, int Height, DateTimeOffset CompletedAt, bool IsCaptureTest, string? AutomaticFile = null,
+    bool ProjectRelative = false, bool Temporary = false)
 {
     public PixelSize Frame => new(Width, Height);
+    public string ImagePath => Path.IsPathFullyQualified(File) && (System.IO.File.Exists(File) || AutomaticFile is null)
+        ? File : AutomaticFile is { } fallback && Path.IsPathFullyQualified(fallback) ? fallback : "";
 }
 
 internal static class ProjectRenderIndex
 {
     private const string LegacyKey = "VisoLoom\\RenderIndexV1";
     private const string Section = "VisoLoom.RenderHistoryV2";
+    private const string RemovedSection = "VisoLoom.RemovedRenders";
     private const int MaximumLegacyLength = 8192;
     private const int MaximumEntryLength = 8192;
 
@@ -45,7 +49,11 @@ internal static class ProjectRenderIndex
             if (IsValid(row) && row.ResultId == id)
                 rows[id] = row;
         }
-        return rows.Values.OrderByDescending(row => row.CompletedAt).ToArray();
+        foreach (string entry in doc.Strings.GetEntryNames(RemovedSection))
+            if (Guid.TryParseExact(entry, "N", out var id)) rows.Remove(id);
+        return rows.Values.Select(row => row.ProjectRelative
+            ? row with { File = ResolveRelative(doc.Path, row.File) ?? "", ProjectRelative = false }
+            : row).OrderByDescending(row => row.CompletedAt).ToArray();
     }
 
     public static IReadOnlyList<ProjectRenderRow> Append(RhinoDoc? doc, ProjectRenderRow row,
@@ -56,15 +64,50 @@ internal static class ProjectRenderIndex
         if (doc is null || doc.IsReadOnly || !IsValid(row))
             return rows;
 
-        string json = JsonSerializer.Serialize(row, WireJson.Options);
+        var saved = !row.Temporary && RelativePath(doc.Path, row.File) is { } relative
+            ? row with { File = relative, ProjectRelative = true, AutomaticFile = null }
+            : row;
+        string json = JsonSerializer.Serialize(saved, WireJson.Options);
         if (json.Length > MaximumEntryLength)
             return rows;
         string entry = row.ResultId.ToString("N");
         doc.Strings.SetString(Section, entry, json);
         if (doc.Strings.GetValue(Section, entry) == json)
+        {
+            doc.Strings.Delete(RemovedSection, entry);
             doc.Modified = true;
+        }
         return rows;
     }
+
+    public static void Remove(RhinoDoc doc, Guid resultId)
+    {
+        if (doc.IsReadOnly) return;
+        string entry = resultId.ToString("N");
+        doc.Strings.Delete(Section, entry);
+        if (doc.Strings.GetValue(LegacyKey) is { Length: > 0 and <= MaximumLegacyLength } legacy &&
+            ReadJson<ProjectRenderRow[]>(legacy)?.Any(row => row?.ResultId == resultId) == true)
+            doc.Strings.SetString(RemovedSection, entry, "1");
+        doc.Modified = true;
+    }
+
+    public static string? DirectoryFor(string? documentPath) =>
+        documentPath is { Length: > 0 } && Path.IsPathFullyQualified(documentPath) ? Path.GetDirectoryName(documentPath) : null;
+
+    public static string? RelativePath(string? documentPath, string file)
+    {
+        if (DirectoryFor(documentPath) is not { } directory || !Path.IsPathFullyQualified(file)) return null;
+        string relative = Path.GetRelativePath(directory, file).Replace(Path.DirectorySeparatorChar, '/');
+        return IsRelativePath(relative) ? relative : null;
+    }
+
+    public static string? ResolveRelative(string? documentPath, string relative) =>
+        DirectoryFor(documentPath) is { } directory && IsRelativePath(relative)
+            ? Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)) : null;
+
+    private static bool IsRelativePath(string path) => path is { Length: > 0 and <= 1024 } &&
+        !path.Contains('\\') && !path.Contains(':') && !path.Any(char.IsControl) &&
+        path.Split('/').All(part => part is not ("" or "." or ".."));
 
     private static T? ReadJson<T>(string json) where T : class
     {
@@ -74,7 +117,8 @@ internal static class ProjectRenderIndex
 
     private static bool IsValid([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ProjectRenderRow? row) =>
         row is not null && row.ResultId != Guid.Empty &&
-        IsImagePath(row.File) && (row.AutomaticFile is null || IsImagePath(row.AutomaticFile)) &&
+        (row.ProjectRelative ? IsRelativePath(row.File) && row.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase) : IsImagePath(row.File)) &&
+        (row.AutomaticFile is null || IsImagePath(row.AutomaticFile)) &&
         row.Model is { Length: > 0 and <= 128 } &&
         row.ViewName is { Length: <= 256 } &&
         row.DisplayStyle is { Length: <= 256 } &&
@@ -82,6 +126,8 @@ internal static class ProjectRenderIndex
         row.CompletedAt != default;
 
     private static bool IsImagePath(string path) =>
-        path is { Length: > 0 and <= 1024 } && Path.IsPathFullyQualified(path) &&
+        path is { Length: > 0 and <= 1024 } && (Path.IsPathFullyQualified(path) || path.StartsWith('/') ||
+            path.Length > 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\' ||
+            path.StartsWith("\\\\", StringComparison.Ordinal)) &&
         path.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
 }

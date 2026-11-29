@@ -115,10 +115,11 @@
       <small class="vr-caption" data-caption>Façade · 1,152 × 896 px · Saved</small>
       <div class="vr-recent">
         <div class="vr-inspector-head">
-          <button type="button" data-control="history" aria-expanded="false" aria-controls="vr-gallery">Recent renders ▾</button>
+          <span>Recent renders</span>
+          <button type="button" data-control="render-folder">Open render folder</button>
         </div>
-        <div class="vr-thumbnails" data-recent-strip></div>
-        <div id="vr-gallery" class="vr-history" aria-label="Project renders" hidden></div>
+        <small data-example-folder hidden>Model.3dm → Model Renders</small>
+        <div class="vr-thumbnails" data-recent-strip aria-label="Project renders"></div>
       </div>
     </section>
     </div>
@@ -263,12 +264,8 @@
   #visoloom-render-study .vr-comparison input { width: 100%; accent-color: var(--vr-accent); }
   #visoloom-render-study .vr-caption { color: var(--vr-muted); }
   #visoloom-render-study .vr-recent { display: grid; gap: 6px; border-top: 1px solid var(--vr-line); padding-top: 6px; }
-  #visoloom-render-study .vr-history { display: grid; gap: 5px; max-block-size: 145px; overflow-y: auto; margin-top: 7px; padding: 2px; }
-  #visoloom-render-study .vr-history button { display: flex; align-items: center; gap: 8px; text-align: left; }
-  #visoloom-render-study .vr-history img { width: 60px; height: 42px; object-fit: cover; margin: 0; }
-  #visoloom-render-study .vr-history small { display: block; }
-  #visoloom-render-study .vr-thumbnails { display: flex; gap: 5px; }
-  #visoloom-render-study .vr-thumbnails button { padding: 2px; }
+  #visoloom-render-study .vr-thumbnails { display: flex; gap: 5px; overflow-x: auto; padding: 2px; }
+  #visoloom-render-study .vr-thumbnails button { padding: 2px; flex: none; }
   #visoloom-render-study .vr-thumbnails img { display: block; width: 66px; height: 48px; object-fit: cover; border-radius: 3px; }
   #visoloom-render-study dialog { max-width: min(580px, calc(100% - 18px)); box-sizing: border-box; padding: 8px; color: var(--vr-text); background: var(--vr-panel); border: 1px solid var(--vr-line); border-radius: 8px; }
   #visoloom-render-study dialog::backdrop { background: #0008; }
@@ -334,7 +331,6 @@
   const localState = { flux2: 'Installed', flux3: 'Installed' };
   let startup;
   let pickerLocation = data[state.model].location;
-  const gallery = pick('#vr-gallery');
   const panelBody = pick('.vr-viewport');
   let presetDraft;
   const presetName = pick('[data-preset-name]');
@@ -503,7 +499,7 @@
     refresh();
 
   }));
-  function thumbnail(item, index, showLabel) {
+  function thumbnail(item, index) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.recent = index;
@@ -512,11 +508,6 @@
     image.src = item.result;
     image.alt = '';
     button.append(image);
-    if (showLabel) {
-      const caption = document.createElement('span');
-      caption.textContent = item.label;
-      button.append(caption);
-    }
     button.addEventListener('click', () => {
       state.selected = index;
       state.source = 'result';
@@ -526,16 +517,11 @@
   }
 
   const strip = pick('[data-recent-strip]');
-  images.forEach((item, index) => {
-    if (index < 3) strip.append(thumbnail(item, index, false));
-    gallery.append(thumbnail(item, index, true));
-  });
+  images.forEach((item, index) => strip.append(thumbnail(item, index)));
   bind('setup', 'click', () => { state.setup = !state.setup; refresh(); });
-  bind('history', 'click', () => {
-    gallery.hidden = !gallery.hidden;
-    strip.hidden = !gallery.hidden;
-    control('history').setAttribute('aria-expanded', String(!gallery.hidden));
-    control('history').textContent = gallery.hidden ? 'Recent renders ▾' : 'Recent renders ▴';
+  bind('render-folder', 'click', () => {
+    const folder = pick('[data-example-folder]');
+    folder.hidden = !folder.hidden;
   });
   bind('settings', 'click', () => settingsDialog.showModal());
   bind('close-settings', 'click', () => settingsDialog.close());

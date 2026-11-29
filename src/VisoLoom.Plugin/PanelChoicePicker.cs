@@ -12,7 +12,9 @@ internal sealed class PanelChoicePicker : StackLayout
     private const int VisibleRows = 13;
     private const int PickerHeight = 260;
     private sealed record ChoiceRow(string Title, PanelChoice? Choice = null, bool Section = false);
-    private readonly Button opener = new() { Width = 1, Cursor = Cursors.Pointer };
+    private readonly Button opener = new() { Width = 1, Height = RenderControlStyle.FieldHeight, Cursor = Cursors.Pointer };
+    private readonly Label chevron = new() { Text = "⌄", TextAlignment = TextAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center, Width = 23, Cursor = Cursors.Pointer };
     private readonly WrappingLabel destination = SettingsLayout.Secondary("");
     private readonly StackLayout rows = SettingsLayout.Stack();
     private readonly Panel options;
@@ -40,7 +42,25 @@ internal sealed class PanelChoicePicker : StackLayout
         grouped.Items[1].Expand = true;
         options = SettingsLayout.Inset(groupProviders ? grouped : rows);
         options.Visible = false;
-        Items.Add(opener);
+        var field = new Panel
+        {
+            BackgroundColor = SettingsLayout.DividerColor, Padding = 1,
+            Content = new TableLayout
+            {
+                BackgroundColor = SystemColors.ControlBackground,
+                Rows = { new TableRow(new TableCell(opener, true), chevron) }
+            }
+        };
+        Items.Add(field);
+        RenderControlStyle.AlignPicker(opener);
+        chevron.MouseDown += (_, e) =>
+        {
+            if (Enabled && (e.Buttons & MouseButtons.Primary) != 0) opener.PerformClick();
+        };
+        opener.MouseEnter += (_, _) => field.BackgroundColor = SystemColors.Highlight;
+        opener.MouseLeave += (_, _) => field.BackgroundColor = opener.HasFocus ? SystemColors.Highlight : SettingsLayout.DividerColor;
+        opener.GotFocus += (_, _) => field.BackgroundColor = SystemColors.Highlight;
+        opener.LostFocus += (_, _) => field.BackgroundColor = SettingsLayout.DividerColor;
         Items.Add(destination);
         opener.Click += (_, _) =>
         {
@@ -73,6 +93,7 @@ internal sealed class PanelChoicePicker : StackLayout
     {
         if (!isOpen) return;
         isOpen = options.Visible = false;
+        chevron.Text = "⌄";
     }
 
     public void SetDockWidth(int width)
@@ -85,6 +106,7 @@ internal sealed class PanelChoicePicker : StackLayout
     private void Open()
     {
         isOpen = options.Visible = true;
+        chevron.Text = "⌃";
         shownProvider = selection is { } selected ? Provider(selected) : null;
         PopulateRows();
         opener.Focus();
@@ -107,7 +129,7 @@ internal sealed class PanelChoicePicker : StackLayout
 
     private void UpdateOpener()
     {
-        opener.Text = selection?.Name + "  ▾";
+        opener.Text = selection?.Name ?? "";
         opener.ToolTip = selection is { } choice ? ChoiceDetails(choice) : null;
     }
 

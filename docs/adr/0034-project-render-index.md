@@ -1,17 +1,19 @@
-# ADR 0034 — The Rhino file carries the project render index
+# ADR 0034 — Project render files and links
 
-Status: Decided 2026-11-24, revised 2026-11-28 for durable comparison sources.
+Status: Decided 2026-11-24, revised 2026-11-29 for visible project storage.
 
 ## Decision
 
-Record one bounded Rhino document user-text entry for each successfully saved output. Use the section `VisoLoom.RenderHistoryV2` and the result ID as the entry name. Each entry records the saved PNG location, model, view, display style, output size, completion time and whether it was a capture test. Saving the Rhino file persists the references. The PNG files remain on disk. New entries also record the automatic copy when available so it can be used if the preferred export has moved.
+Save each completed render in a dated folder under `<model name> Renders` beside the Rhino document. **Image saving** lets the user choose another project folder. Earlier installations with a preferred folder begin with that preference when it is available. Each dated folder holds the result PNG, the exact Rhino source PNG, and a small record of the image dimensions and content digests. Publish the three files together before recording the link. Confirm both digests before restoring a comparison from disk.
 
-Read the previous `VisoLoom\RenderIndexV1` records alongside the individual entries. Deduplicate by result ID and use the newer format when both contain the same render. The former index retained twelve references. Result files that had already fallen out of that list are not automatically associated with the project. A read-only or closed document can still leave the saved image on disk.
+Store one bounded Rhino user-text entry per result in `VisoLoom.RenderHistoryV2`. Use a relative link when the render is beneath the Rhino document’s directory. Saving the Rhino file persists the links. Moving the model together with its render folders keeps relative links usable, including on another computer. Treat folders chosen outside the project as absolute links. A Rhino-only Save As to a different directory needs the corresponding render folders alongside the new file to retain its relative links.
 
-Keep the original Rhino capture in the private render archive, keyed by the result ID. A small record holds the image sizes, source and result digests, and the model canvas size. The verified source and its record are published together before the project index is updated. The result PNG still uses the existing image-saving flow. If saving the source fails, keep the result and report that comparison could not be saved.
+Unsaved and read-only models, or projects whose folder cannot be written, use the local **Temporary renders** folder for 30 days. Cleanup applies only to complete, expired bundles in that folder. **Manage renders** reports disk usage and can keep temporary renders in the project’s render folder. Preserve each temporary original until Rhino saves the new link. If files are missing, retain the history entry until the user removes it.
 
-When opening a result, verify its digest before offering its saved source. Verify the source again when comparison is requested. Older results can recover a source from retained rolling history if the exact result and capture match. Lookup checks up to 128 capture folders. Rolling history cleanup archives a verified source before removing its capture folder.
+## Compatibility
 
-## Consequences
+Read earlier V1 and V2 history and the earlier private archive by result ID. Open and compare earlier renders when both verified files are available. Earlier archives remain available through **Image saving**. Remove only the files in an explicitly confirmed VisoLoom bundle. Removing an older reference only unlinks it. Deleting a Rhino model never triggers cleanup of its render folder.
 
-The dock presents up to three recent thumbnails and expands a bounded, scrollable thumbnail gallery of project renders. PNGs are loaded only for recent thumbnails or a selected result. A missing or moved file retains its list entry and shows a clear message. Compare can reopen after a Rhino restart using the private archive. If the source is missing, the result remains available on its own. Cross-machine comparison requires access to both the saved result and the corresponding private archive.
+## Panel
+
+Recent renders use one horizontal strip with viewport-sized thumbnail loading. The shared image surface keeps Source, Result, Compare and Open together. **Open render folder** and **Manage renders** expose the files and their disk usage.

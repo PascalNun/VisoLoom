@@ -7,12 +7,14 @@ namespace VisoLoom.Providers;
 
 public sealed record ImageSaveReport(string? AutomaticPath, string? OutputPath, IReadOnlyList<string> Problems)
 {
+    public bool Temporary { get; init; }
     public string? SavedPath => OutputPath ?? AutomaticPath;
     public string Summary
     {
         get
         {
-            string saved = AutomaticPath is not null ? "Saved automatically." : OutputPath is not null
+            string saved = Temporary && SavedPath is not null ? "Temporary render · kept for 30 days." :
+                AutomaticPath is not null ? "Saved automatically." : OutputPath is not null
                 ? "Saved to your chosen folder." : "No saved copy. Use Save PNG… to keep this image.";
             return Problems.Count == 0 ? saved : saved + "\n" + string.Join("\n", Problems);
         }

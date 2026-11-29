@@ -175,7 +175,7 @@ public static class PanelCheck
         var bfl = new PanelChoice("fixture-bfl", "Cloud", "BFL fixture", "Cloud · Black Forest Labs",
             Subgroup: "Black Forest Labs", ModelId: "bfl-fixture", Version: "2");
         using var document = RhinoDoc.CreateHeadless(null) ?? throw new InvalidOperationException("Could not create the picker fixture.");
-        using var panel = new VisoLoomPanel(document, CaptureCoordinator.ForDocument(document.RuntimeSerialNumber), false);
+        var panel = new VisoLoomPanel(document, CaptureCoordinator.ForDocument(document.RuntimeSerialNumber), false);
         var picker = Field<PanelChoicePicker>(panel, "model");
         var opener = Field<Button>(picker, "opener");
         using var window = new Dialog { Title = "VisoLoom · Model picker check", Content = panel, ClientSize = new Size(430, 700) };
@@ -237,6 +237,17 @@ public static class PanelCheck
                 var hovered = surface.BackgroundColor;
                 typeof(Control).GetMethod("OnMouseLeave", Private)!.Invoke(action, [mouse]);
                 checks["primaryHoverClearsOnExit"] = hovered != idle && surface.BackgroundColor == idle;
+                typeof(VisoLoomPanel).GetField("renderReady", Private)!.SetValue(panel, true);
+                style.Invoke(panel, null);
+                checks["readyPrimaryUsesAccentFill"] = action.BackgroundColor == Color.FromRgb(0x2B65A6);
+                checks["pickerUsesStandardFieldHeight"] = opener.Height == RenderControlStyle.FieldHeight;
+                if (OperatingSystem.IsMacOS())
+                {
+                    var native = action.ControlObject;
+                    checks["macPrimaryUsesNativeAccentFill"] = native.GetType().GetProperty("Bordered")?.GetValue(native) is false &&
+                        surface.BackgroundColor == Color.FromRgb(0x2B65A6);
+                    checks["macPickerAlignsLeft"] = opener.ControlObject.GetType().GetProperty("Alignment")?.GetValue(opener.ControlObject)?.ToString() == "Left";
+                }
                 action.Enabled = false;
                 typeof(Control).GetMethod("OnMouseEnter", Private)!.Invoke(action, [mouse]);
                 checks["disabledPrimaryHasNoHoverAccent"] = surface.BackgroundColor == SystemColors.ControlBackground;
@@ -300,20 +311,41 @@ public static class PanelCheck
         using var images = new PanelImages(comparisons: comparisons);
         images.SetPanelWidth(430);
         images.Update(null, [], restored);
-        var history = Field<Expander>(images, "recentHistory");
-        var gallery = Field<GridView>(images, "gallery");
-        history.Expanded = true;
-        gallery.SelectedRow = restored.Count - 1;
+        typeof(PanelImages).GetMethod("ScrollThumbnails", Private)!.Invoke(images, [restored.Count]);
+        int visibleTiles = Field<int>(images, "visibleTiles");
+        typeof(PanelImages).GetMethod("ChooseTile", Private)!.Invoke(images, [visibleTiles - 1]);
         var source = Field<ToggleButton>(images, "source");
         var compare = Field<ToggleButton>(images, "compare");
-        bool galleryShowsAll = gallery.DataStore.Cast<object>().Count() == 63 && images.ChoiceCount == 63 && gallery.Height <= 145;
+        bool stripReachesEveryRender = images.ChoiceCount == 63 && visibleTiles < restored.Count &&
+            Field<int>(images, "firstTile") + visibleTiles == restored.Count;
         bool restoredPairAvailable = savedPair && source.Enabled && compare.Enabled;
         typeof(PanelImages).GetMethod("ShowSource", Private)!.Invoke(images, null);
         bool sourceSwitches = source.Checked == true && Field<ImageView>(images, "image").Image is not null;
+        string project = Path.Combine(root, "Portable");
+        Directory.CreateDirectory(project);
+        string originalProject = Path.Combine(project, "Building.3dm");
+        using var authoredDocument = RhinoDoc.CreateHeadless(null);
+        if (!authoredDocument.SaveAs(originalProject)) throw new IOException("Could not save the portable project.");
+        // SaveAs on a headless document can leave Path unset, so use the open document.
+        using var portable = RhinoDoc.OpenHeadless(originalProject);
+        var destination = ProjectImageStorage.Destination(portable)!;
+        string bundled = new RenderComparisonStore(destination.Folder).SaveBundle(capture.Manifest, authored, output, temporary: false);
+        ProjectRenderIndex.Append(portable, initial with { File = bundled }, []);
+        if (!portable.SaveAs(originalProject)) throw new IOException("Could not save the relative render link.");
+        string moved = Path.Combine(root, "Moved");
+        Directory.Move(project, moved);
+        using var relocated = RhinoDoc.OpenHeadless(Path.Combine(moved, "Building.3dm"));
+        var movedRow = ProjectRenderIndex.Read(relocated).Single();
+        var movedBundle = RenderComparisonStore.ForBundle(movedRow.ImagePath, movedRow.ResultId);
+        var movedRecord = movedBundle?.Find(movedRow.ResultId);
+        bool portablePair = destination.Folder == Path.Combine(project, "Building Renders") &&
+            movedRow.ImagePath.StartsWith(moved + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+            movedRecord is not null && movedBundle!.ReadSource(movedRecord)!.AsSpan().SequenceEqual(authored) &&
+            File.ReadAllBytes(movedRow.ImagePath).AsSpan().SequenceEqual(rendered);
         File.WriteAllText(report, JsonSerializer.Serialize(new
         {
             includesLegacy, preservesAllReferences, deduplicatedAndNewestFirst, ignoresMalformedEntry,
-            galleryShowsAll, restoredPairAvailable, sourceSwitches
+            stripReachesEveryRender, restoredPairAvailable, sourceSwitches, portablePair
         }));
     }
 
@@ -367,7 +399,7 @@ public static class PanelCheck
         var scroll = Field<Scrollable>(panel, "scroll");
         var resolution = Field<SegmentedButton>(panel, "resolution");
         var thumbnails = Field<StackLayout>(images, "thumbnails");
-        var tiles = Field<ToggleButton[]>(images, "tiles");
+        var tiles = Field<List<ToggleButton>>(images, "tiles");
         var states = new List<object>();
         narrow.Click += (_, _) => dialog.ClientSize = new Size(260, 785);
         wide.Click += (_, _) => dialog.ClientSize = new Size(430, 785);
@@ -395,7 +427,7 @@ public static class PanelCheck
             imageHeight = Field<ImageView>(images, "image").Height, isInput = images.IsShowingInput,
             choices = images.ChoiceCount, previewSubmitted = session.PreviewSubmitted,
             thumbnailCount = thumbnails.Visible ? tiles.Count(tile => tile.Visible && tile.Image is not null) : 0,
-            selectedThumbnail = Array.FindIndex(tiles, tile => tile.Checked),
+            selectedThumbnail = tiles.FindIndex(tile => tile.Checked),
             provenance = Field<WrappingLabel>(images, "provenance").Text,
             symbol = Field<ImageView>(panel, "symbol").Image is not null,
             compare = Field<Control>(images, "compare").Visible, save = Field<Button>(images, "save").Visible

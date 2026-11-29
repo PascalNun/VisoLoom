@@ -81,9 +81,10 @@ internal sealed class CaptureCoordinator
     private DateTime nextConnectionAttempt;
     private ResolutionPlan? savedPlan;
     private PreparedCapture? preview;
-    private string? outputFolder;
+    private RenderDestination? outputDestination;
     private bool previewing;
     private readonly List<CompletedRender> recentRenders = [];
+    private readonly Dictionary<Guid, string> promotedTemporaries = [];
     public bool CanReconnect { get; private set; }
     public Uri Endpoint { get; private set; } = new("http://127.0.0.1:5179/");
     public bool IsConnecting { get; private set; }
@@ -401,6 +402,15 @@ internal sealed class CaptureCoordinator
     public event EventHandler? Changed;
     static CaptureCoordinator()
     {
+        RhinoDoc.EndSaveDocument += (_, e) =>
+        {
+            if (e.ExportSelected || e.Document is not { } document || !Sessions.TryGetValue(document.RuntimeSerialNumber, out var session))
+                return;
+            session.ProjectRenders = ProjectRenderIndex.Read(document);
+            if (string.Equals(e.FileName, document.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                session.ReleasePromotedTemporaries();
+            session.Changed?.Invoke(session, EventArgs.Empty);
+        };
         RhinoDoc.CloseDocument += (_, e) =>
         {
             if (Sessions.Remove(e.Document.RuntimeSerialNumber, out var session))
@@ -885,11 +895,11 @@ internal sealed class CaptureCoordinator
         SetStatus(IsCloud(choice.ProviderId)
             ? "Checking " + CloudName(choice.ProviderId) + " image editing…"
             : "Checking local server…");
-        outputFolder = ImageSavingSettings.OutputFolder;
-        _ = RunAsync(prepared, key, cloudAllowed, outputFolder, cancellation.Token);
+        outputDestination = ProjectImageStorage.Destination(doc);
+        _ = RunAsync(prepared, key, cloudAllowed, outputDestination, cancellation.Token);
     }
 
-    private async Task RunAsync(PreparedCapture prepared, string key, bool cloudAllowed, string? selectedOutputFolder, CancellationToken ct)
+    private async Task RunAsync(PreparedCapture prepared, string key, bool cloudAllowed, RenderDestination? destination, CancellationToken ct)
     {
         var choice = prepared.Choice;
         var captured = prepared.Capture;
@@ -980,7 +990,7 @@ internal sealed class CaptureCoordinator
                 : choice.ProviderId == "managed" && provider is LocalProviderClient local
                 ? await local.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : await provider.RenderAsync(captured.Manifest, assets, intent, plan, progress, ct).ConfigureAwait(false);
-            var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, selectedOutputFolder), CancellationToken.None).ConfigureAwait(false);
+            var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, destination), CancellationToken.None).ConfigureAwait(false);
             await OnUi(() =>
             {
                 RememberResult(captured, result, saved);
@@ -1070,7 +1080,7 @@ internal sealed class CaptureCoordinator
             using var provider = new LocalProviderClient(Endpoint, token, images: new RhinoImageProcessor());
             // RenderAsync uses the snapshot UUID and identical request bytes; changed capabilities conflict safely.
             var result = await provider.RenderAsync(captured.Manifest, new Dictionary<string, byte[]> { ["reference.png"] = captured.Png }, new RenderIntent { RequestedOutput = plan.Final }, plan, cancellationToken: ct).ConfigureAwait(false);
-            var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, outputFolder)).ConfigureAwait(false);
+            var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, outputDestination)).ConfigureAwait(false);
             await OnUi(() =>
             {
                 RememberResult(captured, result, saved);
@@ -1140,7 +1150,7 @@ internal sealed class CaptureCoordinator
             ProjectRenders = ProjectRenderIndex.Append(RhinoDoc.FromRuntimeSerialNumber(documentSerial),
                 new(result.Metadata.ResultId, path, ModelDisplay(result.Metadata), captured.ViewName, captured.DisplayStyle,
                     frame.Width, frame.Height, result.Metadata.CompletedAt, result.Metadata.IsUnchangedReference,
-                    saved.AutomaticPath),
+                    saved.Temporary ? null : saved.AutomaticPath, Temporary: saved.Temporary),
                 ProjectRenders);
     }
 
@@ -1154,19 +1164,56 @@ internal sealed class CaptureCoordinator
         _ => metadata.ModelId
     };
 
-    private static ImageSaveReport SaveCompletedImage(string directory, CapturedScene capture, ProviderResult result, string? folder)
+    private static ImageSaveReport SaveCompletedImage(string directory, CapturedScene capture, ProviderResult result, RenderDestination? destination)
     {
-        // Saving is never a reason to discard an accepted image or regenerate it.
-        ImageSaveReport saved;
-        try { saved = new RenderImageStore(RenderImageStore.DefaultFolder).Save(result, folder); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        { saved = new(null, null, ["The automatic image copy could not be saved. Use Save PNG… before closing Rhino."]); }
-        if (saved.SavedPath is not null && !RenderComparisonStore.Default.TrySave(capture.Manifest, capture.Png, result))
-            saved = saved with { Problems = [.. saved.Problems, "The source image could not be saved for later comparison."] };
-        try { LocalHistory.SaveResult(directory, result); }
+        var saved = ProjectImageStorage.Save(capture, result, destination);
+        try { LocalHistory.SaveResult(directory, result, saved.SavedPath is not null); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { saved = saved with { Problems = saved.Problems.Concat(["Private result history could not be completed; the returned image remains available."]).ToArray() }; }
+        { saved = saved with { Problems = [.. saved.Problems, "Private result history could not be completed."] }; }
         return saved;
+    }
+
+    public async Task<int> KeepTemporaryRendersAsync(RhinoDoc document)
+    {
+        if (closed || document.RuntimeSerialNumber != documentSerial || ProjectImageStorage.Destination(document) is not { } destination)
+            return 0;
+        var candidates = ProjectRenders.Where(row => row.Temporary && File.Exists(row.ImagePath)).ToArray();
+        int kept = 0;
+        foreach (var row in candidates)
+        {
+            var moved = await Task.Run(() =>
+            {
+                try { return ProjectImageStorage.Keep(row, destination); }
+                catch (Exception ex) when (ProjectImageStorage.StorageFailure(ex)) { return null; }
+            });
+            if (closed || document.IsReadOnly) break;
+            if (moved is null || !ProjectRenders.Contains(row)) continue;
+            ProjectRenders = ProjectRenderIndex.Append(document, moved, ProjectRenders);
+            if (ProjectImageStorage.IsTemporaryFile(row.ImagePath)) promotedTemporaries[row.ResultId] = row.ImagePath;
+            int index = recentRenders.FindIndex(render => render.Output.Metadata.ResultId == row.ResultId);
+            if (index >= 0) recentRenders[index] = recentRenders[index] with { Saving = new(null, moved.File, []) };
+            kept++;
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+        return kept;
+    }
+
+    private void ReleasePromotedTemporaries()
+    {
+        foreach (var row in ProjectRenders.Where(row => !row.Temporary && File.Exists(row.ImagePath)))
+        {
+            if (!promotedTemporaries.Remove(row.ResultId, out var original)) continue;
+            _ = Task.Run(() => RenderComparisonStore.ForBundle(original, row.ResultId)?.RemoveBundle(row.ResultId));
+        }
+    }
+
+    public void RemoveRender(RhinoDoc document, Guid id)
+    {
+        if (closed || document.RuntimeSerialNumber != documentSerial || document.IsReadOnly) return;
+        ProjectRenderIndex.Remove(document, id);
+        ProjectRenders = ProjectRenders.Where(row => row.ResultId != id).ToArray();
+        recentRenders.RemoveAll(render => render.Output.Metadata.ResultId == id);
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private void SetStatus(string value, bool isGuidance = false)
@@ -1255,8 +1302,9 @@ internal static class LocalHistory
             try
             {
                 if ((directory.Attributes & FileAttributes.ReparsePoint) == 0 &&
-                    new RenderImageStore(RenderImageStore.DefaultFolder).PreserveCompletedHistory(directory.FullName) &&
-                    RenderComparisonStore.Default.TryRecover(directory.FullName))
+                    (File.Exists(Path.Combine(directory.FullName, "archived")) ||
+                    (new RenderImageStore(RenderImageStore.DefaultFolder).PreserveCompletedHistory(directory.FullName) &&
+                    RenderComparisonStore.Default.TryRecover(directory.FullName))))
                     directory.Delete(true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // Cleanup cannot block a new capture.
@@ -1292,12 +1340,19 @@ internal static class LocalHistory
         }
     }
 
-    public static void SaveResult(string directory, ProviderResult result)
+    public static void SaveResult(string directory, ProviderResult result, bool archived)
     {
+        Write(directory, "result.json", JsonSerializer.SerializeToUtf8Bytes(result.Metadata, WireJson.Options));
+        if (archived)
+        {
+            Write(directory, "archived", []);
+            File.Delete(Path.Combine(directory, "reference.png"));
+            File.Delete(Path.Combine(directory, "model-reference.png"));
+            return;
+        }
         if (result.NativePngBytes is { } native)
             Write(directory, "native-result.png", native);
         Write(directory, "result.png", result.PngBytes);
-        Write(directory, "result.json", JsonSerializer.SerializeToUtf8Bytes(result.Metadata, WireJson.Options));
     }
 
     private static void DirectoryPrivate(string path)

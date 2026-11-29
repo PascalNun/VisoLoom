@@ -1,6 +1,6 @@
 # Render panel
 
-Accepted design direction, 2026-11-27. This is the implementation target for the Rhino dock. The native implementation covers the setup layout, model and preset choices, result inspection, and paged project history. Docked operation on supported hosts remains part of acceptance.
+Accepted design direction, 2026-11-27. This is the implementation target for the Rhino dock. The native implementation covers the setup layout, model and preset choices, result inspection, and a scrollable project render strip. Docked operation on supported hosts remains part of acceptance.
 
 The [render workflow plan](../development/render-workflow-plan.md) records the November 28 follow-up for model selection, automatic local startup, the image toolbar, and durable comparison history. The sections below describe the baseline it builds on.
 
@@ -15,7 +15,7 @@ Use native Rhino/Eto controls and theme colors. Keep the vertical order at narro
 | In order | Interaction |
 | --- | --- |
 | **View** | Choose the current view or a Rhino Named View. Retain the existing Named View browser and explicit **Show named view in Rhino** action. Rhino owns views and cameras. |
-| **Representation** | Choose a built-in or personal preset. **Edit preset…** belongs beside the selector, with stacking at narrow widths. |
+| **Representation** | Choose a built-in or personal preset. **Edit…** belongs beside the selector, with stacking at narrow widths. |
 | **Model** | Choose one concrete model. The closed control shows its name and where it runs. The selected model becomes the project default when the Rhino file is saved. |
 | **Sampling steps** | Show this near Model for a local profile with a documented override. Start with that model's default, then show valid steps. |
 | **Prompt** | Optional additions specific to this image. Keep the text when switching model or representation. |
@@ -46,9 +46,10 @@ The native workflow first prepares the exact model input, then renders that revi
 
 ## Recent renders and project history
 
-Keep up to three newest thumbnails under the image. This is quick access. **Recent renders** expands an inline, vertically scrolling thumbnail gallery for the active project, newest first. Selection shows that render in the existing image surface. Keep Open and Save PNG available where the image exists. Enable Compare when the original source is available. Show a readable missing-file row when a saved output has been moved or is on another machine. Load thumbnails as needed and full images on selection. Prefer project history to an ever-growing dock.
+One horizontal strip shows project renders newest first. The dock width determines how many thumbnails fit. Use the arrows or horizontal scrolling to reach older images, and select one to see it in the shared image surface. Keep Source, Result, Compare and Open above the image. When the exact source is missing, keep the result available and disable comparison.
 
-The panel retains up to three source/result pairs in memory, subject to its memory budget. The project list includes every output reference recorded in the Rhino file, plus any additional session result. The gallery reads thumbnails on demand with a bounded cache, and loads the selected image separately. Saving the Rhino file persists result references. The original capture is saved separately in VisoLoom’s private render archive for comparison after a restart. When a capture is missing, the result stays available and its caption shows **Source unavailable**. Existing V1 entries are read alongside the per-result records. Older output files that had already fallen out of the V1 index may still exist on disk. [Project render index](../adr/0034-project-render-index.md)
+**Open render folder** opens the selected render’s folder in Finder or Explorer. **Manage renders** shows project disk usage and lets users keep temporary renders or remove individual entries with confirmation. New renders are saved next to the Rhino model in `<model name> Renders` by default. Choose a different folder under **Settings → Image saving**.
+
 
 ## Acceptance
 

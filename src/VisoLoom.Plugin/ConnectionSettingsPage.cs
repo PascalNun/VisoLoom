@@ -45,12 +45,12 @@ internal sealed class ConnectionSettingsControl : Panel
         base.Dispose(disposing);
     }
 
-    public static void ShowSettings(Control owner)
+    public static void ShowSettings(Control owner, Rhino.RhinoDoc? document = null)
     {
         using var dialog = new Dialog { Title = "VisoLoom Settings", ClientSize = new Size(480, 620), MinimumSize = new Size(360, 400), Resizable = true };
         var done = new Button { Text = "Done" };
         var layout = new DynamicLayout();
-        layout.Add(new ConnectionSettingsControl(), xscale: true, yscale: true);
+        layout.Add(new ConnectionSettingsControl(ImageSavingSettings.CreateControl(document)), xscale: true, yscale: true);
         layout.AddRow(SettingsLayout.Rule(0.28f));
         layout.AddRow(new Panel { Padding = new Padding(16, 8), Content = SettingsLayout.Row(new Panel(), done) });
         dialog.Content = layout;

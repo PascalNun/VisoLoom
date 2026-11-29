@@ -1,5 +1,6 @@
 using Eto.Drawing;
 using Eto.Forms;
+using Rhino;
 using VisoLoom.Core;
 using VisoLoom.Protocol;
 using VisoLoom.Providers;
@@ -17,17 +18,19 @@ internal sealed class PanelImages : Panel
     private string? lastResultKey;
     private ImageMode mode;
     private readonly StackLayout thumbnails = new() { Orientation = Orientation.Horizontal, Spacing = 5 };
-    private readonly ToggleButton[] tiles = Enumerable.Range(0, 3)
-        .Select(_ => new ToggleButton { Width = 70, Height = 50, MinimumSize = Size.Empty }).ToArray();
+    private readonly List<ToggleButton> tiles = [];
+    private readonly Button newer = new() { Text = "‹", Width = 25, ToolTip = "Newer renders" };
+    private readonly Button older = new() { Text = "›", Width = 25, ToolTip = "Older renders" };
+    private readonly WrappingLabel renderCount = SettingsLayout.Secondary("");
+    private readonly Button openFolder = new() { Text = "Open render folder" };
+    private readonly StackLayout recentHeading;
+    private readonly Control filmstrip;
+    private int firstTile;
+    private int visibleTiles;
+    private Guid?[] shownTiles = [];
     private readonly Button inputButton = new() { Text = "Prepared input", ToolTip = "Show the exact image prepared for the next render" };
     private readonly ToggleButton source = new() { Text = "Source", ToolTip = "Show the Rhino image that belongs to the selected render" };
     private readonly ToggleButton result = new() { Text = "Result", ToolTip = "Show the generated image" };
-    private readonly Expander recentHistory = new() { Header = "Recent renders", Expanded = false };
-    private readonly GridView gallery = new()
-    {
-        Width = 1, Height = 145, RowHeight = 46, ShowHeader = false, Border = BorderType.None,
-        GridLines = GridLines.None, BackgroundColor = SystemColors.Control
-    };
     private readonly ImageView image = new() { Width = 1, Height = 140 };
     private readonly WrappingLabel caption = SettingsLayout.Secondary("");
     private readonly WrappingLabel note = VisoLoomPanel.CreateLabel("");
@@ -45,13 +48,14 @@ internal sealed class PanelImages : Panel
     private readonly ContextMenu imageMenu = new();
     private readonly Button? setupToggle;
     private readonly RenderComparisonStore comparisons;
+    private readonly Func<RhinoDoc?>? document;
+    private RenderComparisonStore? selectedComparisonStore;
     private bool canCompare;
     private bool canOpen;
     private readonly Panel frameSurface;
     private readonly Panel recentRule = SettingsLayout.Rule();
     private readonly LinkedList<Guid> galleryCache = new();
     private GalleryEntry[] galleryEntries = [];
-    private bool updatingGallery;
 
     private sealed record GalleryEntry(Guid Id, DateTimeOffset Time, string View, bool IsCaptureTest)
     {
@@ -76,11 +80,12 @@ internal sealed class PanelImages : Panel
     private string? restoringComparisonDigest;
     private bool disposed;
 
-    public PanelImages(Button? setupToggle = null, RenderComparisonStore? comparisons = null)
+    public PanelImages(Button? setupToggle = null, RenderComparisonStore? comparisons = null, Func<RhinoDoc?>? document = null)
     {
         var layout = new DynamicLayout { Spacing = new Size(0, 5) };
         this.setupToggle = setupToggle;
         this.comparisons = comparisons ?? RenderComparisonStore.Default;
+        this.document = document;
         var modes = SettingsLayout.Actions(source, result);
         var inspection = SettingsLayout.Actions(compare, open, imageActions);
         actions = SettingsLayout.Row(modes, inspection);
@@ -110,52 +115,27 @@ internal sealed class PanelImages : Panel
         layout.AddRow(details);
         layout.AddRow(inputButton);
         layout.AddRow(recentRule);
-        recentHistory.Content = gallery;
-        layout.AddRow(recentHistory);
-        foreach (var tile in tiles)
-            thumbnails.Items.Add(tile);
-        layout.AddRow(thumbnails);
-        gallery.Columns.Add(new GridColumn
+        recentHeading = SettingsLayout.Row(renderCount, openFolder);
+        layout.AddRow(recentHeading);
+        filmstrip = SettingsLayout.Actions(newer, thumbnails, older);
+        layout.AddRow(filmstrip);
+        newer.Click += (_, _) => ScrollThumbnails(-1);
+        older.Click += (_, _) => ScrollThumbnails(1);
+        thumbnails.MouseWheel += (_, e) =>
         {
-            Expand = true,
-            DataCell = new ImageTextCell
-            {
-                ImageBinding = Binding.Delegate<GalleryEntry, Image>(entry => Thumbnail(entry.Id)!),
-                TextBinding = Binding.Property<GalleryEntry, string>(entry => entry.Title)
-            }
-        });
-        gallery.SelectedRowsChanged += (_, _) =>
-        {
-            if (!updatingGallery && gallery.SelectedItem is GalleryEntry entry)
-                SelectResult(entry.Id.ToString("N"), reveal: false);
+            if (e.Delta.Width == 0) return;
+            ScrollThumbnails(e.Delta.Width < 0 ? 1 : -1);
+            e.Handled = true;
         };
-        recentHistory.ExpandedChanged += (_, _) =>
+        openFolder.Click += (_, _) =>
         {
-            if (recentHistory.Expanded)
-            {
-                if (!ReferenceEquals(gallery.DataStore, galleryEntries)) SetGalleryEntries();
-                UpdateGallerySelection();
-                if (gallery.SelectedRow >= 0) gallery.ScrollToRow(gallery.SelectedRow);
-            }
-            else
-            {
-                gallery.DataStore = null;
-                ReleaseGalleryThumbnails();
-            }
-            UpdateNavigation();
+            var row = SelectedFileRow ?? (SelectedRender is { } render ? storedRenders.GetValueOrDefault(render.Output.Metadata.ResultId) : null);
+            row ??= galleryEntries.FirstOrDefault() is { } entry ? storedRenders.GetValueOrDefault(entry.Id) : null;
+            var problem = ProjectRenderManagement.OpenFolder(ProjectRenderManagement.FolderFor(row, document?.Invoke()));
+            if (problem.Length != 0) SetNote(problem);
         };
         Content = layout;
         Visible = false;
-        for (int i = 0; i < tiles.Length; i++)
-        {
-            int index = i;
-            tiles[i].Cursor = Cursors.Pointer;
-            tiles[i].Click += (_, _) =>
-            {
-                if (index >= thumbnailIds.Length) return;
-                SelectResult(thumbnailIds[index].ToString("N"));
-            };
-        }
         inputButton.Click += (_, _) => SelectInput();
         frameSurface.SizeChanged += (_, _) => FitPreview();
         SizeChanged += (_, _) => FitPreview();
@@ -195,6 +175,7 @@ internal sealed class PanelImages : Panel
         UpdateToolbar();
         var headingOrientation = width < 300 ? Orientation.Vertical : Orientation.Horizontal;
         if (imageFooter.Orientation != headingOrientation) imageFooter.Orientation = headingOrientation;
+        if (recentHeading.Orientation != headingOrientation) recentHeading.Orientation = headingOrientation;
         UpdateNavigation();
     }
 
@@ -207,7 +188,9 @@ internal sealed class PanelImages : Panel
         recent = renders;
         var inMemory = renders.Select(item => item.Output.Metadata.ResultId).ToHashSet();
         fileRows = projectRenders.Where(row => !inMemory.Contains(row.ResultId)).ToList();
+        storedRenders = projectRenders.ToDictionary(row => row.ResultId);
         latestResult = newest;
+        if (newResult) firstTile = 0;
         UpdateThumbnails();
 
         string? key = newResult && newest is { } id ? id.ToString("N") : newInput ? InputKey : selectedKey;
@@ -287,44 +270,42 @@ internal sealed class PanelImages : Panel
         if (galleryEntries.SequenceEqual(entries)) return;
 
         foreach (var tile in tiles) tile.Image = null;
-        gallery.DataStore = null;
+        Array.Clear(shownTiles);
         ReleaseGalleryThumbnails();
-        foreach (var thumb in thumbnailImages.Values) thumb?.Dispose();
-        thumbnailImages.Clear();
-
         galleryEntries = entries;
         thumbnailIds = entries.Select(entry => entry.Id).ToArray();
         memoryRenders = recent.ToDictionary(render => render.Output.Metadata.ResultId);
-        storedRenders = fileRows.ToDictionary(row => row.ResultId);
-        for (int i = 0; i < tiles.Length; i++)
+    }
+
+    private void ScrollThumbnails(int step)
+    {
+        firstTile = Math.Clamp(firstTile + step, 0, Math.Max(0, galleryEntries.Length - visibleTiles));
+        UpdateNavigation();
+    }
+
+    private ToggleButton AddTile(int index)
+    {
+        var tile = new ToggleButton { Width = 70, Height = 50, MinimumSize = Size.Empty, Cursor = Cursors.Pointer };
+        tile.Click += (_, _) => ChooseTile(index);
+        tile.KeyDown += (_, e) =>
         {
-            var tile = tiles[i];
-            tile.Visible = i < entries.Length;
-            if (!tile.Visible) continue;
-            Bitmap? thumb = ReadThumbnail(entries[i].Id);
-            thumbnailImages.Add(entries[i].Id, thumb);
-            tile.Image = thumb;
-            tile.Text = thumb is null ? "Image missing" : "";
-            tile.ToolTip = entries[i].Title;
-        }
-        if (recentHistory.Expanded) SetGalleryEntries();
+            if (e.Key is not (Keys.Left or Keys.Right)) return;
+            int previous = firstTile + index;
+            int next = Math.Clamp(previous + (e.Key == Keys.Right ? 1 : -1), 0, galleryEntries.Length - 1);
+            if (next < firstTile) ScrollThumbnails(-1);
+            if (next >= firstTile + visibleTiles) ScrollThumbnails(1);
+            SelectResult(galleryEntries[next].Id.ToString("N"), reveal: false);
+            tiles[next - firstTile].Focus();
+            e.Handled = true;
+        };
+        thumbnails.Items.Add(tile);
+        return tile;
     }
 
-    private void SetGalleryEntries()
+    private void ChooseTile(int index)
     {
-        updatingGallery = true;
-        try { gallery.DataStore = galleryEntries; }
-        finally { updatingGallery = false; }
-    }
-
-    private void UpdateGallerySelection()
-    {
-        if (!recentHistory.Expanded) return;
-        int index = Guid.TryParseExact(selectedKey, "N", out var id) ? Array.IndexOf(thumbnailIds, id) : -1;
-        if (gallery.SelectedRow == index) return;
-        updatingGallery = true;
-        try { gallery.SelectedRow = index; }
-        finally { updatingGallery = false; }
+        if (index < visibleTiles && index + firstTile < galleryEntries.Length)
+            SelectResult(galleryEntries[index + firstTile].Id.ToString("N"), reveal: false);
     }
 
     private Bitmap? Thumbnail(Guid id)
@@ -333,12 +314,16 @@ internal sealed class PanelImages : Panel
         // Native grids request cells on demand. Keep only a small set of
         // resized thumbnails across scrolling, in addition to the shortcuts.
         const int cacheLimit = 48;
-        if (galleryCache.Count == cacheLimit)
+        if (galleryCache.Count >= cacheLimit)
         {
-            var oldest = galleryCache.First!;
-            thumbnailImages.Remove(oldest.Value, out var image);
-            galleryCache.RemoveFirst();
-            image?.Dispose();
+            var oldest = galleryCache.First;
+            while (oldest is not null && Array.IndexOf(shownTiles, oldest.Value) >= 0) oldest = oldest.Next;
+            if (oldest is not null)
+            {
+                thumbnailImages.Remove(oldest.Value, out var image);
+                galleryCache.Remove(oldest);
+                image?.Dispose();
+            }
         }
         var thumb = ReadThumbnail(id);
         thumbnailImages.Add(id, thumb);
@@ -392,13 +377,43 @@ internal sealed class PanelImages : Panel
 
     private void UpdateNavigation()
     {
-        thumbnails.Visible = !recentHistory.Expanded && panelWidth >= 245 && thumbnailIds.Length > 0;
-        recentRule.Visible = recentHistory.Visible = thumbnailIds.Length > 0;
+        int width = panelWidth > 0 ? panelWidth : 320;
+        int available = Math.Max(1, (width - 29) / 75);
+        bool arrows = galleryEntries.Length > available;
+        visibleTiles = Math.Min(galleryEntries.Length, arrows ? Math.Max(1, (width - 91) / 75) : available);
+        firstTile = Math.Clamp(firstTile, 0, Math.Max(0, galleryEntries.Length - visibleTiles));
+        recentRule.Visible = recentHeading.Visible = filmstrip.Visible = galleryEntries.Length > 0;
+        renderCount.Text = $"Recent renders · {galleryEntries.Length:N0}";
+        newer.Visible = older.Visible = arrows;
+        newer.Enabled = firstTile > 0;
+        older.Enabled = firstTile + visibleTiles < galleryEntries.Length;
+        openFolder.Visible = document is not null;
         UpdatePreparedInputVisibility();
-        UpdateGallerySelection();
-        int index = Guid.TryParseExact(selectedKey, "N", out var id) ? Array.IndexOf(thumbnailIds, id) : -1;
-        for (int i = 0; i < tiles.Length; i++)
-            if (tiles[i].Checked != (i == index)) tiles[i].Checked = i == index;
+
+        while (tiles.Count < visibleTiles) tiles.Add(AddTile(tiles.Count));
+        if (shownTiles.Length != tiles.Count) Array.Resize(ref shownTiles, tiles.Count);
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            var tile = tiles[i];
+            tile.Visible = i < visibleTiles;
+            if (!tile.Visible)
+            {
+                tile.Image = null;
+                shownTiles[i] = null;
+                continue;
+            }
+            var entry = galleryEntries[firstTile + i];
+            if (shownTiles[i] != entry.Id)
+            {
+                tile.Image = null;
+                shownTiles[i] = entry.Id;
+                tile.Image = Thumbnail(entry.Id);
+                tile.Text = tile.Image is null ? "Missing" : "";
+                tile.ToolTip = entry.Title;
+            }
+            bool selected = entry.Id.ToString("N") == selectedKey;
+            if (tile.Checked != selected) tile.Checked = selected;
+        }
     }
 
     private void UpdatePreparedInputVisibility() =>
@@ -424,6 +439,8 @@ internal sealed class PanelImages : Panel
         if (!open.Visible && canOpen)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => Open()) { Text = "Open full resolution…" });
         imageMenu.Items.Add(new ButtonMenuItem((_, _) => Save()) { Text = "Save PNG…", Enabled = save.Visible });
+        if (document?.Invoke() is RhinoDoc doc)
+            imageMenu.Items.Add(new ButtonMenuItem((_, _) => ProjectRenderManagement.Show(this, doc)) { Text = "Manage renders…" });
         if (setupToggle is not null)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => setupToggle.PerformClick()) { Text = setupToggle.Text });
         imageMenu.Show(imageActions, new PointF(0, 0));
@@ -439,6 +456,8 @@ internal sealed class PanelImages : Panel
         UpdateNavigation();
         string? key = selectedKey;
         if (key == InputKey && input is not null) key += input.Id.ToString("N");
+        else if (key is not null && Guid.TryParseExact(key, "N", out var resultId) && storedRenders.TryGetValue(resultId, out var storedRow))
+            key += "|" + storedRow.ImagePath;
         if (displayed == key)
         {
             UpdateImageMode();
@@ -461,13 +480,13 @@ internal sealed class PanelImages : Panel
             caption.Text = $"{(file.IsCaptureTest ? "Capture test" : "Result")} · {file.ViewName} · {FormatSize(file.Frame)}";
         else if (render is null)
             caption.Text = "";
-        string? path = render?.Saving.SavedPath ?? (fileRow is null ? null : ProjectImagePath(fileRow));
+        string? path = render?.Saving.SavedPath ?? fileRow?.ImagePath;
         provenance.Text = path is not null && fullDescription.Length > 0 ? fullDescription + "\n" + path : fullDescription;
         details.Visible = provenance.Text.Length > 0;
         // A file row names its file's own state; a missing file is information,
         // not a broken row.
         string summary = render is not null ? render.Saving.Summary : fileRow is { } row2
-            ? (png is not null ? "" : File.Exists(ProjectImagePath(row2))
+            ? (png is not null ? row2.Temporary ? "Temporary render · kept for 30 days." : "" : File.Exists(row2.ImagePath)
                 ? "The saved file could not be read." : "The file could not be found. It may have been moved or deleted.")
             : "";
         if (summary is "Saved automatically." or "Saved to your chosen folder.") summary = "";
@@ -478,14 +497,17 @@ internal sealed class PanelImages : Panel
         comparisonSource?.Dispose();
         comparisonSource = null;
         savedComparison = null;
+        selectedComparisonStore = null;
         restoringComparisonDigest = null;
         if (fileRow is not null && png is not null)
         {
             var digest = ContentDigest.Sha256(png);
-            var stored = comparisons.Find(fileRow.ResultId);
+            var bundle = RenderComparisonStore.ForBundle(fileRow.ImagePath, fileRow.ResultId);
+            selectedComparisonStore = bundle ?? comparisons;
+            var stored = selectedComparisonStore.Find(fileRow.ResultId);
             if (stored?.Frame == fileRow.Frame && stored.OutputSha256 == digest)
                 savedComparison = stored;
-            else if (stored is null)
+            else if (bundle is null && stored is null)
             {
                 restoringComparisonDigest = digest;
                 _ = RestoreComparisonAsync(fileRow, digest);
@@ -548,7 +570,7 @@ internal sealed class PanelImages : Panel
             var processor = new RhinoImageProcessor();
             if (SelectedRender is { } item)
                 png = processor.CreateComparisonPreview(item.Capture.Png, item.Capture.Manifest.Frame, item.Output.Metadata.Plan.Final);
-            else if (savedComparison is { } comparison && comparisons.ReadSource(comparison) is { } source)
+            else if (savedComparison is { } comparison && selectedComparisonStore?.ReadSource(comparison) is { } source)
                 png = processor.CreateComparisonPreview(source, comparison.Capture, comparison.Frame);
             else
             {
@@ -632,7 +654,7 @@ internal sealed class PanelImages : Panel
         if (row is null) return null;
         try
         {
-            string path = ProjectImagePath(row);
+            string path = row.ImagePath;
             if (File.Exists(path) && new FileInfo(path).Length <= 128L * 1024 * 1024)
             {
                 byte[] bytes = File.ReadAllBytes(path);
@@ -643,9 +665,6 @@ internal sealed class PanelImages : Panel
         catch (Exception) { }
         return null;
     }
-
-    private static string ProjectImagePath(ProjectRenderRow row) =>
-        File.Exists(row.File) ? row.File : row.AutomaticFile ?? row.File;
 
     private static string FormatSize(PixelSize size) => $"{size.Width:N0} × {size.Height:N0} px";
 
@@ -681,7 +700,7 @@ internal sealed class PanelImages : Panel
             else if (SelectedFileRow is { } row && ReadProjectFile(row) is { } bytes)
             {
                 if (mode != ImageMode.Result && savedComparison is { } comparison &&
-                    comparisons.ReadSource(comparison) is { } original)
+                    selectedComparisonStore?.ReadSource(comparison) is { } original)
                 {
                     var snapshot = ComparisonSnapshot.Create(comparison, original, bytes, new RhinoImageProcessor());
                     ImageInspectionWindow.ShowComparison(this, snapshot, row.ViewName, startWithWipe: mode == ImageMode.Compare);
@@ -718,7 +737,7 @@ internal sealed class PanelImages : Panel
             // A project row exports a copy of its own file; the saved original
             // stays where the project recorded it.
             bytes = ReadProjectFile(row);
-            fileName = Path.GetFileName(row.File);
+            fileName = Path.GetFileName(row.ImagePath);
             if (bytes is null)
             {
                 SetNote("The file could not be read, so no copy can be exported.", row.File);

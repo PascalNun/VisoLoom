@@ -209,6 +209,58 @@ public sealed class RenderImageStoreTests : IDisposable
         Assert.Equal(SceneFixture.Png, store.ReadSource(record));
     }
 
+    [Fact]
+    public async Task ProjectBundlePublishesOneExactPairAndCanBeKeptElsewhere()
+    {
+        var scene = SceneFixture.Create();
+        var output = Output(scene);
+        var temporary = new RenderComparisonStore(Path.Combine(root, "temporary"));
+        var paths = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(() => temporary.SaveBundle(scene, SceneFixture.Png, output, temporary: true))));
+        string original = Assert.Single(paths.Distinct());
+        Assert.Single(Directory.GetDirectories(Path.Combine(root, "temporary")));
+        var project = new RenderComparisonStore(Path.Combine(root, "Project Renders"));
+        string kept = project.CopyBundle(original, output.Metadata.ResultId, output.Metadata.CompletedAt);
+        var bundle = Assert.IsType<RenderComparisonStore>(RenderComparisonStore.ForBundle(kept, output.Metadata.ResultId));
+        var record = Assert.IsType<ComparisonRecord>(bundle.Find(output.Metadata.ResultId));
+        Assert.Equal(SceneFixture.Png, bundle.ReadSource(record));
+        Assert.Equal(output.PngBytes, File.ReadAllBytes(kept));
+        Assert.Equal(3, Directory.GetFiles(Path.GetDirectoryName(kept)!).Length);
+        Assert.True(File.Exists(original));
+        File.WriteAllBytes(original, [.. output.PngBytes, 0]);
+        Assert.Throws<ArgumentException>(() => project.CopyBundle(original, output.Metadata.ResultId, output.Metadata.CompletedAt));
+        Assert.Equal(output.PngBytes, File.ReadAllBytes(kept));
+    }
+
+    [Fact]
+    public void TemporaryCleanupOnlyRemovesExpiredIntactBundles()
+    {
+        var scene = SceneFixture.Create();
+        var store = new RenderComparisonStore(Path.Combine(root, "temporary"));
+        string Create(bool old, bool extraFile = false)
+        {
+            string result = store.SaveBundle(scene, SceneFixture.Png, Output(scene), temporary: true);
+            string folder = Path.GetDirectoryName(result)!;
+            if (extraFile) File.WriteAllText(Path.Combine(folder, "notes.txt"), "Keep");
+            if (old) Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-31));
+            return result;
+        }
+
+        string expired = Create(old: true);
+        string recent = Create(old: false);
+        string withNotes = Create(old: true, extraFile: true);
+        string unrelated = Path.Combine(root, "temporary", "Keep");
+        Directory.CreateDirectory(unrelated);
+        Directory.SetLastWriteTimeUtc(unrelated, DateTime.UtcNow.AddDays(-50));
+
+        store.TrimTemporary(DateTime.UtcNow.AddDays(-30));
+
+        Assert.False(Directory.Exists(Path.GetDirectoryName(expired)));
+        Assert.True(File.Exists(recent));
+        Assert.True(File.Exists(withNotes));
+        Assert.True(Directory.Exists(unrelated));
+    }
+
     private static ProviderResult Output(SceneManifest? scene = null)
     {
         scene ??= SceneFixture.Create();

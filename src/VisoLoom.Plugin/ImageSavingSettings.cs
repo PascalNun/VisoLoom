@@ -1,78 +1,92 @@
 using Eto.Forms;
+using Rhino;
 using VisoLoom.Providers;
 
 namespace VisoLoom.Plugin;
 
 internal static class ImageSavingSettings
 {
+    // An existing additional-copy choice now becomes the initial destination.
     public static string? OutputFolder
     {
         get
         {
-            string folder = VisoLoomPlugIn.Instance!.Settings.GetString("Images.OutputFolder", "");
+            string? folder = VisoLoomPlugIn.Instance?.Settings.GetString("Images.OutputFolder", "");
             return string.IsNullOrWhiteSpace(folder) ? null : folder;
         }
-        private set => VisoLoomPlugIn.Instance!.Settings.SetString("Images.OutputFolder", value ?? "");
     }
 
-    public static Control CreateControl() => CreateControl(OutputFolder, folder => OutputFolder = folder);
-
-    internal static Control CreateControl(string? outputFolder, Action<string?> saveFolder, string? automaticFolder = null)
+    public static Control CreateControl(RhinoDoc? document = null)
     {
-        automaticFolder ??= RenderImageStore.DefaultFolder;
+        document ??= RhinoDoc.ActiveDoc;
+        var doc = document;
+        var destination = ProjectImageStorage.Destination(doc);
+        return CreateControl(destination?.Folder, folder =>
+        {
+            if (doc is not null) ProjectImageStorage.ChooseFolder(doc, folder);
+        }, ProjectImageStorage.TemporaryFolder, doc, destination?.Create == true);
+    }
+
+    internal static Control CreateControl(string? projectFolder, Action<string?> saveFolder, string? temporaryFolder = null,
+        RhinoDoc? document = null, bool defaultSelected = false)
+    {
+        temporaryFolder ??= ProjectImageStorage.TemporaryFolder;
         var summary = SettingsLayout.Secondary("");
         var current = SettingsLayout.Secondary("");
         var status = VisoLoomPanel.CreateLabel("");
         status.Visible = false;
         var options = new Button { Text = "Options…" };
         var choose = new Button { Text = "Choose folder…" };
-        var open = new Button { Text = "Open saved images" };
+        var reset = new Button { Text = "Use default folder" };
+        var open = new Button { Text = "Open render folder" };
+        var manage = new Button { Text = "Manage renders…", Visible = document is not null };
+        var oldRenders = new Button { Text = "Open earlier local renders", Visible = document is not null && Directory.Exists(RenderImageStore.DefaultFolder) };
         var fields = SettingsLayout.Inset(SettingsLayout.Stack(
-            SettingsLayout.Row(SettingsLayout.Caption("Additional copy", current), choose),
+            SettingsLayout.Caption("Project render folder", current),
+            SettingsLayout.Actions(choose, reset),
+            SettingsLayout.Actions(open, manage),
             SettingsLayout.Rule(),
-            VisoLoomPanel.CreateLabel("Automatic folder", bold: true),
-            SettingsLayout.Secondary(automaticFolder),
-            SettingsLayout.Actions(open), status));
+            VisoLoomPanel.CreateLabel("Temporary renders", bold: true),
+            SettingsLayout.Secondary("Renders for unsaved projects are kept here for 30 days."),
+            SettingsLayout.Secondary(temporaryFolder),
+            oldRenders, status));
         fields.Visible = false;
-        var layout = SettingsLayout.Stack(
-            SettingsLayout.Row(SettingsLayout.Caption("Image saving", summary), options),
-            fields);
+        var layout = SettingsLayout.Stack(SettingsLayout.Row(SettingsLayout.Caption("Image saving", summary), options), fields);
         options.Click += (_, _) => fields.Visible = !fields.Visible;
         choose.Click += (_, _) =>
         {
-            if (outputFolder is not null)
-            {
-                saveFolder(null);
-                outputFolder = null;
-                Refresh();
-                return;
-            }
-            using var picker = new SelectFolderDialog { Title = "Choose a folder for future render images" };
+            using var picker = new SelectFolderDialog { Title = "Choose the project render folder" };
             if (picker.ShowDialog(layout) != DialogResult.Ok) return;
             if (!Path.IsPathFullyQualified(picker.Directory) || !Directory.Exists(picker.Directory))
             { SetStatus("Choose an available folder."); return; }
             saveFolder(picker.Directory);
-            outputFolder = picker.Directory;
+            projectFolder = picker.Directory;
+            defaultSelected = false;
             Refresh();
         };
-        open.Click += (_, _) =>
+        reset.Click += (_, _) =>
         {
-            try
-            {
-                if (!Directory.Exists(automaticFolder)) { SetStatus("The folder will be created when the first image is saved."); return; }
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(automaticFolder) { UseShellExecute = true });
-            }
-            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
-            { SetStatus("Could not open the automatic folder."); }
+            saveFolder(null);
+            projectFolder = ProjectImageStorage.Destination(document)?.Folder;
+            defaultSelected = true;
+            Refresh();
+        };
+        open.Click += (_, _) => SetStatus(ProjectRenderManagement.OpenFolder(projectFolder ?? temporaryFolder));
+        oldRenders.Click += (_, _) => SetStatus(ProjectRenderManagement.OpenFolder(RenderImageStore.DefaultFolder));
+        manage.Click += (_, _) =>
+        {
+            if (document is not null) ProjectRenderManagement.Show(layout, document);
         };
         Refresh();
         return layout;
 
         void Refresh()
         {
-            summary.Text = outputFolder is null ? "Saved automatically to VisoLoom’s renders folder" : "Saved automatically · Extra copy enabled";
-            current.Text = outputFolder ?? "No additional folder";
-            choose.Text = outputFolder is null ? "Choose folder…" : "Remove copy folder";
+            summary.Text = projectFolder is null ? "Temporary storage · 30 days" : "Saved in the project render folder";
+            current.Text = projectFolder ?? "Save the Rhino project to choose a render folder.";
+            bool editableProject = document is null || !document.IsReadOnly && ProjectRenderIndex.DirectoryFor(document.Path) is not null;
+            choose.Enabled = editableProject;
+            reset.Visible = editableProject && projectFolder is not null && !defaultSelected;
             SetStatus("");
         }
 

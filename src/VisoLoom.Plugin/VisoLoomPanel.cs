@@ -15,8 +15,8 @@ public sealed class VisoLoomPanel : Panel
     private readonly bool connectAutomatically;
     private readonly PanelChoicePicker model = new(groupProviders: true);
     private readonly PanelChoicePicker preset = new();
-    private readonly Button editPreset = new() { Text = "Edit preset…", ToolTip = "Edit the selected preset or save a personal version" };
-    private readonly TextArea prompt = new() { Width = 1, Height = 46, ToolTip = "Optional instructions for this image" };
+    private readonly Button editPreset = new() { Text = "Edit…", Height = RenderControlStyle.FieldHeight, ToolTip = "Edit the selected preset or save a personal version" };
+    private readonly TextArea prompt = new() { Width = 1, Height = 53, ToolTip = "Optional instructions for this image" };
     private readonly WrappingLabel disclosure = SettingsLayout.Secondary("");
     private readonly Expander guidance = new() { Header = "Scene guidance", Expanded = false };
     private readonly WrappingLabel sceneContext = CreateLabel("");
@@ -56,8 +56,8 @@ public sealed class VisoLoomPanel : Panel
         new Label { Text = "Optional", TextColor = SettingsLayout.SecondaryColor });
     private readonly Button settings = new() { Text = "Settings…" };
     private readonly WrappingLabel viewLabel = SettingsLayout.Secondary("");
-    private readonly DropDown sourceView = new() { Width = 1 };
-    private readonly Button browseViews = new() { Text = "Named views…", ToolTip = "Browse Rhino named views" };
+    private readonly DropDown sourceView = new() { Width = 1, Height = RenderControlStyle.FieldHeight };
+    private readonly Button browseViews = new() { Text = "Named views…", Height = RenderControlStyle.FieldHeight, ToolTip = "Browse Rhino named views" };
     private readonly Button showNamedView = new() { Text = "Show in Rhino", ToolTip = "Restore the selected named view in Rhino", Visible = false };
     private bool updatingControls;
     private bool loaded;
@@ -71,13 +71,13 @@ public sealed class VisoLoomPanel : Panel
             new ButtonSegmentedItem { Text = "Viewport", ToolTip = "Use the Rhino viewport size" },
             new ButtonSegmentedItem { Text = "2×", ToolTip = "Twice the viewport width and height" },
             new ButtonSegmentedItem { Text = "4×", ToolTip = "Four times the viewport width and height" },
-            new ButtonSegmentedItem { Text = "Custom", ToolTip = "Set the size while keeping the viewport proportions" }
+            new ButtonSegmentedItem { Text = "Custom", ToolTip = "Enter an output width and height" }
         },
         SelectedIndex = 0
     };
-    private readonly TextBox width = new() { Text = "1920", Width = 80, ToolTip = "Width in pixels. Height follows the view's proportions. Press Enter or leave the field to apply." };
-    private readonly TextBox height = new() { Text = "1080", Width = 80, ToolTip = "Height in pixels. Width follows the view's proportions. Press Enter or leave the field to apply." };
-    private readonly CheckBox lockRatio = new() { Text = "Lock", Checked = true, ToolTip = "Locked: the typed dimension keeps the view's proportions (ADR 0023). Unlocked: both dimensions are typed freely and their ratio frames a centered safe frame inside the view (ADR 0030)." };
+    private readonly TextBox width = new() { Text = "1920", Width = 1, Height = RenderControlStyle.FieldHeight, ToolTip = "Output width in pixels" };
+    private readonly TextBox height = new() { Text = "1080", Width = 1, Height = RenderControlStyle.FieldHeight, ToolTip = "Output height in pixels" };
+    private readonly CheckBox lockRatio = new() { Text = "Lock", Checked = true, ToolTip = "Lock the viewport aspect ratio. Clear to set width and height independently." };
     private readonly WrappingLabel dimensions = SettingsLayout.Secondary("");
     private readonly WrappingLabel sizeDetails = SettingsLayout.Secondary("");
     private readonly Panel customSizeRow = new();
@@ -116,7 +116,7 @@ public sealed class VisoLoomPanel : Panel
         };
         setup = SettingsLayout.Stack();
         setup.Spacing = 6;
-        images = new PanelImages(toggleSetup);
+        images = new PanelImages(toggleSetup, document: () => RhinoDoc.FromRuntimeSerialNumber(serial));
         UpdatePresetChoices();
         prompt.Text = session.UserPrompt;
         var viewChoices = new StackLayout
@@ -158,7 +158,7 @@ public sealed class VisoLoomPanel : Panel
         customSizeRow.Content = new TableLayout
         {
             Spacing = new Size(6, 0),
-            Rows = { new TableRow(width, new Label { Text = "×" }, height, lockRatio) }
+            Rows = { new TableRow(new TableCell(width, true), new Label { Text = "×", VerticalAlignment = VerticalAlignment.Center }, new TableCell(height, true), lockRatio) }
         };
         var advanced = new DynamicLayout { Padding = new Padding(0, 2, 0, 3), Spacing = new Size(6, 4) };
         advanced.AddRow(sceneContext);
@@ -327,7 +327,7 @@ public sealed class VisoLoomPanel : Panel
                 RefreshView();
             };
         }
-        settings.Click += (_, _) => ConnectionSettingsControl.ShowSettings(this);
+        settings.Click += (_, _) => ConnectionSettingsControl.ShowSettings(this, RhinoDoc.FromRuntimeSerialNumber(serial));
         editPreset.Click += (_, _) =>
         {
             preset.Dismiss();
@@ -453,7 +453,11 @@ public sealed class VisoLoomPanel : Panel
             loaded = true;
             LayoutDock();
             timer.Start();
-            if (connectAutomatically) _ = RefreshInstalledModelsAsync();
+            if (connectAutomatically)
+            {
+                _ = RefreshInstalledModelsAsync();
+                _ = Task.Run(ProjectImageStorage.TrimTemporary);
+            }
             RequestLocalStartup();
             Refresh();
             // Covers a start-time refresh that could not reach the network:
@@ -521,8 +525,8 @@ public sealed class VisoLoomPanel : Panel
             Spacing = 8,
             AlignLabels = false,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Items = { label, new StackLayoutItem(control, expand: true) }
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Items = { new Panel { Padding = new Padding(0, 5, 0, 0), Content = label }, new StackLayoutItem(control, expand: true) }
         };
         fields.Add(field);
         return field;
@@ -1052,11 +1056,11 @@ public sealed class VisoLoomPanel : Panel
         bool hover = interactive && primaryHovered;
         bool focused = interactive && primaryFocused;
         primary.Cursor = interactive ? Cursors.Pointer : Cursors.Default;
-        primary.TextColor = interactive && (renderReady || focused || hover) ? accent : text;
-        primary.BackgroundColor = interactive && renderReady ? Color.Blend(surface, accent, primaryPressed ? 0.35f : 0.23f) : surface;
-        actionSurface.BackgroundColor = interactive
-            ? Color.Blend(surface, accent, hover || focused || primaryPressed ? 1f : renderReady ? 0.75f : 0.25f)
-            : surface;
+        bool filled = interactive && renderReady;
+        var fill = Color.FromRgb(primaryPressed ? 0x204E83 : hover ? 0x3775BC : 0x2B65A6);
+        RenderControlStyle.ApplyPrimary(primary, filled ? fill : null, interactive && (hover || focused) ? accent : text);
+        actionSurface.BackgroundColor = filled && !focused ? fill :
+            interactive && (focused || hover || primaryPressed) ? accent : surface;
     }
 
     private bool NeedsLocalEngine() => session.SelectedProvider == "managed" && session.SelectedModel is null &&
