@@ -39,7 +39,7 @@ public sealed class VisoLoomPanel : Panel
     private readonly ImageView livePreview = new() { Visible = false };
     // The sampling dial: the review recipe is the model default, and the
     // choices come from the selected local profile's own bounds.
-    private readonly DropDown samplingSteps = new() { Width = 108, ToolTip = "How many refinement steps the local model uses. More steps can take longer." };
+    private readonly DropDown samplingSteps = new() { Width = 108, Height = RenderControlStyle.FieldHeight, ToolTip = "How many refinement steps the local model uses. More steps can take longer." };
     private VisoLoom.Protocol.ManagedModelDefinition? stepsDefinition;
     private bool updatingSteps;
     private readonly ImageView symbol = new() { Width = 24, Height = 24 };
@@ -48,13 +48,17 @@ public sealed class VisoLoomPanel : Panel
     private readonly List<StackLayout> fields = [];
     private readonly StackLayout representation;
     private readonly StackLayout sampling;
+    private readonly StackLayout promptLabel;
     private readonly StackLayout setup;
     private readonly StackLayout setupSection;
     private readonly Button toggleSetup = new() { Text = "Hide setup", Visible = false };
-    private readonly StackLayout promptLabel = SettingsLayout.Actions(
-        new Label { Text = "Prompt", Font = SystemFonts.Bold() },
-        new Label { Text = "Optional", TextColor = SettingsLayout.SecondaryColor });
-    private readonly Button settings = new() { Text = "Settings…" };
+    private readonly Label optionalPrompt = new() { Text = "Optional" };
+    private readonly Panel headerRule = RenderControlStyle.Rule();
+    private readonly Panel guidanceRule = RenderControlStyle.Rule();
+    private readonly Panel setupRule = RenderControlStyle.Rule();
+    private readonly Panel footerRule = RenderControlStyle.Rule();
+    private bool? darkAppearance;
+    private readonly Button settings = new() { Text = "Settings…", Height = RenderControlStyle.FieldHeight };
     private readonly WrappingLabel viewLabel = SettingsLayout.Secondary("");
     private readonly DropDown sourceView = new() { Width = 1, Height = RenderControlStyle.FieldHeight };
     private readonly Button browseViews = new() { Text = "Named views…", Height = RenderControlStyle.FieldHeight, ToolTip = "Browse Rhino named views" };
@@ -63,6 +67,8 @@ public sealed class VisoLoomPanel : Panel
     private bool loaded;
     private bool customHeightEdited;
     private readonly WrappingLabel status = CreateLabel("");
+    private readonly WrappingLabel failureDetails = SettingsLayout.Secondary("");
+    private readonly Expander failure = new() { Header = "Technical details", Expanded = false, Visible = false };
     private readonly SegmentedButton resolution = new()
     {
         SelectionMode = SegmentedSelectionMode.Single,
@@ -142,6 +148,7 @@ public sealed class VisoLoomPanel : Panel
         sampling = Field("Sampling steps", samplingSteps);
         sampling.Visible = false;
         setup.Items.Add(sampling);
+        promptLabel = SettingsLayout.Actions(new Label { Text = "Prompt", Font = SystemFonts.Bold() }, optionalPrompt);
         var promptField = SettingsLayout.Stack(promptLabel, prompt);
         promptField.Spacing = 3;
         setup.Items.Add(promptField);
@@ -167,11 +174,11 @@ public sealed class VisoLoomPanel : Panel
         guidance.Header = SettingsLayout.Actions(
             new Label { Text = "Scene guidance", Font = SystemFonts.Bold() }, guidanceSummary);
         guidance.Content = SettingsLayout.Inset(advanced);
-        setup.Items.Add(SettingsLayout.Rule());
+        setup.Items.Add(guidanceRule);
         setup.Items.Add(guidance);
         var setupPadding = new Padding(12, 8, 12, 12);
         var layout = new DynamicLayout { Padding = setupPadding, Spacing = new Size(6, 0) };
-        setupSection = SettingsLayout.Stack(setup, SettingsLayout.Rule());
+        setupSection = SettingsLayout.Stack(setup, setupRule);
         setupSection.Spacing = 0;
         layout.AddRow(setupSection);
         actionSurface.Content = primary;
@@ -186,7 +193,8 @@ public sealed class VisoLoomPanel : Panel
             Spacing = new Size(5, 0),
             Rows = { new TableRow(new TableCell(actionSurface, true), cancel) }
         };
-        feedback = SettingsLayout.Stack(status, renderBar, reconnect, disclosure);
+        failure.Content = failureDetails;
+        feedback = SettingsLayout.Stack(status, renderBar, reconnect, disclosure, failure);
         feedback.Spacing = 3;
         layout.AddRow(new Panel
         {
@@ -201,9 +209,9 @@ public sealed class VisoLoomPanel : Panel
         scroll = new Scrollable { Content = layout, Border = BorderType.None, ExpandContentWidth = true };
         var shell = new DynamicLayout();
         shell.AddRow(header);
-        shell.AddRow(SettingsLayout.Rule());
+        shell.AddRow(headerRule);
         shell.Add(scroll, xscale: true, yscale: true);
-        shell.AddRow(SettingsLayout.Rule());
+        shell.AddRow(footerRule);
         shell.AddRow(footer);
         Content = shell;
         model.Opened += () =>
@@ -451,6 +459,7 @@ public sealed class VisoLoomPanel : Panel
         Load += (_, _) =>
         {
             loaded = true;
+            darkAppearance = null;
             LayoutDock();
             timer.Start();
             if (connectAutomatically)
@@ -764,7 +773,7 @@ public sealed class VisoLoomPanel : Panel
             status.Text = session.Status.TrimEnd('…') + " · " +
                 Math.Max(0, (int)(DateTime.UtcNow - started).TotalSeconds) + " s…";
         DrawLivePreview(live?.PreviewPath);
-        feedback.Visible = status.Visible || renderBar.Visible || reconnect.Visible;
+        feedback.Visible = status.Visible || renderBar.Visible || reconnect.Visible || disclosure.Visible || failure.Visible;
     }
 
     private void DrawLivePreview(string? path)
@@ -809,6 +818,9 @@ public sealed class VisoLoomPanel : Panel
     private void Refresh()
     {
         status.Text = session.Status;
+        failureDetails.Text = session.FailureDetails ?? "";
+        failure.Visible = session.FailureDetails is not null;
+        if (!failure.Visible) failure.Expanded = false;
         reconnect.Visible = session.CanReconnect;
         reconnect.Enabled = !session.IsBusy;
         bool captureTest = session.SelectedProvider == "local" && session.CaptureTestSelected;
@@ -873,15 +885,27 @@ public sealed class VisoLoomPanel : Panel
         RefreshView();
     }
 
+    private void RefreshAppearance()
+    {
+        bool dark = RenderControlStyle.IsDark;
+        if (darkAppearance == dark) return;
+        darkAppearance = dark;
+        symbol.Image = dark ? darkSymbol : lightSymbol;
+        var secondary = RenderControlStyle.Secondary(dark);
+        optionalPrompt.TextColor = guidanceSummary.TextColor = secondary;
+        viewLabel.TextColor = dimensions.TextColor = sizeDetails.TextColor = disclosure.TextColor = failureDetails.TextColor = secondary;
+        headerRule.BackgroundColor = guidanceRule.BackgroundColor = setupRule.BackgroundColor =
+            footerRule.BackgroundColor = RenderControlStyle.Divider(dark);
+        model.RefreshAppearance();
+        preset.RefreshAppearance();
+        images.RefreshAppearance(dark);
+    }
+
     private void RefreshView()
     {
         var document = RhinoDoc.FromRuntimeSerialNumber(serial);
         session.UpdateFrameOverlay();
-        var text = SystemColors.ControlText;
-        bool dark = text.R + text.G + text.B > 1.5f;
-        var brand = dark ? darkSymbol : lightSymbol;
-        guidanceSummary.TextColor = SettingsLayout.SecondaryColor;
-        if (symbol.Image != brand) symbol.Image = brand;
+        RefreshAppearance();
         bool custom = resolution.SelectedIndex == 3;
         bool linked = lockRatio.Checked != false;
         customSizeRow.Visible = custom;
@@ -949,7 +973,8 @@ public sealed class VisoLoomPanel : Panel
                 if (NeedsLocalEngine())
                 {
                     primary.Text = IsStartingLocalEngine ? "Starting engine…" : engineError is null ? "Preview view" : "Retry preview";
-                    status.Text = IsStartingLocalEngine ? "Checking the installed models…" : engineError ?? "";
+                    status.Text = session.FailureDetails is not null ? session.Status :
+                        IsStartingLocalEngine ? "Checking the installed models…" : engineError ?? "";
                     status.Visible = status.Text.Length != 0;
                     primary.ToolTip = "Prepare the Rhino view. The local engine starts if needed.";
                     primary.Enabled = !IsStartingLocalEngine;
@@ -1037,7 +1062,7 @@ public sealed class VisoLoomPanel : Panel
         images.SetPrimaryReviewsInput(false);
         disclosure.Visible = false;
         primary.Text = session.PreviewPng is null ? "Preview view" : "Update preview";
-        status.Text = message;
+        status.Text = session.FailureDetails is not null ? session.Status : message;
         status.Visible = feedback.Visible = true;
     }
 

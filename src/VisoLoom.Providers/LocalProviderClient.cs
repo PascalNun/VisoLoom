@@ -283,7 +283,12 @@ public sealed class LocalProviderClient : IRenderProvider
     private async Task<ProviderResult> DownloadAsync(JobResponse job, SceneManifest scene, byte[] image, string sceneHash, ResolutionPlan plan, IProgress<ProviderProgress>? progress, CancellationToken ct)
     {
         if (job.State != ServerJobState.Completed || job.Result is not { } result)
-            throw new ProviderException(job.Failure?.Code ?? "cancelled", $"The render did not complete ({job.Failure?.Code ?? "cancelled"}).", job.Id);
+        {
+            string code = job.State == ServerJobState.Cancelled ? "cancelled" :
+                job.Failure?.Code is { Length: > 0 and <= 80 } reason && reason.All(char.IsAsciiLetterOrDigit)
+                    ? reason : "renderFailed";
+            throw new ProviderException(code, FailureMessage(code) ?? "The render stopped before producing an image. Try again or check the selected model in Settings.", job.Id);
+        }
         if (result.Outputs is not { Count: 1 } || result.SceneId != scene.SceneId || result.SceneDigest != sceneHash || (modelId == ReferenceCapabilities.ModelId ? !result.IsUnchangedReference || !result.Plan.IsExact : result.IsUnchangedReference) || result.ModelId != modelId || result.Plan != plan || result.ModelVersion != capabilities!.Models.Single(m => m.Id == modelId).Version)
             throw new ProviderException("invalidResult", "The result does not match the captured scene.", job.Id);
         var output = result.Outputs[0];
@@ -372,6 +377,25 @@ public sealed class LocalProviderClient : IRenderProvider
         }
     }
 
+    private string? FailureMessage(string code) => code switch
+    {
+        "systemMemoryPressure" => yourServer
+            ? "Your server is low on memory. Try a smaller model or ask your server administrator to free up memory."
+            : "This computer is low on memory. Close a large document or app and try again.",
+        "modelMemoryFit" => yourServer
+            ? "Your server doesn’t have enough memory for this model. Choose a smaller model."
+            : "This model needs more memory alongside Rhino. Choose a smaller local model.",
+        "memoryBudget" => "The render ran out of memory. Try a smaller output size or a smaller model.",
+        "modelUnavailable" => "The selected model is unavailable. Check it in Settings or choose another model.",
+        "queueFull" or "uploadBusy" => "The render server is busy. Wait for a job to finish and try again.",
+        "serverRestarted" => "The render server restarted before the image was ready. Start the render again.",
+        "engineStopped" => "The render engine stopped before the image was ready. Check the engine in Settings and try again.",
+        "cancelled" => "Render cancelled.",
+        "capabilityChanged" => "The model’s settings changed on the server. Check the connection and update the preview.",
+        "assetTooLarge" => "The image exceeds the server’s upload limit. Choose a smaller size.",
+        _ => null
+    };
+
     private async Task RequireSuccess(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode)
@@ -391,7 +415,8 @@ public sealed class LocalProviderClient : IRenderProvider
         {
         }
 
-        throw new ProviderException(code, $"{ServerName} rejected the request (HTTP {(int)response.StatusCode}, {code}).");
+        throw new ProviderException(code, FailureMessage(code) ??
+            $"{ServerName} couldn’t accept the request (HTTP {(int)response.StatusCode}). Check the connection in Settings.");
     }
 
     private static async Task<byte[]> ReadBounded(HttpContent content, long maximum, CancellationToken ct)

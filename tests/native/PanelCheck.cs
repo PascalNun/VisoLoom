@@ -283,7 +283,11 @@ public static class PanelCheck
                 typeof(VisoLoomPanel).GetField("renderReady", Private)!.SetValue(panel, true);
                 style.Invoke(panel, null);
                 checks["readyPrimaryUsesAccentFill"] = action.BackgroundColor == Color.FromRgb(0x2B65A6);
-                checks["pickerUsesStandardFieldHeight"] = opener.Height == RenderControlStyle.FieldHeight;
+                var field = Field<Panel>(picker, "field");
+                checks["pickerUsesStandardFieldHeight"] = opener.Height + field.Padding.Vertical == RenderControlStyle.FieldHeight;
+                checks["pickerTextHasInset"] = ((TableLayout)field.Content).Padding.Left >= 7;
+                var dim = Field<WrappingLabel>(panel, "dimensions");
+                checks["outputSizeUsesReadableSecondaryColor"] = dim.TextColor == RenderControlStyle.Secondary(RenderControlStyle.IsDark);
                 if (OperatingSystem.IsMacOS())
                 {
                     var native = action.ControlObject;
@@ -294,6 +298,16 @@ public static class PanelCheck
                 action.Enabled = false;
                 typeof(Control).GetMethod("OnMouseEnter", Private)!.Invoke(action, [mouse]);
                 checks["disabledPrimaryHasNoHoverAccent"] = surface.BackgroundColor == SystemColors.ControlBackground;
+                const string memoryMessage = "This computer is low on memory. Close a large document or app and try again.";
+                var jobId = Guid.NewGuid();
+                var session = CaptureCoordinator.ForDocument(document.RuntimeSerialNumber);
+                typeof(CaptureCoordinator).GetMethod("SetRenderFailure", Private)!.Invoke(session,
+                    [new ProviderException("systemMemoryPressure", memoryMessage, jobId), ""]);
+                var detail = Field<Expander>(panel, "failure");
+                checks["humanReadableFailureHasSeparateDetails"] = Field<WrappingLabel>(panel, "status").Text == memoryMessage &&
+                    detail.Visible && !detail.Expanded && ((WrappingLabel)detail.Content).Text.Contains(jobId.ToString("D"));
+                typeof(CaptureCoordinator).GetMethod("SetStatus", Private)!.Invoke(session, ["Fixture complete.", false]);
+                checks["renderDetailsClearWithNextStatus"] = !detail.Visible;
             }
             catch (Exception ex)
             {

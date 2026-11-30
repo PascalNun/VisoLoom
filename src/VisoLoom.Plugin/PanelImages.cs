@@ -22,29 +22,29 @@ internal sealed class PanelImages : Panel
     private readonly Button newer = new() { Text = "‹", Width = 25, ToolTip = "Newer renders" };
     private readonly Button older = new() { Text = "›", Width = 25, ToolTip = "Older renders" };
     private readonly WrappingLabel renderCount = SettingsLayout.Secondary("");
-    private readonly Button openFolder = new() { Text = "Open render folder" };
+    private readonly Button openFolder = new() { Text = "Open render folder", Height = RenderControlStyle.FieldHeight };
     private readonly StackLayout recentHeading;
     private readonly Control filmstrip;
     private int firstTile;
     private int visibleTiles;
     private Guid?[] shownTiles = [];
-    private readonly Button inputButton = new() { Text = "Prepared input", ToolTip = "Show the exact image prepared for the next render" };
-    private readonly ToggleButton source = new() { Text = "Source", ToolTip = "Show the Rhino image that belongs to the selected render" };
-    private readonly ToggleButton result = new() { Text = "Result", ToolTip = "Show the generated image" };
+    private readonly Button inputButton = new() { Text = "Prepared input", Height = RenderControlStyle.FieldHeight, ToolTip = "Show the exact image prepared for the next render" };
+    private readonly ToggleButton source = new() { Text = "Source", Height = RenderControlStyle.FieldHeight, ToolTip = "Show the Rhino image that belongs to the selected render" };
+    private readonly ToggleButton result = new() { Text = "Result", Height = RenderControlStyle.FieldHeight, ToolTip = "Show the generated image" };
     private readonly ImageView image = new() { Width = 1, Height = 140 };
     private readonly WrappingLabel caption = SettingsLayout.Secondary("");
     private readonly WrappingLabel note = VisoLoomPanel.CreateLabel("");
     private readonly WrappingLabel provenance = VisoLoomPanel.CreateLabel("");
     private readonly Expander details = new() { Header = "Image details", Visible = false, Expanded = false };
     private readonly StackLayout imageFooter;
-    private readonly Button open = new() { Text = "Open…", ToolTip = "Inspect the full-resolution image" };
-    private readonly ToggleButton compare = new() { Text = "Compare", ToolTip = "Compare with the original Rhino capture" };
+    private readonly Button open = new() { Text = "Open…", Height = RenderControlStyle.FieldHeight, ToolTip = "Inspect the full-resolution image" };
+    private readonly ToggleButton compare = new() { Text = "Compare", Height = RenderControlStyle.FieldHeight, ToolTip = "Compare with the original Rhino capture" };
     private readonly Drawable wipe = new() { Width = 1, Height = 140, BackgroundColor = SystemColors.ControlBackground, Visible = false };
     private readonly Slider divider = new() { MinValue = 0, MaxValue = 100, Value = 50, Width = 1, Visible = false,
         ToolTip = "Move the divider between source and result" };
-    private readonly Button save = new() { Text = "Save PNG…" };
+    private readonly Button save = new() { Text = "Save PNG…", Height = RenderControlStyle.FieldHeight };
     private readonly StackLayout actions;
-    private readonly Button imageActions = new() { Text = "More…", ToolTip = "Image actions and project history" };
+    private readonly Button imageActions = new() { Text = "More…", Height = RenderControlStyle.FieldHeight, ToolTip = "Image actions and project history" };
     private readonly ContextMenu imageMenu = new();
     private readonly Button? setupToggle;
     private readonly RenderComparisonStore comparisons;
@@ -167,6 +167,12 @@ internal sealed class PanelImages : Panel
     {
         primaryReviewsInput = value;
         UpdatePreparedInputVisibility();
+    }
+
+    public void RefreshAppearance(bool dark)
+    {
+        caption.TextColor = renderCount.TextColor = RenderControlStyle.Secondary(dark);
+        frameSurface.BackgroundColor = recentRule.BackgroundColor = RenderControlStyle.Divider(dark);
     }
 
     public void SetPanelWidth(int width)

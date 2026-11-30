@@ -539,6 +539,25 @@ public sealed class HttpIntegrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/capabilities")).StatusCode);
     }
 
+    [Theory]
+    [InlineData("systemMemoryPressure", "This computer is low on memory. Close a large document or app and try again.")]
+    [InlineData("memoryBudget", "The render ran out of memory. Try a smaller output size or a smaller model.")]
+    public async Task ManagedRenderFailureOffersAnActionAndKeepsDiagnosticIdentity(string code, string message)
+    {
+        var engine = new FixtureEngine { Failure = new(code, "Internal engine message") };
+        await using var host = await RunningServer.Start(configure: o => o with { LocalEngine = engine });
+        var model = engine.Models.Single();
+        using var renderer = new LocalProviderClient(host.Origin, host.Token, modelId: model.Id, images: new FixtureCodec());
+        var scene = SceneFixture.Create();
+        var plan = ResolutionPlanner.Plan(scene.Frame, scene.Frame, model.Resolution);
+        var intent = new RenderIntent { RequestedOutput = scene.Frame, EffectivePrompt = PreservationRules.Objective };
+        var failure = await Assert.ThrowsAsync<ProviderException>(() => renderer.RenderPreparedAsync(scene,
+            new Dictionary<string, byte[]> { ["reference.png"] = SceneFixture.Png }, intent, plan, HeaderFixture(plan.Native)));
+        Assert.Equal(message, failure.Message);
+        Assert.Equal(code, failure.Code);
+        Assert.Equal(await engine.Started.Task, failure.JobId);
+    }
+
     [Fact]
     public async Task ManagedJobCarriesLiveStepProgressUntilItCompletes()
     {
@@ -720,6 +739,7 @@ public sealed class HttpIntegrationTests
         public string? Mirror;
         public bool WaitForRelease, Stopped;
         public JobStepProgress? ReportedStep;
+        public JobFailure? Failure;
         public TaskCompletionSource<Guid> Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task<LocalEngineOutcome> EditAsync(Guid id, string directory, JobSubmission submission, Func<bool> cancelled, CancellationToken ct,
@@ -732,6 +752,7 @@ public sealed class HttpIntegrationTests
             reportProgress?.Invoke(ReportedStep);
             if (WaitForRelease) await Release.Task.WaitAsync(ct);
             Stopped = true;
+            if (Failure is not null) return new(Failure: Failure);
             Mirror = Path.Combine(Path.GetDirectoryName(directory)!, "engine-jobs", id.ToString("D"));
             Directory.CreateDirectory(Mirror);
             await File.WriteAllTextAsync(Path.Combine(Mirror, "state.json"), JsonSerializer.Serialize(new { jobId = id.ToString("D"), state = cancelled() ? "cancelled" : "completed" }), ct);

@@ -8,13 +8,15 @@ internal sealed record PanelChoice(string Key, string Section, string Name, stri
 
 internal sealed class PanelChoicePicker : StackLayout
 {
-    private const int RowHeight = 23;
+    private const int RowHeight = 28;
     private const int VisibleRows = 13;
     private const int PickerHeight = 260;
     private sealed record ChoiceRow(string Title, PanelChoice? Choice = null, bool Section = false);
-    private readonly Button opener = new() { Width = 1, Height = RenderControlStyle.FieldHeight, Cursor = Cursors.Pointer };
-    private readonly Label chevron = new() { Text = "⌄", TextAlignment = TextAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center, Width = 23, Cursor = Cursors.Pointer };
+    private readonly Button opener = new() { Width = 1, Height = RenderControlStyle.FieldHeight - 2, Cursor = Cursors.Pointer };
+    private readonly Drawable chevron = new() { Width = 21, Cursor = Cursors.Pointer, CanFocus = false };
+    private readonly Panel field = new() { Padding = 1 };
+    private readonly Panel insetRule = new() { Width = 2 };
+    private bool hovering;
     private readonly WrappingLabel destination = SettingsLayout.Secondary("");
     private readonly StackLayout rows = SettingsLayout.Stack();
     private readonly Panel options;
@@ -40,27 +42,45 @@ internal sealed class PanelChoicePicker : StackLayout
         grouped.VerticalContentAlignment = VerticalAlignment.Top;
         grouped.Items[0].Expand = false;
         grouped.Items[1].Expand = true;
-        options = SettingsLayout.Inset(groupProviders ? grouped : rows);
-        options.Visible = false;
-        var field = new Panel
+        options = new Panel
         {
-            BackgroundColor = SettingsLayout.DividerColor, Padding = 1,
+            Padding = new Padding(0, 7),
+            Visible = false,
             Content = new TableLayout
             {
-                BackgroundColor = SystemColors.ControlBackground,
-                Rows = { new TableRow(new TableCell(opener, true), chevron) }
+                Spacing = new Size(10, 0),
+                Rows = { new TableRow(insetRule, new TableCell(groupProviders ? grouped : rows, true)) }
             }
+        };
+        field.Content = new TableLayout
+        {
+            Padding = new Padding(7, 0, 3, 0),
+            Rows = { new TableRow(new TableCell(opener, true), chevron) }
         };
         Items.Add(field);
         RenderControlStyle.AlignPicker(opener);
+        opener.Load += (_, _) => RenderControlStyle.AlignPicker(opener);
+        chevron.Paint += (_, e) =>
+        {
+            float x = chevron.Width / 2f, y = chevron.Height / 2f;
+            float offset = isOpen ? -2.5f : 2.5f;
+            var color = Enabled ? RenderControlStyle.Text(RenderControlStyle.IsDark) : RenderControlStyle.Secondary(RenderControlStyle.IsDark);
+            using var pen = new Pen(color, 1.35f);
+            e.Graphics.DrawLine(pen, x - 4, y - offset, x, y + offset);
+            e.Graphics.DrawLine(pen, x, y + offset, x + 4, y - offset);
+        };
         chevron.MouseDown += (_, e) =>
         {
             if (Enabled && (e.Buttons & MouseButtons.Primary) != 0) opener.PerformClick();
         };
-        opener.MouseEnter += (_, _) => field.BackgroundColor = SystemColors.Highlight;
-        opener.MouseLeave += (_, _) => field.BackgroundColor = opener.HasFocus ? SystemColors.Highlight : SettingsLayout.DividerColor;
-        opener.GotFocus += (_, _) => field.BackgroundColor = SystemColors.Highlight;
-        opener.LostFocus += (_, _) => field.BackgroundColor = SettingsLayout.DividerColor;
+        foreach (var target in new Control[] { opener, chevron })
+        {
+            target.MouseEnter += (_, _) => { hovering = true; UpdateOutline(); };
+            target.MouseLeave += (_, _) => { hovering = false; UpdateOutline(); };
+        }
+        opener.GotFocus += (_, _) => UpdateOutline();
+        opener.LostFocus += (_, _) => UpdateOutline();
+        RefreshAppearance();
         Items.Add(destination);
         opener.Click += (_, _) =>
         {
@@ -93,7 +113,34 @@ internal sealed class PanelChoicePicker : StackLayout
     {
         if (!isOpen) return;
         isOpen = options.Visible = false;
-        chevron.Text = "⌄";
+        chevron.Invalidate();
+    }
+
+    public void RefreshAppearance()
+    {
+        bool dark = RenderControlStyle.IsDark;
+        field.Content.BackgroundColor = RenderControlStyle.Field(dark);
+        opener.BackgroundColor = RenderControlStyle.Field(dark);
+        opener.TextColor = RenderControlStyle.Text(dark);
+        destination.TextColor = RenderControlStyle.Secondary(dark);
+        insetRule.BackgroundColor = RenderControlStyle.Divider(dark);
+        if (list is { } grid)
+        {
+            grid.BackgroundColor = RenderControlStyle.Field(dark);
+            if (grid.DataStore is ChoiceRow[] items)
+                for (int row = 0; row < items.Length; row++) grid.ReloadData(row);
+        }
+        UpdateOutline();
+        chevron.Invalidate();
+    }
+
+    private void UpdateOutline()
+    {
+        bool dark = RenderControlStyle.IsDark;
+        field.BackgroundColor = !Enabled ? RenderControlStyle.Divider(dark)
+            : opener.HasFocus ? RenderControlStyle.Focus(dark)
+            : hovering ? Color.Blend(RenderControlStyle.Divider(dark), RenderControlStyle.Focus(dark), 0.30f)
+            : RenderControlStyle.Divider(dark);
     }
 
     public void SetDockWidth(int width)
@@ -106,7 +153,7 @@ internal sealed class PanelChoicePicker : StackLayout
     private void Open()
     {
         isOpen = options.Visible = true;
-        chevron.Text = "⌃";
+        chevron.Invalidate();
         shownProvider = selection is { } selected ? Provider(selected) : null;
         PopulateRows();
         opener.Focus();
@@ -171,14 +218,14 @@ internal sealed class PanelChoicePicker : StackLayout
         providerButtons.Clear();
         bool narrow = dockWidth < 345;
         grouped.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
-        providerLayout.Width = narrow ? 1 : 132;
-        providerLayout.Spacing = variants.Spacing = 3;
+        providerLayout.Width = narrow ? 1 : 131;
+        providerLayout.Spacing = variants.Spacing = 5;
         var cloud = providers.Where(group => group.First().Section == "Cloud").ToArray();
         foreach (var group in providers.Except(cloud))
             providerLayout.Items.Add(ProviderButton(group.Key));
         if (cloud.Length != 0)
         {
-            providerLayout.Items.Add(SettingsLayout.Rule());
+            providerLayout.Items.Add(RenderControlStyle.Rule());
             providerLayout.Items.Add(VisoLoomPanel.CreateLabel("Cloud", bold: true));
             if (narrow && dockWidth >= 280)
             {
@@ -197,7 +244,7 @@ internal sealed class PanelChoicePicker : StackLayout
 
         ToggleButton ProviderButton(string key)
         {
-            var button = new ToggleButton { Text = key, Cursor = Cursors.Pointer };
+            var button = new ToggleButton { Text = key, Height = RenderControlStyle.FieldHeight, Cursor = Cursors.Pointer };
             providerButtons.Add(key, button);
             button.Click += (_, _) =>
             {
@@ -220,10 +267,14 @@ internal sealed class PanelChoicePicker : StackLayout
 
         int overhead = dockWidth < 280 ? 190 : dockWidth < 345 ? 153 : 48;
         int available = Math.Clamp((PickerHeight - overhead) / RowHeight, 2, VisibleRows);
-        variants.Items.Add(VisoLoomPanel.CreateLabel(group.Key == "This computer" ? "Installed models" : group.Key, bold: true));
+        variants.Items.Add(new Panel
+        {
+            Padding = new Padding(3, 4, 0, 0),
+            Content = VisoLoomPanel.CreateLabel(group.Key == "This computer" ? "Installed models" : group.Key, bold: true)
+        });
         var items = group.Select(Choice).ToArray();
         list = ChoiceRows(items, available);
-        variants.Items.Add(list);
+        variants.Items.Add(new Panel { Padding = new Padding(3, 2, 3, 2), Content = list });
         if (choices.FirstOrDefault(choice => choice.Section == "Diagnostics") is { } diagnostic)
             variants.Items.Add(new Expander { Header = "Diagnostics", Content = ChoiceRows([Choice(diagnostic)], 1) });
         int marked = Array.FindIndex(items, IsCurrent);
@@ -246,8 +297,11 @@ internal sealed class PanelChoicePicker : StackLayout
         {
             ShowHeader = false, Border = BorderType.None, GridLines = GridLines.None,
             RowHeight = RowHeight, Width = 1, Height = Math.Min(items.Length, visibleRows) * RowHeight + 2,
-            DataStore = items, BackgroundColor = SystemColors.Control
+            DataStore = items, BackgroundColor = RenderControlStyle.Field(RenderControlStyle.IsDark)
         };
+        RenderControlStyle.UseFullWidthRows(grid);
+        grid.Load += (_, _) => RenderControlStyle.UseFullWidthRows(grid);
+        grid.Columns.Add(new GridColumn { Width = 7, DataCell = new TextBoxCell() });
         grid.Columns.Add(new GridColumn
         {
             Expand = true,
@@ -272,12 +326,15 @@ internal sealed class PanelChoicePicker : StackLayout
             if (e.Row == grid.SelectedRow && grid.HasFocus)
                 return;
             bool marked = IsCurrent(row);
-            var surface = SystemColors.Control;
+            bool dark = RenderControlStyle.IsDark;
+            var surface = RenderControlStyle.Field(dark);
+            var text = RenderControlStyle.Text(dark);
+            var accent = RenderControlStyle.Focus(dark);
             if (row.Choice is null || marked) e.Font = SystemFonts.Bold();
-            e.ForegroundColor = SystemColors.ControlText;
-            e.BackgroundColor = marked ? Color.Blend(surface, SystemColors.Highlight, 0.19f)
-                : e.Row == hovered ? Color.Blend(surface, SystemColors.Highlight, 0.10f)
-                : row.Section ? Color.Blend(surface, SystemColors.ControlText, 0.06f) : surface;
+            e.ForegroundColor = text;
+            e.BackgroundColor = marked ? Color.Blend(surface, accent, 0.22f)
+                : e.Row == hovered ? Color.Blend(surface, accent, 0.10f)
+                : row.Section ? Color.Blend(surface, text, 0.06f) : surface;
         };
         grid.MouseMove += (_, e) =>
         {

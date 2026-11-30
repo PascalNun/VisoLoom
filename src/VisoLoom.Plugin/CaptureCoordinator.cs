@@ -418,6 +418,7 @@ internal sealed class CaptureCoordinator
     public NamedViewSource NamedView { get; } = new();
     public string Status { get; private set; } = "Choose a model in Settings to get started.";
     public bool StatusIsGuidance { get; private set; } = true;
+    public string? FailureDetails { get; private set; }
     public string? HistoryDirectory { get; private set; }
     public CapturedScene? Capture { get; private set; }
     public ProviderResult? Result { get; private set; }
@@ -1056,7 +1057,7 @@ internal sealed class CaptureCoordinator
             await OnUi(() =>
             {
                 CanReconnect = choice.ProviderId == "local" && ex.Code is ("connectionLost" or "cancelUnconfirmed");
-                SetStatus(ex.Message + (ex.JobId is { } id ? $" Job: {id:D}" : "") + FallbackOffer(choice.ProviderId));
+                SetRenderFailure(ex, FallbackOffer(choice.ProviderId));
                 return true;
             }).ConfigureAwait(false);
         }
@@ -1142,7 +1143,7 @@ internal sealed class CaptureCoordinator
             await OnUi(() =>
             {
                 CanReconnect = ex.Code is "connectionLost" or "cancelUnconfirmed";
-                SetStatus(ex.Message);
+                SetRenderFailure(ex);
                 return true;
             }).ConfigureAwait(false);
         }
@@ -1265,8 +1266,18 @@ internal sealed class CaptureCoordinator
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    private void SetStatus(string value, bool isGuidance = false)
+    private void SetRenderFailure(ProviderException failure, string guidance = "")
     {
+        string details = failure.Code;
+        if (failure.JobId is { } id) details += $"\nJob ID {id:D}";
+        SetFeedback(failure.Message + guidance, isGuidance: false, details);
+    }
+
+    private void SetStatus(string value, bool isGuidance = false) => SetFeedback(value, isGuidance);
+
+    private void SetFeedback(string value, bool isGuidance, string? details = null)
+    {
+        FailureDetails = details;
         Status = value;
         StatusIsGuidance = isGuidance;
         if (!closed)
