@@ -26,9 +26,9 @@ Use native Rhino/Eto controls and theme colors. Keep the vertical order at narro
 
 ### Choose the exact model
 
-Expand the picker beneath **Model** in the render setup, the same way **Representation** expands. The controls below move down while the picker is open. Keep **This computer** and the cloud providers visible as destinations. Show only the active destination’s models in a bounded list beside the destinations, or beneath them in a narrow dock. Open on the current destination and mark the exact model with a check. Click a model or activate its row with Enter. Escape closes the picker and returns focus to the Model field.
+Expand the picker beneath **Model** in the render setup, the same way **Representation** expands. The controls below move down while the picker is open. Keep **This computer**, the cloud providers, and a connected **Your server** visible as compact destinations, with thin rules between groups. Show only the active destination’s models in a bounded list beside the destinations, or beneath them in a narrow dock. Open on the current destination and mark the exact model with a check. Click a model or activate its row with Enter. Escape closes the picker and returns focus to the Model field.
 
-Display the selected model and destination in the dock. Use readable model names, with exact IDs and versions available in the chooser. For a family with multiple variants, use a distinct model or snapshot label, such as **Nano Banana 2 · Gemini 3.1 Flash Image**. Populate the chooser from installed local capabilities and each provider's currently available, supported image-edit profiles.
+Show the selected model name and its destination together in the Model field. Use readable model names, with exact IDs and versions available in the chooser. For a family with multiple variants, use a distinct model or snapshot label, such as **Nano Banana 2 · Gemini 3.1 Flash Image**. Populate the chooser from installed local capabilities and each provider's currently available, supported image-edit profiles.
 
 Settings handles connection, credential, model discovery, and installation. Opening the picker or selecting a model makes no generation request. Retain the view, representation, prompt, and requested output size on a switch. Revalidate size and expire incompatible previews. Restore the last selected model as the normal Model selection. Keep an unavailable saved choice visible and explain how to reconnect it in Settings or select another model. A choice stores only the provider, model ID, and version. Preview and Render remain explicit actions. Defer other destinations until the production transport supports them. Keep the internal capture test available through diagnostics.
 
@@ -40,7 +40,7 @@ In the editor, **Save as new preset…** creates a personal copy of the displaye
 
 ### Preview and progress
 
-Keep Preview, Render, cancellation and progress in a fixed footer. Place Source, Result, Compare and Open directly above the image. At narrow widths the toolbar flows onto two rows. The **More…** menu includes export and setup visibility. Reveal the toolbar and image when a new preview or render is ready.
+Keep Preview, Render, cancellation and progress in a fixed footer. Place Source, Result, Compare and Open directly above the image. At narrow widths the toolbar flows onto two rows. Keep **Save PNG…** beside the image caption. The **More…** menu includes project render files and setup visibility. Reveal the toolbar and image when a new preview or render is ready.
 
 The native workflow first prepares the exact model input, then renders that reviewed image with its prepared prompt. Installed local choices appear while the companion is stopped. Choosing one starts the engine. Restoring a project’s local choice also starts the engine. The companion stays available while Rhino is open, and model weights load when Render is requested. If startup fails, the panel shows the reason and how to retry. Use **Preview view** when there is no capture, **Update preview** when inputs change, and **Render view** when the reviewed preview is ready. Selecting an older result does not replace the next render's source. Preserve the last usable image during preparation or provider failure. Show measured step progress when the local runner reports it. For cloud wait states, show the provider with elapsed time or indeterminate progress. Label a local cancellation **Cancel** and a provider wait that cannot cancel generation **Stop waiting**. [Reviewed preview contract](../adr/0015-preview-before-submission.md)
 
@@ -48,7 +48,7 @@ The native workflow first prepares the exact model input, then renders that revi
 
 One horizontal strip shows project renders newest first. The dock width determines how many thumbnails fit. Use the arrows or horizontal scrolling to reach older images, and select one to see it in the shared image surface. Keep Source, Result, Compare and Open above the image. When the exact source is missing, keep the result available and disable comparison.
 
-**Open render folder** opens the selected render’s folder in Finder or Explorer. **Manage renders** shows project disk usage and lets users keep temporary renders or remove individual entries with confirmation. New renders are saved next to the Rhino model in `<model name> Renders` by default. Choose a different folder under **Settings → Image saving**.
+Under **More…**, **Open render folder** opens the selected render’s folder in Finder or Explorer. **Manage renders** shows project disk usage and lets users keep temporary renders or remove individual entries with confirmation. New renders are saved next to the Rhino model in `<model name> Renders` by default. Choose a different folder under **Settings → Image saving**.
 
 
 ## Acceptance

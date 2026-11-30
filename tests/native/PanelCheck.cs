@@ -29,7 +29,7 @@ public static class PanelCheck
         var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
         session.ChooseModel(doc, "local");
         using var panel = new VisoLoomPanel(doc, session, connectAutomatically: false);
-        var sizes = Field<SegmentedButton>(panel, "resolution");
+        var sizes = Field<RenderSizePicker>(panel, "resolution");
         var w = Field<TextBox>(panel, "width");
         var h = Field<TextBox>(panel, "height");
         var primary = Field<Button>(panel, "primary");
@@ -210,6 +210,12 @@ public static class PanelCheck
 
     public static void RunModelChooser(string report)
     {
+        try { RunModelChooserChecks(report); }
+        catch (Exception ex) { File.WriteAllText(report, JsonSerializer.Serialize(new { error = ex.ToString() })); }
+    }
+
+    private static void RunModelChooserChecks(string report)
+    {
         var local = new PanelChoice("managed:fixture", "This computer", "Local fixture", "This computer");
         var openAi = Enumerable.Range(1, 60).Select(i =>
             new PanelChoice($"openai:fixture-{i}", "Cloud", $"Fixture model {i}", "Cloud · OpenAI", Subgroup: "OpenAI"));
@@ -283,11 +289,6 @@ public static class PanelCheck
                 typeof(VisoLoomPanel).GetField("renderReady", Private)!.SetValue(panel, true);
                 style.Invoke(panel, null);
                 checks["readyPrimaryUsesAccentFill"] = action.BackgroundColor == Color.FromRgb(0x2B65A6);
-                var field = Field<Panel>(picker, "field");
-                checks["pickerUsesStandardFieldHeight"] = opener.Height + field.Padding.Vertical == RenderControlStyle.FieldHeight;
-                checks["pickerTextHasInset"] = ((TableLayout)field.Content).Padding.Left >= 7;
-                var dim = Field<WrappingLabel>(panel, "dimensions");
-                checks["outputSizeUsesReadableSecondaryColor"] = dim.TextColor == RenderControlStyle.Secondary(RenderControlStyle.IsDark);
                 if (OperatingSystem.IsMacOS())
                 {
                     var native = action.ControlObject;
@@ -295,9 +296,24 @@ public static class PanelCheck
                         surface.BackgroundColor == Color.FromRgb(0x2B65A6);
                     checks["macPickerAlignsLeft"] = opener.ControlObject.GetType().GetProperty("Alignment")?.GetValue(opener.ControlObject)?.ToString() == "Left";
                 }
+                var field = Field<Panel>(picker, "field");
+                checks["pickerUsesStandardFieldHeight"] = opener.Height + field.Padding.Vertical == RenderControlStyle.FieldHeight;
+                checks["pickerTextHasInset"] = ((TableLayout)field.Content).Padding.Left >= 7;
+                var destination = Field<WrappingLabel>(picker, "destination");
+                checks["modelDestinationStaysInsideItsField"] = field.Children.Contains(destination);
+                var sizes = Field<RenderSizePicker>(panel, "resolution");
+                var sizeChoices = Field<ToggleButton[]>(sizes, "choices");
+                sizes.SelectedIndex = 2;
+                checks["sizeHasOneSelectedButton"] = sizeChoices[2].Checked && sizeChoices.Count(choice => choice.Checked) == 1;
+                sizes.SetDockWidth(200);
+                checks["narrowSizeButtonsWrap"] = sizes.Items.Count == 2 && sizes.Children.Contains(sizeChoices[3]);
+                sizes.SetDockWidth(400);
+                checks["sizeSelectionSurvivesRelayout"] = sizes.Items.Count == 4 && sizeChoices[2].Checked;
+                var dim = Field<WrappingLabel>(panel, "dimensions");
+                checks["outputSizeUsesReadableSecondaryColor"] = dim.TextColor == RenderControlStyle.Secondary(RenderControlStyle.IsDark);
                 action.Enabled = false;
                 typeof(Control).GetMethod("OnMouseEnter", Private)!.Invoke(action, [mouse]);
-                checks["disabledPrimaryHasNoHoverAccent"] = surface.BackgroundColor == SystemColors.ControlBackground;
+                checks["disabledPrimaryHasNoHoverAccent"] = surface.BackgroundColor == RenderControlStyle.Divider(RenderControlStyle.IsDark);
                 const string memoryMessage = "This computer is low on memory. Close a large document or app and try again.";
                 var jobId = Guid.NewGuid();
                 var session = CaptureCoordinator.ForDocument(document.RuntimeSerialNumber);
@@ -365,7 +381,7 @@ public static class PanelCheck
         });
         var comparisons = new RenderComparisonStore(Path.Combine(root, "sources"));
         bool savedPair = comparisons.TrySave(capture.Manifest, authored, output);
-        using var images = new PanelImages(comparisons: comparisons);
+        using var images = new PanelImages(comparisons: comparisons, document: () => reopened);
         images.SetPanelWidth(430);
         images.Update(null, [], restored);
         typeof(PanelImages).GetMethod("ScrollThumbnails", Private)!.Invoke(images, [restored.Count]);
@@ -378,6 +394,10 @@ public static class PanelCheck
         bool restoredPairAvailable = savedPair && source.Enabled && compare.Enabled;
         typeof(PanelImages).GetMethod("ShowSource", Private)!.Invoke(images, null);
         bool sourceSwitches = source.Checked == true && Field<ImageView>(images, "image").Image is not null;
+        typeof(PanelImages).GetMethod("BuildImageActions", Private)!.Invoke(images, null);
+        var actions = Field<ContextMenu>(images, "imageMenu").Items.OfType<ButtonMenuItem>().Select(item => item.Text).ToArray();
+        bool fileActionsTogether = actions.Contains("Open render folder") && actions.Contains("Manage renders…") &&
+            Field<Button>(images, "save").Visible;
         string project = Path.Combine(root, "Portable");
         Directory.CreateDirectory(project);
         string originalProject = Path.Combine(project, "Building.3dm");
@@ -402,7 +422,7 @@ public static class PanelCheck
         File.WriteAllText(report, JsonSerializer.Serialize(new
         {
             includesLegacy, preservesAllReferences, deduplicatedAndNewestFirst, ignoresMalformedEntry,
-            stripReachesEveryRender, restoredPairAvailable, sourceSwitches, portablePair
+            stripReachesEveryRender, restoredPairAvailable, sourceSwitches, portablePair, fileActionsTogether
         }));
     }
 
@@ -454,7 +474,7 @@ public static class PanelCheck
         var primary = Field<Button>(panel, "primary");
         var images = Field<PanelImages>(panel, "images");
         var scroll = Field<Scrollable>(panel, "scroll");
-        var resolution = Field<SegmentedButton>(panel, "resolution");
+        var resolution = Field<RenderSizePicker>(panel, "resolution");
         var thumbnails = Field<StackLayout>(images, "thumbnails");
         var tiles = Field<List<ToggleButton>>(images, "tiles");
         var states = new List<object>();

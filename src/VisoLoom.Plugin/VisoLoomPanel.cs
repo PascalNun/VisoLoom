@@ -16,7 +16,7 @@ public sealed class VisoLoomPanel : Panel
     private readonly PanelChoicePicker model = new(groupProviders: true);
     private readonly PanelChoicePicker preset = new();
     private readonly Button editPreset = new() { Text = "Edit…", Height = RenderControlStyle.FieldHeight, ToolTip = "Edit the selected preset or save a personal version" };
-    private readonly TextArea prompt = new() { Width = 1, Height = 53, ToolTip = "Optional instructions for this image" };
+    private readonly TextArea prompt = new() { Width = 1, Height = 49, ToolTip = "Describe how you want the view represented" };
     private readonly WrappingLabel disclosure = SettingsLayout.Secondary("");
     private readonly Expander guidance = new() { Header = "Scene guidance", Expanded = false };
     private readonly WrappingLabel sceneContext = CreateLabel("");
@@ -39,7 +39,7 @@ public sealed class VisoLoomPanel : Panel
     private readonly ImageView livePreview = new() { Visible = false };
     // The sampling dial: the review recipe is the model default, and the
     // choices come from the selected local profile's own bounds.
-    private readonly DropDown samplingSteps = new() { Width = 108, Height = RenderControlStyle.FieldHeight, ToolTip = "How many refinement steps the local model uses. More steps can take longer." };
+    private readonly DropDown samplingSteps = new() { Width = 1, Height = RenderControlStyle.FieldHeight, ToolTip = "How many refinement steps the local model uses. More steps can take longer." };
     private VisoLoom.Protocol.ManagedModelDefinition? stepsDefinition;
     private bool updatingSteps;
     private readonly ImageView symbol = new() { Width = 24, Height = 24 };
@@ -69,18 +69,9 @@ public sealed class VisoLoomPanel : Panel
     private readonly WrappingLabel status = CreateLabel("");
     private readonly WrappingLabel failureDetails = SettingsLayout.Secondary("");
     private readonly Expander failure = new() { Header = "Technical details", Expanded = false, Visible = false };
-    private readonly SegmentedButton resolution = new()
-    {
-        SelectionMode = SegmentedSelectionMode.Single,
-        Items =
-        {
-            new ButtonSegmentedItem { Text = "Viewport", ToolTip = "Use the Rhino viewport size" },
-            new ButtonSegmentedItem { Text = "2×", ToolTip = "Twice the viewport width and height" },
-            new ButtonSegmentedItem { Text = "4×", ToolTip = "Four times the viewport width and height" },
-            new ButtonSegmentedItem { Text = "Custom", ToolTip = "Enter an output width and height" }
-        },
-        SelectedIndex = 0
-    };
+    private readonly RenderSizePicker resolution = new();
+    private readonly RenderButtonSurface[] setupActions;
+    private readonly TableLayout header;
     private readonly TextBox width = new() { Text = "1920", Width = 1, Height = RenderControlStyle.FieldHeight, ToolTip = "Output width in pixels" };
     private readonly TextBox height = new() { Text = "1080", Width = 1, Height = RenderControlStyle.FieldHeight, ToolTip = "Output height in pixels" };
     private readonly CheckBox lockRatio = new() { Text = "Lock", Checked = true, ToolTip = "Lock the viewport aspect ratio. Clear to set width and height independently." };
@@ -88,7 +79,7 @@ public sealed class VisoLoomPanel : Panel
     private readonly WrappingLabel sizeDetails = SettingsLayout.Secondary("");
     private readonly Panel customSizeRow = new();
     private readonly Button primary = new() { Text = "Preview view", Font = SystemFonts.Bold(), Height = 32 };
-    private readonly Panel actionSurface = new() { Padding = 2 };
+    private readonly Panel actionSurface = new() { Padding = 1 };
     private bool primaryHovered;
     private bool primaryFocused;
     private bool primaryPressed;
@@ -113,32 +104,41 @@ public sealed class VisoLoomPanel : Panel
         serial = doc.RuntimeSerialNumber;
         this.session = session;
         this.connectAutomatically = connectAutomatically;
-        var header = new TableLayout
+        RenderButtonSurface settingsSurface = new(settings);
+        RenderButtonSurface browseSurface = new(browseViews);
+        RenderButtonSurface editSurface = new(editPreset);
+        RenderButtonSurface namedSurface = new(showNamedView);
+        RenderButtonSurface promptSurface = new(reviewPrompt);
+        RenderButtonSurface refreshSurface = new(refreshPreview);
+        RenderButtonSurface reconnectSurface = new(reconnect);
+        RenderButtonSurface cancelSurface = new(cancel);
+        setupActions = [settingsSurface, browseSurface, editSurface, namedSurface, promptSurface, refreshSurface, reconnectSurface, cancelSurface];
+        header = new TableLayout
         {
-            Padding = new Padding(12, 7),
-            BackgroundColor = SystemColors.ControlBackground,
+            Padding = new Padding(RenderControlStyle.Gutter, 7),
+            BackgroundColor = RenderControlStyle.Header(RenderControlStyle.IsDark),
             Spacing = new Size(6, 0),
-            Rows = { new TableRow(symbol, new TableCell(CreateLabel("Render", bold: true), true), settings) }
+            Rows = { new TableRow(symbol, new TableCell(CreateLabel("Render", bold: true), true), settingsSurface) }
         };
         setup = SettingsLayout.Stack();
-        setup.Spacing = 6;
+        setup.Spacing = 7;
         images = new PanelImages(toggleSetup, document: () => RhinoDoc.FromRuntimeSerialNumber(serial));
         UpdatePresetChoices();
         prompt.Text = session.UserPrompt;
         var viewChoices = new StackLayout
         {
-            Orientation = Orientation.Horizontal, Spacing = 4,
+            Orientation = Orientation.Horizontal, Spacing = RenderControlStyle.Gap,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
-            Items = { new StackLayoutItem(sourceView, true), browseViews }
+            Items = { new StackLayoutItem(sourceView, true), browseSurface }
         };
-        var viewControl = SettingsLayout.Stack(viewChoices, viewLabel, showNamedView);
+        var viewControl = SettingsLayout.Stack(viewChoices, viewLabel, namedSurface);
         viewControl.Spacing = 2;
         setup.Items.Add(Field("View", viewControl));
         var representationChoices = new StackLayout
         {
-            Orientation = Orientation.Horizontal, Spacing = 4,
+            Orientation = Orientation.Horizontal, Spacing = RenderControlStyle.Gap,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
-            Items = { new StackLayoutItem(preset, true), editPreset }
+            Items = { new StackLayoutItem(preset, true), editSurface }
         };
         representation = Field("Representation", representationChoices);
         setup.Items.Add(representation);
@@ -169,19 +169,22 @@ public sealed class VisoLoomPanel : Panel
         };
         var advanced = new DynamicLayout { Padding = new Padding(0, 2, 0, 3), Spacing = new Size(6, 4) };
         advanced.AddRow(sceneContext);
-        advanced.AddRow(reviewPrompt);
-        advanced.AddRow(refreshPreview);
+        advanced.AddRow(promptSurface);
+        advanced.AddRow(refreshSurface);
         guidance.Header = SettingsLayout.Actions(
             new Label { Text = "Scene guidance", Font = SystemFonts.Bold() }, guidanceSummary);
         guidance.Content = SettingsLayout.Inset(advanced);
         setup.Items.Add(guidanceRule);
         setup.Items.Add(guidance);
-        var setupPadding = new Padding(12, 8, 12, 12);
+        var setupPadding = new Padding(RenderControlStyle.Gutter, 9);
         var layout = new DynamicLayout { Padding = setupPadding, Spacing = new Size(6, 0) };
         setupSection = SettingsLayout.Stack(setup, setupRule);
         setupSection.Spacing = 0;
         layout.AddRow(setupSection);
         actionSurface.Content = primary;
+        actionSurface.Load += (_, _) => RenderControlStyle.RoundSurface(actionSurface);
+        RenderControlStyle.StyleButton(primary, alignLeft: false);
+        primary.Load += (_, _) => RenderControlStyle.StyleButton(primary, alignLeft: false);
         primary.MouseEnter += (_, _) => { primaryHovered = true; UpdatePrimaryAppearance(); };
         primary.MouseLeave += (_, _) => { primaryHovered = primaryPressed = false; UpdatePrimaryAppearance(); };
         primary.MouseDown += (_, _) => { primaryPressed = true; UpdatePrimaryAppearance(); };
@@ -191,10 +194,10 @@ public sealed class VisoLoomPanel : Panel
         var actions = new TableLayout
         {
             Spacing = new Size(5, 0),
-            Rows = { new TableRow(new TableCell(actionSurface, true), cancel) }
+            Rows = { new TableRow(new TableCell(actionSurface, true), cancelSurface) }
         };
         failure.Content = failureDetails;
-        feedback = SettingsLayout.Stack(status, renderBar, reconnect, disclosure, failure);
+        feedback = SettingsLayout.Stack(status, renderBar, reconnectSurface, disclosure, failure);
         feedback.Spacing = 3;
         layout.AddRow(new Panel
         {
@@ -203,7 +206,7 @@ public sealed class VisoLoomPanel : Panel
         });
         footer = new Panel
         {
-            Padding = new Padding(12, 7, 12, 7),
+            Padding = new Padding(RenderControlStyle.Gutter, 7),
             Content = SettingsLayout.Stack(actions, feedback)
         };
         scroll = new Scrollable { Content = layout, Border = BorderType.None, ExpandContentWidth = true };
@@ -224,13 +227,16 @@ public sealed class VisoLoomPanel : Panel
         void LayoutDock()
         {
             if (Size.Width <= 0) return;
-            var orientation = Size.Width < 300 ? Orientation.Vertical : Orientation.Horizontal;
+            var orientation = Size.Width < 324 ? Orientation.Vertical : Orientation.Horizontal;
             foreach (var field in fields)
                 if (field.Orientation != orientation) field.Orientation = orientation;
             if (viewChoices.Orientation != orientation) viewChoices.Orientation = orientation;
             if (representationChoices.Orientation != orientation) representationChoices.Orientation = orientation;
             var sizeOrientation = Size.Width >= 365 ? Orientation.Horizontal : Orientation.Vertical;
             if (outputSize.Orientation != sizeOrientation) outputSize.Orientation = sizeOrientation;
+            dimensions.TextAlignment = sizeOrientation == Orientation.Horizontal ? TextAlignment.Right : TextAlignment.Left;
+            resolution.SetDockWidth(Size.Width - setupPadding.Horizontal);
+
             guidanceSummary.Visible = Size.Width >= 310;
             images.SetPanelWidth(Size.Width);
             model.SetDockWidth(Math.Max(1, Size.Width - setupPadding.Horizontal - 12));
@@ -437,6 +443,8 @@ public sealed class VisoLoomPanel : Panel
         images.ImagePresented += (_, _) => RevealImage();
         foreach (var menu in new[] { sourceView, samplingSteps })
         {
+            RenderControlStyle.StyleDropDown(menu);
+            menu.Load += (_, _) => RenderControlStyle.StyleDropDown(menu);
             // Polling a native layout while its menu is open can dismiss the menu.
             menu.DropDownOpening += (_, _) => timer.Stop();
             menu.DropDownClosed += (_, _) =>
@@ -527,7 +535,7 @@ public sealed class VisoLoomPanel : Panel
     private StackLayout Field(string name, Control control)
     {
         var label = CreateLabel(name);
-        label.Width = 92;
+        label.Width = 102;
         var field = new StackLayout
         {
             Orientation = Orientation.Horizontal,
@@ -891,17 +899,32 @@ public sealed class VisoLoomPanel : Panel
         if (darkAppearance == dark) return;
         darkAppearance = dark;
         symbol.Image = dark ? darkSymbol : lightSymbol;
+        BackgroundColor = scroll.BackgroundColor = scroll.Content.BackgroundColor = RenderControlStyle.Surface(dark);
+        header.BackgroundColor = RenderControlStyle.Header(dark);
+        footer.BackgroundColor = RenderControlStyle.Surface(dark);
+        prompt.BackgroundColor = RenderControlStyle.Field(dark);
+        prompt.TextColor = RenderControlStyle.Text(dark);
         var secondary = RenderControlStyle.Secondary(dark);
         optionalPrompt.TextColor = guidanceSummary.TextColor = secondary;
         viewLabel.TextColor = dimensions.TextColor = sizeDetails.TextColor = disclosure.TextColor = failureDetails.TextColor = secondary;
         headerRule.BackgroundColor = guidanceRule.BackgroundColor = setupRule.BackgroundColor =
             footerRule.BackgroundColor = RenderControlStyle.Divider(dark);
+        resolution.RefreshAppearance();
         model.RefreshAppearance();
         preset.RefreshAppearance();
         images.RefreshAppearance(dark);
     }
 
     private void RefreshView()
+    {
+        try { RefreshViewState(); }
+        finally
+        {
+            foreach (var action in setupActions) action.Refresh();
+        }
+    }
+
+    private void RefreshViewState()
     {
         var document = RhinoDoc.FromRuntimeSerialNumber(serial);
         session.UpdateFrameOverlay();
@@ -1082,19 +1105,21 @@ public sealed class VisoLoomPanel : Panel
 
     private void UpdatePrimaryAppearance()
     {
-        var text = SystemColors.ControlText;
-        var surface = SystemColors.ControlBackground;
-        bool dark = text.R + text.G + text.B > 1.5f;
-        var accent = Color.FromRgb(dark ? 0x9FC2F7 : 0x275C9A);
+        bool dark = RenderControlStyle.IsDark;
+        var accent = RenderControlStyle.Focus(dark);
         bool interactive = primary.Enabled;
         bool hover = interactive && primaryHovered;
         bool focused = interactive && primaryFocused;
         primary.Cursor = interactive ? Cursors.Pointer : Cursors.Default;
         bool filled = interactive && renderReady;
-        var fill = Color.FromRgb(primaryPressed ? 0x204E83 : hover ? 0x3775BC : 0x2B65A6);
-        RenderControlStyle.ApplyPrimary(primary, filled ? fill : null, interactive && (hover || focused) ? accent : text);
+        var rest = RenderControlStyle.Field(dark);
+        var fill = filled ? Color.FromRgb(primaryPressed ? 0x204E83 : hover ? 0x3775BC : 0x2B65A6)
+            : hover ? Color.Blend(rest, accent, 0.10f) : rest;
+        primary.BackgroundColor = fill;
+        primary.TextColor = filled ? Colors.White :
+            interactive ? RenderControlStyle.Text(dark) : RenderControlStyle.Secondary(dark);
         actionSurface.BackgroundColor = filled && !focused ? fill :
-            interactive && (focused || hover || primaryPressed) ? accent : surface;
+            interactive && (focused || hover || primaryPressed) ? accent : RenderControlStyle.Divider(dark);
     }
 
     private bool NeedsLocalEngine() => session.SelectedProvider == "managed" && session.SelectedModel is null &&

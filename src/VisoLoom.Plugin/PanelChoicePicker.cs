@@ -25,9 +25,11 @@ internal sealed class PanelChoicePicker : StackLayout
     private readonly StackLayout variants = SettingsLayout.Stack();
     private readonly StackLayout grouped;
     private readonly Dictionary<string, ToggleButton> providerButtons = [];
+    private readonly List<RenderButtonSurface> providerSurfaces = [];
     private string? shownProvider;
     private int dockWidth;
     private GridView? list;
+    private Panel? variantFrame;
     private IReadOnlyList<PanelChoice> choices = [];
     private PanelChoice? selection;
 
@@ -52,14 +54,23 @@ internal sealed class PanelChoicePicker : StackLayout
                 Rows = { new TableRow(insetRule, new TableCell(groupProviders ? grouped : rows, true)) }
             }
         };
+        var fieldText = groupProviders ? SettingsLayout.Stack(opener, destination) : null;
+        if (fieldText is not null)
+        {
+            fieldText.Spacing = 0;
+            fieldText.Padding = new Padding(0, 0, 0, 4);
+        }
         field.Content = new TableLayout
         {
             Padding = new Padding(7, 0, 3, 0),
-            Rows = { new TableRow(new TableCell(opener, true), chevron) }
+            Rows = { new TableRow(new TableCell((Control?)fieldText ?? opener, true), chevron) }
         };
         Items.Add(field);
-        RenderControlStyle.AlignPicker(opener);
-        opener.Load += (_, _) => RenderControlStyle.AlignPicker(opener);
+        field.Load += (_, _) => RenderControlStyle.RoundSurface(field);
+        if (!groupProviders) Items.Add(destination);
+        destination.Visible = false;
+        RenderControlStyle.StyleButton(opener, alignLeft: true);
+        opener.Load += (_, _) => RenderControlStyle.StyleButton(opener, alignLeft: true);
         chevron.Paint += (_, e) =>
         {
             float x = chevron.Width / 2f, y = chevron.Height / 2f;
@@ -69,10 +80,8 @@ internal sealed class PanelChoicePicker : StackLayout
             e.Graphics.DrawLine(pen, x - 4, y - offset, x, y + offset);
             e.Graphics.DrawLine(pen, x, y + offset, x + 4, y - offset);
         };
-        chevron.MouseDown += (_, e) =>
-        {
-            if (Enabled && (e.Buttons & MouseButtons.Primary) != 0) opener.PerformClick();
-        };
+        chevron.MouseDown += (_, e) => ActivateField(e);
+        if (groupProviders) destination.MouseDown += (_, e) => ActivateField(e);
         foreach (var target in new Control[] { opener, chevron })
         {
             target.MouseEnter += (_, _) => { hovering = true; UpdateOutline(); };
@@ -81,7 +90,6 @@ internal sealed class PanelChoicePicker : StackLayout
         opener.GotFocus += (_, _) => UpdateOutline();
         opener.LostFocus += (_, _) => UpdateOutline();
         RefreshAppearance();
-        Items.Add(destination);
         opener.Click += (_, _) =>
         {
             if (isOpen) Dismiss();
@@ -124,6 +132,10 @@ internal sealed class PanelChoicePicker : StackLayout
         opener.TextColor = RenderControlStyle.Text(dark);
         destination.TextColor = RenderControlStyle.Secondary(dark);
         insetRule.BackgroundColor = RenderControlStyle.Divider(dark);
+        foreach (var surface in providerSurfaces) surface.Refresh();
+        foreach (var rule in providerLayout.Items.Select(item => item.Control).OfType<Panel>().Where(panel => panel.Content is null))
+            rule.BackgroundColor = RenderControlStyle.Divider(dark);
+        if (variantFrame is not null) variantFrame.BackgroundColor = RenderControlStyle.Divider(dark);
         if (list is { } grid)
         {
             grid.BackgroundColor = RenderControlStyle.Field(dark);
@@ -132,6 +144,11 @@ internal sealed class PanelChoicePicker : StackLayout
         }
         UpdateOutline();
         chevron.Invalidate();
+    }
+
+    private void ActivateField(MouseEventArgs e)
+    {
+        if (Enabled && (e.Buttons & MouseButtons.Primary) != 0) opener.PerformClick();
     }
 
     private void UpdateOutline()
@@ -178,6 +195,7 @@ internal sealed class PanelChoicePicker : StackLayout
     {
         opener.Text = selection?.Name ?? "";
         opener.ToolTip = selection is { } choice ? ChoiceDetails(choice) : null;
+        if (groupProviders) opener.Font = SystemFonts.Bold();
     }
 
     private void PopulateRows()
@@ -216,33 +234,34 @@ internal sealed class PanelChoicePicker : StackLayout
         var providers = choices.Where(choice => choice.Section != "Diagnostics").GroupBy(Provider).ToArray();
         Clear(providerLayout);
         providerButtons.Clear();
+        providerSurfaces.Clear();
         bool narrow = dockWidth < 345;
         grouped.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
-        providerLayout.Width = narrow ? 1 : 131;
-        providerLayout.Spacing = variants.Spacing = 5;
+        grouped.Spacing = 9;
+        providerLayout.Width = narrow ? 1 : 134;
+        providerLayout.Spacing = variants.Spacing = RenderControlStyle.Gap;
+        var local = providers.Where(group => group.Key == "This computer").ToArray();
         var cloud = providers.Where(group => group.First().Section == "Cloud").ToArray();
-        foreach (var group in providers.Except(cloud))
-            providerLayout.Items.Add(ProviderButton(group.Key));
-        if (cloud.Length != 0)
+        var remote = providers.Except(local).Except(cloud).ToArray();
+        foreach (var group in local) providerLayout.Items.Add(ProviderButton(group.Key));
+        if (cloud.Length > 0 && local.Length > 0) providerLayout.Items.Add(RenderControlStyle.Rule());
+        if (narrow && dockWidth >= 280)
         {
-            providerLayout.Items.Add(RenderControlStyle.Rule());
-            providerLayout.Items.Add(VisoLoomPanel.CreateLabel("Cloud", bold: true));
-            if (narrow && dockWidth >= 280)
+            foreach (var pair in cloud.Chunk(2))
             {
-                foreach (var pair in cloud.Chunk(2))
-                {
-                    var row = SettingsLayout.Actions();
-                    foreach (var group in pair) row.Items.Add(new StackLayoutItem(ProviderButton(group.Key), true));
-                    providerLayout.Items.Add(row);
-                }
+                var row = SettingsLayout.Actions();
+                foreach (var group in pair) row.Items.Add(new StackLayoutItem(ProviderButton(group.Key), true));
+                providerLayout.Items.Add(row);
             }
-            else
-                foreach (var group in cloud) providerLayout.Items.Add(ProviderButton(group.Key));
         }
+        else
+            foreach (var group in cloud) providerLayout.Items.Add(ProviderButton(group.Key));
+        if (remote.Length > 0 && (local.Length > 0 || cloud.Length > 0)) providerLayout.Items.Add(RenderControlStyle.Rule());
+        foreach (var group in remote) providerLayout.Items.Add(ProviderButton(group.Key));
 
         ShowProvider(providers.FirstOrDefault(group => group.Key == shownProvider) ?? providers.FirstOrDefault());
 
-        ToggleButton ProviderButton(string key)
+        RenderButtonSurface ProviderButton(string key)
         {
             var button = new ToggleButton { Text = key, Height = RenderControlStyle.FieldHeight, Cursor = Cursors.Pointer };
             providerButtons.Add(key, button);
@@ -252,7 +271,9 @@ internal sealed class PanelChoicePicker : StackLayout
                 else button.Checked = true;
             };
             button.KeyDown += (_, e) => HandleEscape(e);
-            return button;
+            var surface = new RenderButtonSurface(button, alignLeft: true, quiet: true);
+            providerSurfaces.Add(surface);
+            return surface;
         }
     }
 
@@ -261,20 +282,22 @@ internal sealed class PanelChoicePicker : StackLayout
         shownProvider = group?.Key;
         Clear(variants);
         list = null;
+        variantFrame = null;
         if (group is null) return;
         foreach (var (name, button) in providerButtons)
             button.Checked = name == group.Key;
 
         int overhead = dockWidth < 280 ? 190 : dockWidth < 345 ? 153 : 48;
         int available = Math.Clamp((PickerHeight - overhead) / RowHeight, 2, VisibleRows);
-        variants.Items.Add(new Panel
-        {
-            Padding = new Padding(3, 4, 0, 0),
-            Content = VisoLoomPanel.CreateLabel(group.Key == "This computer" ? "Installed models" : group.Key, bold: true)
-        });
         var items = group.Select(Choice).ToArray();
         list = ChoiceRows(items, available);
-        variants.Items.Add(new Panel { Padding = new Padding(3, 2, 3, 2), Content = list });
+        variantFrame = new Panel
+        {
+            Padding = 1, BackgroundColor = RenderControlStyle.Divider(RenderControlStyle.IsDark), Content = list
+        };
+        var frame = variantFrame;
+        frame.Load += (_, _) => RenderControlStyle.RoundSurface(frame);
+        variants.Items.Add(frame);
         if (choices.FirstOrDefault(choice => choice.Section == "Diagnostics") is { } diagnostic)
             variants.Items.Add(new Expander { Header = "Diagnostics", Content = ChoiceRows([Choice(diagnostic)], 1) });
         int marked = Array.FindIndex(items, IsCurrent);
@@ -332,7 +355,7 @@ internal sealed class PanelChoicePicker : StackLayout
             var accent = RenderControlStyle.Focus(dark);
             if (row.Choice is null || marked) e.Font = SystemFonts.Bold();
             e.ForegroundColor = text;
-            e.BackgroundColor = marked ? Color.Blend(surface, accent, 0.22f)
+            e.BackgroundColor = marked ? RenderControlStyle.Selected(dark)
                 : e.Row == hovered ? Color.Blend(surface, accent, 0.10f)
                 : row.Section ? Color.Blend(surface, text, 0.06f) : surface;
         };

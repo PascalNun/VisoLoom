@@ -19,11 +19,15 @@ internal sealed class PanelImages : Panel
     private ImageMode mode;
     private readonly StackLayout thumbnails = new() { Orientation = Orientation.Horizontal, Spacing = 5 };
     private readonly List<ToggleButton> tiles = [];
+    private readonly List<RenderButtonSurface> tileSurfaces = [];
     private readonly Button newer = new() { Text = "‹", Width = 25, ToolTip = "Newer renders" };
     private readonly Button older = new() { Text = "›", Width = 25, ToolTip = "Older renders" };
-    private readonly WrappingLabel renderCount = SettingsLayout.Secondary("");
-    private readonly Button openFolder = new() { Text = "Open render folder", Height = RenderControlStyle.FieldHeight };
-    private readonly StackLayout recentHeading;
+    private readonly WrappingLabel renderCount = VisoLoomPanel.CreateLabel("Recent renders", bold: true);
+    private readonly RenderButtonSurface[] toolbarSurfaces;
+    private readonly RenderButtonSurface saveSurface;
+    private readonly RenderButtonSurface inputSurface;
+    private readonly RenderButtonSurface newerSurface;
+    private readonly RenderButtonSurface olderSurface;
     private readonly Control filmstrip;
     private int firstTile;
     private int visibleTiles;
@@ -37,14 +41,14 @@ internal sealed class PanelImages : Panel
     private readonly WrappingLabel provenance = VisoLoomPanel.CreateLabel("");
     private readonly Expander details = new() { Header = "Image details", Visible = false, Expanded = false };
     private readonly StackLayout imageFooter;
-    private readonly Button open = new() { Text = "Open…", Height = RenderControlStyle.FieldHeight, ToolTip = "Inspect the full-resolution image" };
+    private readonly Button open = new() { Text = "Open…", Width = 45, ToolTip = "Inspect the full-resolution image" };
     private readonly ToggleButton compare = new() { Text = "Compare", Height = RenderControlStyle.FieldHeight, ToolTip = "Compare with the original Rhino capture" };
     private readonly Drawable wipe = new() { Width = 1, Height = 140, BackgroundColor = SystemColors.ControlBackground, Visible = false };
     private readonly Slider divider = new() { MinValue = 0, MaxValue = 100, Value = 50, Width = 1, Visible = false,
         ToolTip = "Move the divider between source and result" };
     private readonly Button save = new() { Text = "Save PNG…", Height = RenderControlStyle.FieldHeight };
     private readonly StackLayout actions;
-    private readonly Button imageActions = new() { Text = "More…", Height = RenderControlStyle.FieldHeight, ToolTip = "Image actions and project history" };
+    private readonly Button imageActions = new() { Text = "More…", Width = 45, ToolTip = "Image actions and project history" };
     private readonly ContextMenu imageMenu = new();
     private readonly Button? setupToggle;
     private readonly RenderComparisonStore comparisons;
@@ -86,8 +90,10 @@ internal sealed class PanelImages : Panel
         this.setupToggle = setupToggle;
         this.comparisons = comparisons ?? RenderComparisonStore.Default;
         this.document = document;
-        var modes = SettingsLayout.Actions(source, result);
-        var inspection = SettingsLayout.Actions(compare, open, imageActions);
+        toolbarSurfaces = new Button[] { source, result, compare, open, imageActions }
+            .Select(button => new RenderButtonSurface(button)).ToArray();
+        var modes = SettingsLayout.Actions(toolbarSurfaces[..3]);
+        var inspection = SettingsLayout.Actions(toolbarSurfaces[3..]);
         actions = SettingsLayout.Row(modes, inspection);
         actions.Visible = false;
         imageActions.Click += (_, _) => ShowImageActions();
@@ -101,6 +107,7 @@ internal sealed class PanelImages : Panel
                 Items = { image, wipe }
             }
         };
+        frameSurface.Load += (_, _) => RenderControlStyle.RoundSurface(frameSurface);
         layout.AddRow(frameSurface);
         dividerRow = new TableLayout
         {
@@ -108,17 +115,20 @@ internal sealed class PanelImages : Panel
             Rows = { new TableRow(new Label { Text = "Source" }, new TableCell(divider, true), new Label { Text = "Result" }) }
         };
         layout.AddRow(dividerRow);
-        imageFooter = SettingsLayout.Row(caption, save);
+        saveSurface = new(save);
+        inputSurface = new(inputButton);
+        newerSurface = new(newer, inset: 0);
+        olderSurface = new(older, inset: 0);
+        imageFooter = SettingsLayout.Row(caption, saveSurface);
         layout.AddRow(imageFooter);
         layout.AddRow(note);
+        layout.AddRow(recentRule);
+        layout.AddRow(renderCount);
+        filmstrip = SettingsLayout.Actions(newerSurface, thumbnails, olderSurface);
+        layout.AddRow(filmstrip);
         details.Content = SettingsLayout.Inset(provenance);
         layout.AddRow(details);
-        layout.AddRow(inputButton);
-        layout.AddRow(recentRule);
-        recentHeading = SettingsLayout.Row(renderCount, openFolder);
-        layout.AddRow(recentHeading);
-        filmstrip = SettingsLayout.Actions(newer, thumbnails, older);
-        layout.AddRow(filmstrip);
+        layout.AddRow(SettingsLayout.Actions(inputSurface));
         newer.Click += (_, _) => ScrollThumbnails(-1);
         older.Click += (_, _) => ScrollThumbnails(1);
         thumbnails.MouseWheel += (_, e) =>
@@ -126,13 +136,6 @@ internal sealed class PanelImages : Panel
             if (e.Delta.Width == 0) return;
             ScrollThumbnails(e.Delta.Width < 0 ? 1 : -1);
             e.Handled = true;
-        };
-        openFolder.Click += (_, _) =>
-        {
-            var row = SelectedFileRow ?? (SelectedRender is { } render ? storedRenders.GetValueOrDefault(render.Output.Metadata.ResultId) : null);
-            row ??= galleryEntries.FirstOrDefault() is { } entry ? storedRenders.GetValueOrDefault(entry.Id) : null;
-            var problem = ProjectRenderManagement.OpenFolder(ProjectRenderManagement.FolderFor(row, document?.Invoke()));
-            if (problem.Length != 0) SetNote(problem);
         };
         Content = layout;
         Visible = false;
@@ -171,8 +174,14 @@ internal sealed class PanelImages : Panel
 
     public void RefreshAppearance(bool dark)
     {
-        caption.TextColor = renderCount.TextColor = RenderControlStyle.Secondary(dark);
+        caption.TextColor = RenderControlStyle.Secondary(dark);
+        renderCount.TextColor = RenderControlStyle.Text(dark);
         frameSurface.BackgroundColor = recentRule.BackgroundColor = RenderControlStyle.Divider(dark);
+        foreach (var surface in toolbarSurfaces.Concat(tileSurfaces)) surface.Refresh();
+        saveSurface.Refresh();
+        inputSurface.Refresh();
+        newerSurface.Refresh();
+        olderSurface.Refresh();
     }
 
     public void SetPanelWidth(int width)
@@ -181,7 +190,6 @@ internal sealed class PanelImages : Panel
         UpdateToolbar();
         var headingOrientation = width < 300 ? Orientation.Vertical : Orientation.Horizontal;
         if (imageFooter.Orientation != headingOrientation) imageFooter.Orientation = headingOrientation;
-        if (recentHeading.Orientation != headingOrientation) recentHeading.Orientation = headingOrientation;
         UpdateNavigation();
     }
 
@@ -304,7 +312,9 @@ internal sealed class PanelImages : Panel
             tiles[next - firstTile].Focus();
             e.Handled = true;
         };
-        thumbnails.Items.Add(tile);
+        var surface = new RenderButtonSurface(tile, inset: 0, height: 50);
+        tileSurfaces.Add(surface);
+        thumbnails.Items.Add(surface);
         return tile;
     }
 
@@ -384,16 +394,17 @@ internal sealed class PanelImages : Panel
     private void UpdateNavigation()
     {
         int width = panelWidth > 0 ? panelWidth : 320;
-        int available = Math.Max(1, (width - 29) / 75);
+        int available = Math.Max(1, (width - 29) / 77);
         bool arrows = galleryEntries.Length > available;
-        visibleTiles = Math.Min(galleryEntries.Length, arrows ? Math.Max(1, (width - 91) / 75) : available);
+        visibleTiles = Math.Min(galleryEntries.Length, arrows ? Math.Max(1, (width - 95) / 77) : available);
         firstTile = Math.Clamp(firstTile, 0, Math.Max(0, galleryEntries.Length - visibleTiles));
-        recentRule.Visible = recentHeading.Visible = filmstrip.Visible = galleryEntries.Length > 0;
-        renderCount.Text = $"Recent renders · {galleryEntries.Length:N0}";
+        recentRule.Visible = renderCount.Visible = filmstrip.Visible = galleryEntries.Length > 0;
+        renderCount.ToolTip = $"{galleryEntries.Length:N0} renders in this project";
         newer.Visible = older.Visible = arrows;
         newer.Enabled = firstTile > 0;
         older.Enabled = firstTile + visibleTiles < galleryEntries.Length;
-        openFolder.Visible = document is not null;
+        newerSurface.Refresh();
+        olderSurface.Refresh();
         UpdatePreparedInputVisibility();
 
         while (tiles.Count < visibleTiles) tiles.Add(AddTile(tiles.Count));
@@ -406,6 +417,7 @@ internal sealed class PanelImages : Panel
             {
                 tile.Image = null;
                 shownTiles[i] = null;
+                tileSurfaces[i].Refresh();
                 continue;
             }
             var entry = galleryEntries[firstTile + i];
@@ -419,22 +431,33 @@ internal sealed class PanelImages : Panel
             }
             bool selected = entry.Id.ToString("N") == selectedKey;
             if (tile.Checked != selected) tile.Checked = selected;
+            tileSurfaces[i].Refresh();
         }
     }
 
-    private void UpdatePreparedInputVisibility() =>
+    private void UpdatePreparedInputVisibility()
+    {
         inputButton.Visible = !primaryReviewsInput && input is not null && selectedKey != InputKey && thumbnailIds.Length > 0;
+        inputSurface.Refresh();
+    }
 
     private void UpdateToolbar()
     {
         var orientation = panelWidth is > 0 and < 350 ? Orientation.Vertical : Orientation.Horizontal;
         if (actions.Orientation != orientation) actions.Orientation = orientation;
-        compare.Visible = selectedKey != InputKey;
+        compare.Visible = selectedKey != InputKey && (panelWidth == 0 || panelWidth >= 240);
         open.Visible = canOpen && (panelWidth == 0 || panelWidth >= 215);
         imageActions.Visible = ChoiceCount > 0;
+        foreach (var surface in toolbarSurfaces) surface.Refresh();
     }
 
     private void ShowImageActions()
+    {
+        BuildImageActions();
+        imageMenu.Show(imageActions, new PointF(0, 0));
+    }
+
+    private void BuildImageActions()
     {
         var previous = imageMenu.Items.ToArray();
         imageMenu.Items.Clear();
@@ -444,12 +467,22 @@ internal sealed class PanelImages : Panel
             { Text = mode == ImageMode.Compare ? "End comparison" : "Compare" });
         if (!open.Visible && canOpen)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => Open()) { Text = "Open full resolution…" });
-        imageMenu.Items.Add(new ButtonMenuItem((_, _) => Save()) { Text = "Save PNG…", Enabled = save.Visible });
         if (document?.Invoke() is RhinoDoc doc)
+        {
+            if (galleryEntries.Length > 0)
+                imageMenu.Items.Add(new ButtonMenuItem((_, _) => OpenRenderFolder(doc)) { Text = "Open render folder" });
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => ProjectRenderManagement.Show(this, doc)) { Text = "Manage renders…" });
+        }
         if (setupToggle is not null)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => setupToggle.PerformClick()) { Text = setupToggle.Text });
-        imageMenu.Show(imageActions, new PointF(0, 0));
+    }
+
+    private void OpenRenderFolder(RhinoDoc doc)
+    {
+        var row = SelectedFileRow ?? (SelectedRender is { } render ? storedRenders.GetValueOrDefault(render.Output.Metadata.ResultId) : null);
+        row ??= galleryEntries.FirstOrDefault() is { } entry ? storedRenders.GetValueOrDefault(entry.Id) : null;
+        var problem = ProjectRenderManagement.OpenFolder(ProjectRenderManagement.FolderFor(row, doc));
+        if (problem.Length != 0) SetNote(problem);
     }
 
     private CompletedRender? SelectedRender => recent.FirstOrDefault(item => item.Output.Metadata.ResultId.ToString("N") == selectedKey);
@@ -617,6 +650,7 @@ internal sealed class PanelImages : Panel
         canOpen = bitmap is not null;
         UpdateToolbar();
         save.Visible = !reviewing && (SelectedRender is not null || SelectedFileRow is not null && bitmap is not null);
+        saveSurface.Refresh();
         if (SelectedRender is { } render)
         {
             var frame = render.Output.Metadata.Plan.Final;
@@ -626,7 +660,8 @@ internal sealed class PanelImages : Panel
                 ImageMode.Compare => "Source and result",
                 _ => render.Output.Metadata.IsUnchangedReference ? "Capture test" : "Result"
             };
-            caption.Text = $"{kind} · {render.Capture.ViewName} · {FormatSize(frame)}";
+            string saved = !render.Saving.Temporary && render.Saving.SavedPath is not null ? " · Saved" : "";
+            caption.Text = $"{kind} · {render.Capture.ViewName} · {FormatSize(frame)}{saved}";
         }
         else if (SelectedFileRow is { } row && bitmap is not null)
         {
@@ -637,7 +672,8 @@ internal sealed class PanelImages : Panel
                 _ => row.IsCaptureTest ? "Capture test" : "Result"
             };
             string availability = !paired && restoringComparisonDigest is null ? " · Source unavailable" : "";
-            caption.Text = $"{kind} · {row.ViewName} · {FormatSize(row.Frame)}{availability}";
+            string saved = row.Temporary ? "" : " · Saved";
+            caption.Text = $"{kind} · {row.ViewName} · {FormatSize(row.Frame)}{saved}{availability}";
         }
         if (comparing)
             wipe.Invalidate();

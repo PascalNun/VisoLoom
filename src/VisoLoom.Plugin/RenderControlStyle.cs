@@ -5,7 +5,9 @@ namespace VisoLoom.Plugin;
 
 internal static class RenderControlStyle
 {
-    internal const int FieldHeight = 24;
+    internal const int FieldHeight = 27;
+    internal const int Gutter = 12;
+    internal const int Gap = 5;
 
     internal static bool IsDark
     {
@@ -21,27 +23,63 @@ internal static class RenderControlStyle
     internal static Color Field(bool dark) => Color.FromRgb(dark ? 0x383838 : 0xFCFCFC);
     internal static Color Divider(bool dark) => Color.FromRgb(dark ? 0x5C5C5C : 0xC6C6C6);
     internal static Color Focus(bool dark) => Color.FromRgb(dark ? 0x9FC2F7 : 0x275C9A);
+    internal static Color Surface(bool dark) => Color.FromRgb(dark ? 0x2D3032 : 0xF1F4F4);
+    internal static Color Header(bool dark) => Color.FromRgb(dark ? 0x34383A : 0xE9EEEE);
+    internal static Color Selected(bool dark) => Color.FromRgb(dark ? 0x344962 : 0xDFEAF7);
 
     internal static Panel Rule() => new() { Height = 1, BackgroundColor = Divider(IsDark) };
 
-    internal static void AlignPicker(Button button)
+    internal static void StyleButton(Button button, bool alignLeft)
     {
-        // Eto does not expose button alignment. Keep the host button and its
-        // focus/click behavior, using the platform alignment where available.
+        // Keep native activation and accessibility. The surrounding surface
+        // supplies the border and focus indicator for these dock controls.
         var native = button.ControlObject;
         if (native is null) return;
+        var type = native.GetType();
         if (OperatingSystem.IsMacOS())
         {
-            SetEnum(native, "Alignment", "Left");
+            SetEnum(native, "Alignment", alignLeft ? "Left" : "Center");
             SetEnum(native, "FocusRingType", "None");
-            native.GetType().GetProperty("Bordered")?.SetValue(native, false);
+            type.GetProperty("Bordered")?.SetValue(native, false);
         }
         else
         {
-            SetEnum(native, "HorizontalContentAlignment", "Left");
-            native.GetType().GetProperty("FocusVisualStyle")?.SetValue(native, null);
-            SetEnum(native, "TextAlign", "MiddleLeft");
+            SetEnum(native, "HorizontalContentAlignment", alignLeft ? "Left" : "Center");
+            SetEnum(native, "TextAlign", alignLeft ? "MiddleLeft" : "MiddleCenter");
+            type.GetProperty("FocusVisualStyle")?.SetValue(native, null);
+            if (type.GetProperty("BorderThickness") is { CanWrite: true } border)
+                border.SetValue(native, Activator.CreateInstance(border.PropertyType));
         }
+    }
+
+    internal static void StyleDropDown(DropDown control)
+    {
+        control.Height = FieldHeight;
+        if (!OperatingSystem.IsMacOS() || control.ControlObject is not { } native) return;
+        // Keep the native menu and indicator behavior on macOS, with a
+        // disclosure arrow instead of the stacked arrows of the default bezel.
+        // The Eto subclass and AppKit base class can expose Cell with
+        // different return types. Either getter refers to the same cell.
+        var cellProperty = native.GetType().GetProperties().FirstOrDefault(property => property.Name == "Cell" && property.CanRead);
+        if (cellProperty?.GetValue(native) is { } cell)
+            SetEnum(cell, "ArrowPosition", "ArrowAtCenter");
+    }
+
+    internal static void RoundSurface(Panel panel, double radius = 4)
+    {
+        if (panel.ControlObject is not { } native) return;
+        var type = native.GetType();
+        if (OperatingSystem.IsMacOS())
+        {
+            type.GetProperty("WantsLayer")?.SetValue(native, true);
+            if (type.GetProperty("Layer")?.GetValue(native) is not { } layer) return;
+            var layerType = layer.GetType();
+            if (layerType.GetProperty("CornerRadius") is { CanWrite: true } corner)
+                corner.SetValue(layer, corner.PropertyType == typeof(double) ? radius : Activator.CreateInstance(corner.PropertyType, radius));
+            layerType.GetProperty("MasksToBounds")?.SetValue(layer, true);
+        }
+        else if (type.GetProperty("CornerRadius") is { CanWrite: true } corner)
+            corner.SetValue(native, Activator.CreateInstance(corner.PropertyType, radius));
     }
 
     internal static void UseFullWidthRows(GridView grid)
@@ -51,17 +89,6 @@ internal static class RenderControlStyle
         // the apparent highlight away from the bounds of neighboring controls.
         var table = native.GetType().GetProperty("DocumentView")?.GetValue(native) ?? native;
         SetEnum(table, "Style", "Plain");
-    }
-
-    internal static void ApplyPrimary(Button button, Color? fill, Color text)
-    {
-        // macOS paints an opaque native bezel over Eto's background. Use the
-        // borderless native button in the colored surface for the ready state.
-        var native = button.ControlObject;
-        if (OperatingSystem.IsMacOS() && native != null)
-            native.GetType().GetProperty("Bordered")?.SetValue(native, fill is null);
-        button.BackgroundColor = fill ?? SystemColors.ControlBackground;
-        button.TextColor = fill is null ? text : Colors.White;
     }
 
     private static void SetEnum(object native, string name, string value)
