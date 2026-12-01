@@ -248,6 +248,26 @@ public static class PanelCheck
                 var setup = Field<StackLayout>(panel, "setup");
                 var setupRows = setup.Items.Select(item => item.Control).ToList();
                 var preset = Field<PanelChoicePicker>(panel, "preset");
+                var views = Field<PanelChoicePicker>(panel, "sourceView");
+                var steps = Field<PanelChoicePicker>(panel, "samplingSteps");
+                checks["quickChoicesUseNativeMenus"] = Field<ContextMenu>(views, "menu") is not null &&
+                    Field<ContextMenu>(steps, "menu") is not null &&
+                    !setup.Children.Contains(views.Options) && !setup.Children.Contains(steps.Options) &&
+                    Field<Button>(views, "opener").Height == Field<Button>(preset, "opener").Height;
+                var defaultSteps = new PanelChoice("default", "", "Default · 4", "");
+                var extraSteps = new PanelChoice("6", "", "6", "");
+                using var quickChoice = new PanelChoicePicker(useMenu: true);
+                quickChoice.Update([defaultSteps, extraSteps], defaultSteps);
+                typeof(PanelChoicePicker).GetMethod("BuildMenu", Private)!.Invoke(quickChoice, null);
+                var menuItems = Field<ContextMenu>(quickChoice, "menu").Items.Cast<CheckMenuItem>().ToArray();
+                string? chosenStep = null;
+                quickChoice.ChoiceSelected += key => chosenStep = key;
+                typeof(PanelChoicePicker).GetField("isOpen", Private)!.SetValue(quickChoice, true);
+                checks["quickChoiceMarksCurrent"] = menuItems.Length == 2 && menuItems[0].Checked && !menuItems[1].Checked;
+                menuItems[0].PerformClick();
+                checks["reselectingCurrentQuickChoiceIsNoOp"] = chosenStep is null;
+                menuItems[1].PerformClick();
+                checks["quickChoiceReturnsExactKey"] = chosenStep == extraSteps.Key;
                 int pickerRow = setupRows.IndexOf(picker.Options);
                 bool pickerStartsCollapsed = !picker.Options.Visible;
                 typeof(Button).GetMethod("OnClick", Private)!.Invoke(opener, [EventArgs.Empty]);

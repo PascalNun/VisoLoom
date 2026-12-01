@@ -20,6 +20,7 @@ internal sealed class PanelChoicePicker : StackLayout
     private readonly WrappingLabel destination = SettingsLayout.Secondary("");
     private readonly StackLayout rows = SettingsLayout.Stack();
     private readonly Panel options;
+    private readonly ContextMenu? menu;
     private readonly bool groupProviders;
     private readonly StackLayout providerLayout = SettingsLayout.Stack();
     private readonly StackLayout variants = SettingsLayout.Stack();
@@ -33,7 +34,7 @@ internal sealed class PanelChoicePicker : StackLayout
     private IReadOnlyList<PanelChoice> choices = [];
     private PanelChoice? selection;
 
-    public PanelChoicePicker(bool groupProviders = false)
+    public PanelChoicePicker(bool groupProviders = false, bool useMenu = false)
     {
         this.groupProviders = groupProviders;
         Orientation = Orientation.Vertical;
@@ -54,6 +55,15 @@ internal sealed class PanelChoicePicker : StackLayout
                 Rows = { new TableRow(insetRule, new TableCell(groupProviders ? grouped : rows, true)) }
             }
         };
+        if (useMenu)
+        {
+            menu = new ContextMenu();
+            menu.Closed += (_, _) =>
+            {
+                Dismiss();
+                MenuClosed?.Invoke();
+            };
+        }
         var fieldText = groupProviders ? SettingsLayout.Stack(opener, destination) : null;
         if (fieldText is not null)
         {
@@ -90,11 +100,7 @@ internal sealed class PanelChoicePicker : StackLayout
         opener.GotFocus += (_, _) => UpdateOutline();
         opener.LostFocus += (_, _) => UpdateOutline();
         RefreshAppearance();
-        opener.Click += (_, _) =>
-        {
-            if (isOpen) Dismiss();
-            else Open();
-        };
+        opener.Click += (_, _) => { if (isOpen) Dismiss(); else Open(); };
         opener.KeyDown += (_, e) =>
         {
             if (e.Key == Keys.Down)
@@ -115,6 +121,7 @@ internal sealed class PanelChoicePicker : StackLayout
     public Control Options => options;
     public event Action<string>? ChoiceSelected;
     public event Action? Opened;
+    public event Action? MenuClosed;
     private bool isOpen;
 
     public void Dismiss()
@@ -169,6 +176,18 @@ internal sealed class PanelChoicePicker : StackLayout
 
     private void Open()
     {
+        if (menu is not null)
+        {
+            if (choices.Count == 0) return;
+            BuildMenu();
+            opener.Focus();
+            isOpen = true;
+            chevron.Invalidate();
+            Opened?.Invoke();
+            menu.Show(field, new PointF(0, field.Height));
+            return;
+        }
+
         isOpen = options.Visible = true;
         chevron.Invalidate();
         shownProvider = selection is { } selected ? Provider(selected) : null;
@@ -187,8 +206,35 @@ internal sealed class PanelChoicePicker : StackLayout
         destination.Text = current.Status.Length == 0 ? current.Destination : $"{current.Destination} · {current.Status}";
         destination.Visible = destination.Text.Length != 0;
 
-        if (isOpen)
+        if (isOpen && menu is null)
             PopulateRows();
+    }
+
+    private void BuildMenu()
+    {
+        if (menu is null) return;
+        var previous = menu.Items.ToArray();
+        menu.Items.Clear();
+        foreach (var item in previous) item.Dispose();
+        foreach (var choice in choices)
+            menu.Items.Add(new CheckMenuItem((_, _) =>
+            {
+                if (choice.Key != selection?.Key) Choose(choice);
+            })
+            {
+                Text = choice.Name,
+                Checked = choice.Key == selection?.Key
+            });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && menu is not null)
+        {
+            menu.Dispose();
+            options.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private void UpdateOpener()

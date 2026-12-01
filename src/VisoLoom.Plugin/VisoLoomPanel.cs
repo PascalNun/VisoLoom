@@ -39,9 +39,9 @@ public sealed class VisoLoomPanel : Panel
     private readonly ImageView livePreview = new() { Visible = false };
     // The sampling dial: the review recipe is the model default, and the
     // choices come from the selected local profile's own bounds.
-    private readonly DropDown samplingSteps = new() { Width = 1, Height = RenderControlStyle.FieldHeight, ToolTip = "How many refinement steps the local model uses. More steps can take longer." };
+    private readonly PanelChoicePicker samplingSteps = new(useMenu: true)
+    { ToolTip = "How many refinement steps the local model uses. More steps can take longer." };
     private VisoLoom.Protocol.ManagedModelDefinition? stepsDefinition;
-    private bool updatingSteps;
     private readonly ImageView symbol = new() { Width = 24, Height = 24 };
     private Bitmap? lightSymbol;
     private Bitmap? darkSymbol;
@@ -60,7 +60,7 @@ public sealed class VisoLoomPanel : Panel
     private bool? darkAppearance;
     private readonly Button settings = new() { Text = "Settings…", Height = RenderControlStyle.FieldHeight };
     private readonly WrappingLabel viewLabel = SettingsLayout.Secondary("");
-    private readonly DropDown sourceView = new() { Width = 1, Height = RenderControlStyle.FieldHeight };
+    private readonly PanelChoicePicker sourceView = new(useMenu: true);
     private readonly Button browseViews = new() { Text = "Named views…", Height = RenderControlStyle.FieldHeight, ToolTip = "Browse Rhino named views" };
     private readonly Button showNamedView = new() { Text = "Show in Rhino", ToolTip = "Restore the selected named view in Rhino", Visible = false };
     private bool updatingControls;
@@ -272,11 +272,8 @@ public sealed class VisoLoomPanel : Panel
             }
             RefreshView();
         };
-        sourceView.SelectedIndexChanged += (_, _) =>
+        sourceView.ChoiceSelected += key =>
         {
-            if (updatingControls || sourceView.SelectedKey is null)
-                return;
-            string key = sourceView.SelectedKey;
             session.InvalidatePreview();
             session.NamedView.Select(key.StartsWith("named:", StringComparison.Ordinal) ? key[6..] : null);
             session.SourceViewportId = key is "active" || session.NamedView.Name is not null ? null : Guid.Parse(key);
@@ -290,9 +287,6 @@ public sealed class VisoLoomPanel : Panel
                 session.InvalidatePreview();
                 session.NamedView.Select(name);
                 session.SourceViewportId = null;
-                updatingControls = true;
-                try { sourceView.SelectedKey = "named:" + name; }
-                finally { updatingControls = false; }
                 RefreshView();
             }
         };
@@ -374,13 +368,12 @@ public sealed class VisoLoomPanel : Panel
             session.UserPrompt = prompt.Text;
             RefreshView();
         };
-        samplingSteps.SelectedIndexChanged += (_, _) =>
+        samplingSteps.ChoiceSelected += key =>
         {
-            if (updatingSteps || samplingSteps.SelectedIndex < 0) return;
+            if (stepsDefinition is null) return;
             session.InvalidatePreview();
-            session.SamplingSteps = samplingSteps.SelectedIndex == 0 || stepsDefinition is null
-                ? null
-                : stepsDefinition.MinSteps + samplingSteps.SelectedIndex - 1;
+            session.SamplingSteps = key == "default" ? null : int.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
+            RefreshSteps();
             RefreshView();
         };
         refreshPreview.Click += (_, _) =>
@@ -443,11 +436,14 @@ public sealed class VisoLoomPanel : Panel
         images.ImagePresented += (_, _) => RevealImage();
         foreach (var menu in new[] { sourceView, samplingSteps })
         {
-            RenderControlStyle.StyleDropDown(menu);
-            menu.Load += (_, _) => RenderControlStyle.StyleDropDown(menu);
             // Polling a native layout while its menu is open can dismiss the menu.
-            menu.DropDownOpening += (_, _) => timer.Stop();
-            menu.DropDownClosed += (_, _) =>
+            menu.Opened += () =>
+            {
+                model.Dismiss();
+                preset.Dismiss();
+                timer.Stop();
+            };
+            menu.MenuClosed += () =>
             {
                 if (loaded)
                 {
@@ -738,28 +734,17 @@ public sealed class VisoLoomPanel : Panel
             ? VisoLoom.Protocol.ManagedModels.Find(local.Id)
             : null;
         stepsDefinition = definition;
-        updatingSteps = true;
-        try
+        sampling.Visible = definition is not null;
+        if (definition is null) return;
+        if (session.SamplingSteps is { } chosen && (chosen < definition.MinSteps || chosen > definition.MaxSteps))
+            session.SamplingSteps = null;
+        var choices = new List<PanelChoice> { new("default", "", $"Default · {definition.RecipeSteps}", "") };
+        for (int value = definition.MinSteps; value <= definition.MaxSteps; value++)
         {
-            samplingSteps.Items.Clear();
-            if (definition is not null)
-            {
-                samplingSteps.Items.Add($"Default · {definition.RecipeSteps}");
-                for (int value = definition.MinSteps; value <= definition.MaxSteps; value++)
-                    samplingSteps.Items.Add(value.ToString());
-            }
-            if (session.SamplingSteps is { } chosen && definition is not null &&
-                (chosen < definition.MinSteps || chosen > definition.MaxSteps))
-                session.SamplingSteps = null;
-            samplingSteps.SelectedIndex = session.SamplingSteps is { } steps && definition is not null
-                ? 1 + steps - definition.MinSteps
-                : 0;
+            string count = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            choices.Add(new(count, "", count, ""));
         }
-        finally
-        {
-            updatingSteps = false;
-            sampling.Visible = definition is not null;
-        }
+        samplingSteps.Update(choices, session.SamplingSteps is { } steps ? choices[1 + steps - definition.MinSteps] : choices[0]);
     }
 
     // Draws the live render feedback: the bar fills from the local sampler's
@@ -910,6 +895,8 @@ public sealed class VisoLoomPanel : Panel
         headerRule.BackgroundColor = guidanceRule.BackgroundColor = setupRule.BackgroundColor =
             footerRule.BackgroundColor = RenderControlStyle.Divider(dark);
         resolution.RefreshAppearance();
+        sourceView.RefreshAppearance();
+        samplingSteps.RefreshAppearance();
         model.RefreshAppearance();
         preset.RefreshAppearance();
         images.RefreshAppearance(dark);
@@ -1257,30 +1244,24 @@ public sealed class VisoLoomPanel : Panel
     private void UpdateViews(RhinoDoc document)
     {
         var views = SceneBuilder.ModelViews(document);
-        var items = new List<ListItem> { new() { Key = "active", Text = "Current view" } };
+        var choices = new List<PanelChoice> { new("active", "", "Current view", "") };
         foreach (var named in document.NamedViews)
-            items.Add(new() { Key = "named:" + named.Name, Text = "Named view · " + named.Name });
+            choices.Add(new("named:" + named.Name, "", "Named view · " + named.Name, ""));
         foreach (var view in views)
         {
             string name = view.MainViewport.Name;
             if (views.Count(v => v.MainViewport.Name == name) > 1)
                 name += $" · view {Array.IndexOf(views, view) + 1}";
-            items.Add(new() { Key = view.MainViewport.Id.ToString("D"), Text = name });
+            choices.Add(new(view.MainViewport.Id.ToString("D"), "", name, ""));
         }
         string selected = session.NamedView.Name is { } namedName ? "named:" + namedName : session.SourceViewportId?.ToString("D") ?? "active";
-        if (items.All(i => i.Key != selected))
-            items.Add(new() { Key = selected, Text = "Unavailable view · choose another" });
-        if (sourceView.Items.Select(i => (i.Key, i.Text)).SequenceEqual(items.Select(i => (i.Key, i.Text))))
-            return;
-        updatingControls = true;
-        try
+        var current = choices.Find(choice => choice.Key == selected);
+        if (current is null)
         {
-            sourceView.Items.Clear();
-            foreach (var item in items)
-                sourceView.Items.Add(item);
-            sourceView.SelectedKey = selected;
+            current = new(selected, "", "Unavailable view · choose another", "");
+            choices.Add(current);
         }
-        finally { updatingControls = false; }
+        sourceView.Update(choices, current);
     }
 
 

@@ -7,48 +7,89 @@ namespace VisoLoom.Plugin;
 
 internal sealed class ImageInspectionWindow : Dialog
 {
-    private readonly Drawable canvas = new() { CanFocus = true, Width = 1, Height = 1, BackgroundColor = SystemColors.ControlBackground };
-    private readonly WrappingLabel showing = VisoLoomPanel.CreateLabel("", bold: true);
-    private readonly Label zoom = new();
-    private readonly Button toggle = new() { Text = "Show source" };
-    private readonly Button wipeButton = new() { Text = "Wipe", ToolTip = "Inspect the source and result with a movable divider" };
+    private enum ImageMode { Source, Result, Compare }
+
+    private readonly Drawable canvas = new() { CanFocus = true, Width = 1, Height = 1, ToolTip = "Scroll to zoom. Drag to pan." };
+    private readonly Label zoom = new() { Width = 55, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
     private readonly Slider divider = new() { MinValue = 0, MaxValue = 100, Value = 50, Width = 1, ToolTip = "Move the divider between source and result" };
     private bool wipe;
     private readonly ImageInspection view;
     private PointF? dragging;
 
-    private ImageInspectionWindow(Bitmap source, Bitmap? result, string description, string processing, string singleImageLabel, bool startWithWipe = false)
+    private ImageInspectionWindow(Bitmap source, Bitmap? result, string description, string processing, string singleImageLabel,
+        bool startWithWipe = false, bool startWithSource = false)
     {
         Title = result is null ? "VisoLoom · " + singleImageLabel : "VisoLoom · Compare with Rhino capture";
         ClientSize = new Size(960, 720);
         MinimumSize = new Size(640, 400);
         Resizable = true;
         view = new(new(source.Width, source.Height));
-        wipe = result is not null && startWithWipe;
-        var fit = new Button { Text = "Fit" };
-        var actual = new Button { Text = "100%" };
-        var smaller = new Button { Text = "−" };
-        var larger = new Button { Text = "+" };
+        bool paired = result is not null;
+        wipe = paired && startWithWipe;
+        if (paired && startWithSource) view.Toggle();
+        bool dark = RenderControlStyle.IsDark;
+        var secondary = RenderControlStyle.Secondary(dark);
+        canvas.BackgroundColor = RenderControlStyle.Field(dark);
+        zoom.TextColor = secondary;
+
+        var showSource = new ToggleButton { Text = "Source", ToolTip = "Show the original Rhino capture (T to switch)", Visible = paired };
+        var showResult = new ToggleButton { Text = "Result", ToolTip = "Show the generated image (T to switch)", Visible = paired };
+        var compare = new ToggleButton { Text = "Compare", ToolTip = "Compare with the Rhino capture using a movable divider (W)", Visible = paired };
+        var fit = new ToggleButton { Text = "Fit", ToolTip = "Fit the complete image in the window" };
+        var actual = new ToggleButton { Text = "100%", ToolTip = "Show one image pixel per screen pixel" };
+        var smaller = new Button { Text = "−", Width = RenderControlStyle.FieldHeight - 2, ToolTip = "Zoom out" };
+        var larger = new Button { Text = "+", Width = RenderControlStyle.FieldHeight - 2, ToolTip = "Zoom in" };
         var close = new Button { Text = "Close" };
-        var layout = new DynamicLayout { Padding = 12, Spacing = new Size(8, 8) };
-        layout.AddRow(VisoLoomPanel.CreateLabel(description));
-        layout.AddRow(VisoLoomPanel.CreateLabel(processing));
-        toggle.Visible = wipeButton.Visible = result is not null;
-        layout.AddRow(new TableLayout
+
+        var imageTitle = new Label { Text = singleImageLabel, Font = SystemFonts.Bold(), Visible = !paired };
+        var modeControls = SettingsLayout.Actions(imageTitle, new RenderButtonSurface(showSource),
+            new RenderButtonSurface(showResult), new RenderButtonSurface(compare));
+        var zoomControls = SettingsLayout.Actions(new RenderButtonSurface(fit), new RenderButtonSurface(actual),
+            new RenderButtonSurface(smaller, inset: 0), new RenderButtonSurface(larger, inset: 0), zoom);
+        var toolbar = new Panel
         {
-            Spacing = new Size(8, 8),
-            Rows = { new TableRow(toggle, wipeButton, new TableCell(null, scaleWidth: true), fit, actual, smaller, larger, zoom) }
-        });
-        showing.Width = 220;
-        layout.AddRow(new TableLayout
+            Padding = new Padding(RenderControlStyle.Gutter, 7),
+            BackgroundColor = RenderControlStyle.Header(dark),
+            Content = SettingsLayout.Row(modeControls, zoomControls)
+        };
+        var frame = new Panel { Padding = 1, BackgroundColor = RenderControlStyle.Divider(dark), Content = canvas };
+        frame.Load += (_, _) => RenderControlStyle.RoundSurface(frame);
+
+        var dimensions = $"{source.Width:N0} × {source.Height:N0} px";
+        string info = string.Join(" · ", description.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (!info.Contains(dimensions, StringComparison.Ordinal))
+            info = info.Length == 0 ? dimensions : $"{info} · {dimensions}";
+        var caption = SettingsLayout.Secondary(info);
+        caption.TextColor = secondary;
+        var details = SettingsLayout.Secondary(processing);
+        details.TextColor = secondary;
+        details.Visible = processing.Length != 0;
+        var compareRail = new TableLayout
         {
-            Height = 28,
-            Spacing = new Size(8, 0), Rows = { new TableRow(showing, new TableCell(divider, scaleWidth: true)) }
-        });
-        layout.Add(canvas, xscale: true, yscale: true);
-        layout.AddRow(VisoLoomPanel.CreateLabel(result is null ? "Scroll to zoom · drag to pan · Fit restores the complete image." :
-            "T toggles source/result · W toggles wipe · scroll to zoom · drag to pan."));
-        layout.AddRow(close);
+            Spacing = new Size(RenderControlStyle.Gap, 0),
+            Rows = { new TableRow(Endpoint("Source"), new TableCell(divider, scaleWidth: true), Endpoint("Result")) }
+        };
+        // Keep the footer height stable so changing comparison mode doesn't move a fitted image.
+        var lowerControls = new DynamicLayout
+        {
+            Padding = new Padding(0, RenderControlStyle.Gap),
+            Spacing = new Size(RenderControlStyle.Gap, 1)
+        };
+        lowerControls.AddRow(SettingsLayout.Row(caption, new RenderButtonSurface(close)));
+        var railSpace = new Panel { Height = 27, Width = 265, Content = compareRail, Visible = paired };
+        var detailRow = SettingsLayout.Row(details, railSpace);
+        detailRow.Visible = paired || details.Visible;
+        lowerControls.AddRow(detailRow);
+        var body = new DynamicLayout
+        {
+            Padding = new Padding(RenderControlStyle.Gutter, RenderControlStyle.Gap, RenderControlStyle.Gutter, 0)
+        };
+        body.Add(frame, xscale: true, yscale: true);
+        body.AddRow(lowerControls);
+        var layout = new DynamicLayout { BackgroundColor = RenderControlStyle.Surface(dark) };
+        layout.AddRow(toolbar);
+        layout.AddRow(RenderControlStyle.Rule());
+        layout.Add(body, xscale: true, yscale: true);
         Content = layout;
         AbortButton = close;
         close.Click += (_, _) => Close();
@@ -56,8 +97,9 @@ internal sealed class ImageInspectionWindow : Dialog
         actual.Click += (_, _) => { view.ActualSize(); RefreshImage(); };
         smaller.Click += (_, _) => Zoom(1 / 1.25);
         larger.Click += (_, _) => Zoom(1.25);
-        toggle.Click += (_, _) => ToggleImage();
-        wipeButton.Click += (_, _) => { wipe = !wipe; RefreshImage(); };
+        showSource.Click += (_, _) => SelectMode(ImageMode.Source);
+        showResult.Click += (_, _) => SelectMode(ImageMode.Result);
+        compare.Click += (_, _) => ToggleCompare();
         divider.ValueChanged += (_, _) => canvas.Invalidate();
         canvas.Paint += (_, e) =>
         {
@@ -76,9 +118,9 @@ internal sealed class ImageInspectionWindow : Dialog
         canvas.KeyDown += (_, e) =>
         {
             if (result is not null && e.KeyData == Keys.T)
-            { ToggleImage(); e.Handled = true; }
+            { SelectMode(view.ShowResult ? ImageMode.Source : ImageMode.Result); e.Handled = true; }
             if (result is not null && e.KeyData == Keys.W)
-            { wipe = !wipe; RefreshImage(); e.Handled = true; }
+            { ToggleCompare(); e.Handled = true; }
         };
         canvas.MouseWheel += (_, e) =>
         {
@@ -102,6 +144,7 @@ internal sealed class ImageInspectionWindow : Dialog
         canvas.MouseLeave += (_, _) => dragging = null;
         RefreshImage();
 
+        Label Endpoint(string text) => new() { Text = text, TextColor = secondary, VerticalAlignment = VerticalAlignment.Center };
         void ResizeImage()
         {
             if (canvas.Size.Width <= 0 || canvas.Size.Height <= 0) return;
@@ -115,19 +158,24 @@ internal sealed class ImageInspectionWindow : Dialog
         }
         void RefreshImage()
         {
-            showing.Text = result is null ? singleImageLabel : wipe ? "Rhino source ←  |  → Result" : view.ShowResult ? "Result" : "Rhino source capture";
-            toggle.Text = view.ShowResult ? "Show source" : "Show result";
-            wipeButton.Text = wipe ? "Exit wipe" : "Wipe";
-            divider.Visible = wipe;
+            showSource.Checked = !wipe && !view.ShowResult;
+            showResult.Checked = !wipe && view.ShowResult;
+            compare.Checked = wipe;
+            compareRail.Visible = divider.Visible = wipe;
+            fit.Checked = view.IsFit;
+            actual.Checked = !view.IsFit && Math.Abs(view.ZoomPercent - 100) < 0.05;
             zoom.Text = $"{view.ZoomPercent:0.#}%";
             canvas.Invalidate();
         }
-        void ToggleImage()
+
+        void SelectMode(ImageMode mode)
         {
-            wipe = false;
-            view.Toggle();
+            wipe = mode == ImageMode.Compare;
+            if (!wipe && view.ShowResult != (mode == ImageMode.Result)) view.Toggle();
             RefreshImage();
         }
+
+        void ToggleCompare() => SelectMode(!wipe ? ImageMode.Compare : view.ShowResult ? ImageMode.Result : ImageMode.Source);
     }
 
     internal static void DrawWipe(Graphics graphics, Bitmap source, Bitmap result, RectangleF frame, float position)
@@ -151,7 +199,8 @@ internal sealed class ImageInspectionWindow : Dialog
         }
     }
 
-    public static void ShowComparison(Control owner, ComparisonSnapshot snapshot, string viewDescription, bool startWithWipe = false)
+    public static void ShowComparison(Control owner, ComparisonSnapshot snapshot, string viewDescription,
+        bool startWithWipe = false, bool startWithSource = false)
     {
         using var sourceStream = snapshot.OpenSource();
         using var resultStream = snapshot.OpenResult();
@@ -159,10 +208,10 @@ internal sealed class ImageInspectionWindow : Dialog
         using var result = new Bitmap(resultStream);
         if (source.Width != snapshot.Frame.Width || source.Height != snapshot.Frame.Height || result.Size != source.Size)
             throw new ArgumentException("The comparison images did not decode to their recorded frame.");
-        string info = $"Rhino capture · {viewDescription}\n{snapshot.CapturedAt.ToLocalTime():g} · {snapshot.Frame.Width:N0} × {snapshot.Frame.Height:N0} px";
-        string processing = snapshot.IsUnchangedReference ? "Capture test · returned reference without image generation." :
-            $"Model canvas: {snapshot.ModelCanvas.Width:N0} × {snapshot.ModelCanvas.Height:N0} px · comparison uses the complete restored frame. Enlargement does not add generated detail.";
-        using var dialog = new ImageInspectionWindow(source, result, info, processing, "Result", startWithWipe);
+        string info = $"Rhino capture · {viewDescription} · {snapshot.CapturedAt.ToLocalTime():g}";
+        string processing = snapshot.IsUnchangedReference ? "Capture test · Reference image" :
+            $"Model canvas · {snapshot.ModelCanvas.Width:N0} × {snapshot.ModelCanvas.Height:N0} px";
+        using var dialog = new ImageInspectionWindow(source, result, info, processing, "Result", startWithWipe, startWithSource);
         dialog.ShowModal(owner);
     }
 
@@ -184,7 +233,7 @@ internal sealed class ImageInspectionWindow : Dialog
         using var image = new Bitmap(stream);
         if (image.Width != frame.Width || image.Height != frame.Height)
             throw new ArgumentException("The result did not decode to its recorded size.");
-        using var dialog = new ImageInspectionWindow(image, null, description, "Choose 100% to inspect the saved pixels.", "Result");
+        using var dialog = new ImageInspectionWindow(image, null, description, "", "Result");
         dialog.ShowModal(owner);
     }
 }

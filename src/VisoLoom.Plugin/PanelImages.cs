@@ -734,35 +734,33 @@ internal sealed class PanelImages : Panel
                 ImageInspectionWindow.ShowPreview(this, prepared.Png, prepared.Description);
             else if (SelectedRender is { } item)
             {
-                if (mode != ImageMode.Result)
-                    Compare();
-                else
+                if (!TryOpenComparison(() => ComparisonSnapshot.Create(item.Capture.Manifest, item.Capture.Png, item.Output,
+                    new RhinoImageProcessor()), item.Capture.ViewDescription))
                     ImageInspectionWindow.ShowResult(this, item.Output.PngBytes, item.Output.Metadata.Plan.Final, $"{caption.Text}\n{item.Capture.DisplayStyle}");
             }
             else if (SelectedFileRow is { } row && ReadProjectFile(row) is { } bytes)
             {
-                if (mode != ImageMode.Result && savedComparison is { } comparison &&
-                    selectedComparisonStore?.ReadSource(comparison) is { } original)
-                {
-                    var snapshot = ComparisonSnapshot.Create(comparison, original, bytes, new RhinoImageProcessor());
-                    ImageInspectionWindow.ShowComparison(this, snapshot, row.ViewName, startWithWipe: mode == ImageMode.Compare);
-                }
-                else
+                if (savedComparison is not { } comparison || selectedComparisonStore?.ReadSource(comparison) is not { } original ||
+                    !TryOpenComparison(() => ComparisonSnapshot.Create(comparison, original, bytes, new RhinoImageProcessor()), row.ViewName))
                     ImageInspectionWindow.ShowResult(this, bytes, row.Frame, $"{caption.Text}\n{row.DisplayStyle}\n{row.Model}");
             }
         }
         catch (Exception) { SetNote("Rhino could not open this image for inspection."); }
     }
 
-    private void Compare()
+    private bool TryOpenComparison(Func<ComparisonSnapshot> prepare, string description)
     {
-        if (SelectedRender is not { } item) return;
         try
         {
-            var snapshot = ComparisonSnapshot.Create(item.Capture.Manifest, item.Capture.Png, item.Output, new RhinoImageProcessor());
-            ImageInspectionWindow.ShowComparison(this, snapshot, item.Capture.ViewDescription, startWithWipe: mode == ImageMode.Compare);
+            ImageInspectionWindow.ShowComparison(this, prepare(), description,
+                startWithWipe: mode == ImageMode.Compare, startWithSource: mode == ImageMode.Source);
+            return true;
         }
-        catch (Exception) { SetNote("Rhino could not open this capture and result for comparison."); }
+        catch (Exception)
+        {
+            SetNote("Source image unavailable in the full-size viewer.");
+            return false;
+        }
     }
 
     private void Save()

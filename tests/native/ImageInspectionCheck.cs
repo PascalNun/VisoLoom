@@ -29,7 +29,7 @@ namespace VisoLoom.NativeChecks
             Draw(result, Colors.DarkOrange, Colors.White);
             var type = typeof(VisoLoom.Plugin.ImageInspectionWindow);
             using var dialog = (Dialog)type.GetConstructors(BindingFlags.NonPublic | BindingFlags.Instance).Single().Invoke(
-                [source, result, "Authored comparison fixture · no Rhino capture or generation", "Blue source / orange result · fixed identical geometry", "Result"]);
+                [source, result, "Authored comparison fixture · no Rhino capture or generation", "Blue source / orange result · fixed identical geometry", "Result", false, true]);
             var view = (ImageInspection)type.GetField("view", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(dialog)!;
             var wipe = type.GetField("wipe", BindingFlags.NonPublic | BindingFlags.Instance)!;
             var divider = (Slider)type.GetField("divider", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(dialog)!;

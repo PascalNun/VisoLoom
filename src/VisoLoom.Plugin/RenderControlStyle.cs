@@ -52,19 +52,6 @@ internal static class RenderControlStyle
         }
     }
 
-    internal static void StyleDropDown(DropDown control)
-    {
-        control.Height = FieldHeight;
-        if (!OperatingSystem.IsMacOS() || control.ControlObject is not { } native) return;
-        // Keep the native menu and indicator behavior on macOS, with a
-        // disclosure arrow instead of the stacked arrows of the default bezel.
-        // The Eto subclass and AppKit base class can expose Cell with
-        // different return types. Either getter refers to the same cell.
-        var cellProperty = native.GetType().GetProperties().FirstOrDefault(property => property.Name == "Cell" && property.CanRead);
-        if (cellProperty?.GetValue(native) is { } cell)
-            SetEnum(cell, "ArrowPosition", "ArrowAtCenter");
-    }
-
     internal static void RoundSurface(Panel panel, double radius = 4)
     {
         if (panel.ControlObject is not { } native) return;

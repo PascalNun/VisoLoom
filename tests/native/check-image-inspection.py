@@ -120,12 +120,13 @@ try:
     else:
         toggles_unchanged = True
         for previous, current in zip(states, states[1:]):
-            if current["action"].startswith("Show "):
+            if current["action"] in ("Source", "Result", "Compare"):
                 toggles_unchanged = toggles_unchanged and all(previous[key] == current[key] for key in ["x", "y", "width", "height", "ZoomPercent"])
         wipe_moves = [(previous, current) for previous, current in zip(states, states[1:]) if current["action"] == "divider" and current["wipe"]]
         wipe_unchanged = bool(wipe_moves) and all(previous["divider"] != current["divider"] and
             all(previous[key] == current[key] for key in ["x", "y", "width", "height", "ZoomPercent"]) for previous, current in wipe_moves)
-        report["viewerChecks"] = {"sourceAndResultShown": any(not s["ShowResult"] for s in states) and any(s["ShowResult"] for s in states),
+        report["viewerChecks"] = {"opensInSourceMode": bool(states) and states[0]["action"] == "opened" and not states[0]["ShowResult"],
+                              "sourceAndResultShown": any(not s["ShowResult"] for s in states) and any(s["ShowResult"] for s in states),
                               "actualSize": any(s["action"] == "100%" and abs(s["ZoomPercent"] - 100) < 0.001 for s in states),
                               "zoom": any(s["action"] == "+" and s["ZoomPercent"] > 100 for s in states),
                               "fit": any(s["action"] == "Fit" and s["IsFit"] for s in states),

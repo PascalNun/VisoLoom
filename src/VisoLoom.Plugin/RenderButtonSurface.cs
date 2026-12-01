@@ -3,18 +3,21 @@ using Eto.Forms;
 
 namespace VisoLoom.Plugin;
 
-/// <summary>Shared chrome for native actions in the Render dock.</summary>
+/// <summary>Shared chrome for VisoLoom's native actions.</summary>
 internal sealed class RenderButtonSurface : Panel
 {
     private readonly Button button;
     private readonly bool quiet;
+    private readonly bool primary;
     private bool hovered;
     private (bool Dark, bool Enabled, bool Selected, bool Focused, bool Hovered)? applied;
 
-    public RenderButtonSurface(Button button, bool alignLeft = false, bool quiet = false, int inset = 6, int height = RenderControlStyle.FieldHeight)
+    public RenderButtonSurface(Button button, bool alignLeft = false, bool quiet = false, int inset = 6,
+        int height = RenderControlStyle.FieldHeight, bool primary = false)
     {
         this.button = button;
         this.quiet = quiet;
+        this.primary = primary;
         Padding = 1;
         button.Height = height - 2;
         Content = new Panel { Padding = new Padding(inset, 0), Content = button };
@@ -45,13 +48,16 @@ internal sealed class RenderButtonSurface : Panel
         if (applied == state) return;
         applied = state;
         var rest = quiet ? RenderControlStyle.Surface(dark) : RenderControlStyle.Field(dark);
-        var fill = enabled && selected ? RenderControlStyle.Selected(dark) :
+        bool accentFilled = enabled && primary;
+        var fill = accentFilled ? Color.FromRgb(hovered ? 0x3775BC : 0x2B65A6) :
+            enabled && selected ? RenderControlStyle.Selected(dark) :
             enabled && hovered ? Color.Blend(rest, RenderControlStyle.Focus(dark), 0.10f) : rest;
         BackgroundColor = enabled && focused ? RenderControlStyle.Focus(dark) :
             enabled && selected ? RenderControlStyle.Focus(dark) :
-            quiet && !hovered ? fill : RenderControlStyle.Divider(dark);
+            accentFilled || (quiet && !hovered) ? fill : RenderControlStyle.Divider(dark);
         Content.BackgroundColor = fill;
         button.BackgroundColor = fill;
-        button.TextColor = enabled ? RenderControlStyle.Text(dark) : RenderControlStyle.Secondary(dark);
+        button.TextColor = accentFilled ? Colors.White :
+            enabled ? RenderControlStyle.Text(dark) : RenderControlStyle.Secondary(dark);
     }
 }

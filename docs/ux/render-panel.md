@@ -24,6 +24,8 @@ Use native Rhino/Eto controls and theme colors. Keep the vertical order at narro
 | **Preview / Render** | One primary action reflecting readiness. Preserve the reviewed capture flow below. |
 | **Image and history** | One shared image surface, then Recent renders. Show Source, Result, Compare, and access to opening and exporting a full-resolution file. A separate Prepared input action returns to the exact input for the next render when viewing a previous result. |
 
+**View** and **Sampling steps** use the same closed field as **Representation** and **Model**. They open a native menu with a check beside the current choice. The Named Views window places saved views next to a thumbnail, stacking them when narrow. **Choose view** sets the render source. **Show in Rhino** applies the saved camera to the viewport.
+
 ### Choose the exact model
 
 Expand the picker beneath **Model** in the render setup, the same way **Representation** expands. The controls below move down while the picker is open. Keep **This computer**, the cloud providers, and a connected **Your server** visible as compact destinations, with thin rules between groups. Show only the active destination’s models in a bounded list beside the destinations, or beneath them in a narrow dock. Open on the current destination and mark the exact model with a check. Click a model or activate its row with Enter. Escape closes the picker and returns focus to the Model field.
@@ -41,6 +43,8 @@ In the editor, **Save as new preset…** creates a personal copy of the displaye
 ### Preview and progress
 
 Keep Preview, Render, cancellation and progress in a fixed footer. Place Source, Result, Compare and Open directly above the image. At narrow widths the toolbar flows onto two rows. Keep **Save PNG…** beside the image caption. The **More…** menu includes project render files and setup visibility. Reveal the toolbar and image when a new preview or render is ready.
+
+The full-size image window opens in the selected image mode. Source, Result and Compare share the same toolbar as Fit, 100% and zoom. Keep the image position and scale when switching modes.
 
 The native workflow first prepares the exact model input, then renders that reviewed image with its prepared prompt. Installed local choices appear while the companion is stopped. Choosing one starts the engine. Restoring a project’s local choice also starts the engine. The companion stays available while Rhino is open, and model weights load when Render is requested. If startup fails, the panel shows the reason and how to retry. Use **Preview view** when there is no capture, **Update preview** when inputs change, and **Render view** when the reviewed preview is ready. Selecting an older result does not replace the next render's source. Preserve the last usable image during preparation or provider failure. Show measured step progress when the local runner reports it. For cloud wait states, show the provider with elapsed time or indeterminate progress. Label a local cancellation **Cancel** and a provider wait that cannot cancel generation **Stop waiting**. [Reviewed preview contract](../adr/0015-preview-before-submission.md)
 
