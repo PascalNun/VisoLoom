@@ -558,3 +558,7 @@ The owner rendered through both BFL rows in Rhino and confirmed them working. Th
 ## BFL model-row selection fixed — 25.11.2026 (third pass)
 
 The owner's retest found the klein row ignoring his choice and snapping back to the flagship. The BFL selection setter still carried the guard shape the compiled-row fix of 2026-11-20 corrected in the other four setters: `(value == selectedBflModelId || value != PreviewModelId) && selectedModelKey == "bfl"` returned early on every within-BFL switch except to the retired preview id, so once one BFL row was selected, the other could never be. The guard is now the plain no-op the OpenAI, Google, xAI and managed setters use — an unchanged stored id means "already there" only when it is already selected — and the two retired pro constants left behind by the old pair left the code with the record living in the provider's comment and ADR 0027.
+
+## Selection and provider rows confirmed live — 28.11.2026
+
+The owner retested the compiled-row selection across the providers after the panel arc: Grok Imagine 2.0 and the other provider rows stick where they are chosen, and every listed model he exercised renders. The compiled-row selection gate is closed; the remaining hands-on items are the Windows CUDA first-edit acceptance (the owner's laptop, then a workstation for the large packages) and the cloud-versus-local FLUX 3 Image Klein comparison.
