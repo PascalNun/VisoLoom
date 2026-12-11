@@ -20,6 +20,8 @@ Use the same authored concrete, timber and foliage fixtures to compare image + c
 
 Build the texture resolver only if this comparison shows useful improvement. Material descriptions may prove more useful than a colour statistic, but opt-in names/descriptions can contain confidential information. The existing privacy choice remains necessary.
 
+One provider fact supports the cue-variant's colour form: BFL's own single-reference editing guide instructs users to "specify colors with hex codes" when describing an edit — so where variant C names a colour for a visible region, the hex code is the documented way to write it, not an invented convention. [BFL single-reference editing guide](https://docs.bfl.ml/guides/prompting_editing_single_reference.md)
+
 ## Evidence review and payload decision — 2026-11-27
 
 We have enough evidence to keep the Rhino capture and concise representation instructions as the baseline. We have not established a fidelity gain from automatically attaching layer lists or unlocated material swatches. The authored façade comparison varied the Rhino display style and the preset instructions using one model and seed. It exposed geometry and material drift and found that removing unrelated references to skylights and planting helped that one case. It did not isolate the effect of layer or material metadata. [Façade capture and prompt check](../development/phase-4-review.md#facade-capture-and-prompt-check--2026-11-08)
