@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using VisoLoom.Protocol;
 
@@ -36,9 +34,9 @@ public sealed class LocalModelLibrary
     public async Task<IReadOnlyList<LocalModelFolder>> ListAsync(CancellationToken ct = default)
         => (await RunAsync<Inventory>("list", [], ct).ConfigureAwait(false)).Models;
     public Task<LocalModelFolder> InspectAsync(string directory, CancellationToken ct = default)
-        => RunAsync<LocalModelFolder>("inspect", ["--directory", LocalPath(directory)], ct);
+        => RunAsync<LocalModelFolder>("inspect", ["--directory", EngineRuntime.HostPath(directory)], ct);
     public Task<LocalModelFolder> AddAsync(string directory, CancellationToken ct = default)
-        => RunAsync<LocalModelFolder>("add", ["--directory", LocalPath(directory)], ct);
+        => RunAsync<LocalModelFolder>("add", ["--directory", EngineRuntime.HostPath(directory)], ct);
     public Task<LocalModelSetupPlan> PlanAsync(string id, CancellationToken ct = default)
     {
         ValidateId(id);
@@ -57,38 +55,24 @@ public sealed class LocalModelLibrary
 
     private async Task<T> RunAsync<T>(string action, string[] arguments, CancellationToken ct)
     {
-        var path = EngineRuntime.LocalPath(connection);
         var runtime = await EngineRuntime.ResolveAsync(connection, "model_library.py", ct).ConfigureAwait(false);
-        var start = runtime.Start();
-        foreach (string item in new[] { "-I", runtime.Helper, action, "--connection", path, "--library", Path.Combine(runtime.StateDirectory, "models.json") }.Concat(arguments))
-            start.ArgumentList.Add(item);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        using var process = Process.Start(start) ?? throw new IOException("Could not start local model inspection.");
-        process.ErrorDataReceived += (_, _) => { };
-        process.BeginErrorReadLine();
-        try
-        {
-            var output = new StringBuilder();
-            var buffer = new char[4096];
-            int count;
-            while ((count = await process.StandardOutput.ReadAsync(buffer.AsMemory(), deadline.Token).ConfigureAwait(false)) != 0)
-            {
-                if (output.Length + count > 131072) throw new IOException("The model library response exceeded its limit.");
-                output.Append(buffer, 0, count);
-            }
-            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-            using var result = JsonDocument.Parse(output.ToString());
-            if (process.ExitCode != 0)
-                throw new ProviderException("modelLibraryUnavailable", result.RootElement.GetProperty("message").GetString() ?? "Could not inspect this folder.");
-            return result.RootElement.Deserialize<T>(WireJson.Options) ?? throw new IOException("Invalid model library response.");
-        }
-        finally
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-        }
+        // The helper runs on the host: its arguments carry the host form of
+        // every path, and the library record joins onto the state directory by
+        // hand so the Windows path API cannot rewrite Unix separators.
+        var library = runtime.StateDirectory.TrimEnd('/', '\\') + "/models.json";
+        var full = new List<string> { "--connection", EngineRuntime.HostPath(connection), "--library", library };
+        full.AddRange(arguments);
+        var run = await runtime.RunAsync(action, full, 15, 131072, ct).ConfigureAwait(false);
+        if (run.Output.Length == 0)
+            throw new IOException("Could not read the local model library.");
+        using var result = JsonDocument.Parse(run.Output);
+        // A failure is the helper's code-and-message object. Under Wine the
+        // bridge may not carry the exit code, so that object's own shape is
+        // accepted as the same evidence.
+        if (run.ExitCode != 0 || (result.RootElement.ValueKind == JsonValueKind.Object &&
+                                  result.RootElement.TryGetProperty("code", out _)))
+            throw new ProviderException("modelLibraryUnavailable",
+                result.RootElement.GetProperty("message").GetString() ?? "Could not inspect this folder.");
+        return result.RootElement.Deserialize<T>(WireJson.Options) ?? throw new IOException("Invalid model library response.");
     }
-
-    private static string LocalPath(string path) => EngineRuntime.LocalPath(path);
 }

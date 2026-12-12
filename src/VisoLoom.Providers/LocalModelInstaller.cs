@@ -31,7 +31,7 @@ public sealed class LocalModelInstaller
     public LocalModelInstaller(string? connectionFile = null) => connection = connectionFile ?? EngineRuntime.DefaultConnectionPath();
 
     // Installation state lives in the engine's own per-user root beside the library.
-    public string StateDirectory => Path.GetDirectoryName(EngineRuntime.LocalPath(connection))!;
+    public string StateDirectory => EngineRuntime.HostDirectory(connection);
     public string ReceiptPath(string packageId) => Path.Combine(StateDirectory, "installs", packageId + ".json");
 
     public async Task<IReadOnlyList<ReviewedModelPackage>> ListPackagesAsync(CancellationToken ct = default)
@@ -170,38 +170,12 @@ public sealed class LocalModelInstaller
     private async Task<T> RunBoundedAsync<T>(string command, string[] arguments, CancellationToken ct)
     {
         var runtime = await EngineRuntime.ResolveAsync(connection, "model_install.py", ct).ConfigureAwait(false);
-        var start = runtime.Start();
-        foreach (string item in new[] { "-I", runtime.Helper, command }.Concat(arguments))
-            start.ArgumentList.Add(item);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(BoundedSeconds));
-        using var process = Process.Start(start) ?? throw new IOException("Could not start the model installer.");
-        var reported = new StringBuilder();
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is { } line && reported.Length + line.Length <= MaximumReportedBytes) reported.AppendLine(line);
-        };
-        process.BeginErrorReadLine();
-        try
-        {
-            var output = new StringBuilder();
-            var buffer = new char[4096];
-            int count;
-            while ((count = await process.StandardOutput.ReadAsync(buffer.AsMemory(), deadline.Token).ConfigureAwait(false)) != 0)
-            {
-                if (output.Length + count > MaximumReportedBytes) throw new IOException("The installer response exceeded its limit.");
-                output.Append(buffer, 0, count);
-            }
-            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-            if (process.ExitCode != 0)
-                throw FailureFromReport(reported.ToString(), "installerUnavailable", "Could not read the reviewed packages.");
-            using var result = JsonDocument.Parse(output.ToString());
-            return result.RootElement.Deserialize<T>(WireJson.Options) ?? throw new IOException("Invalid installer response.");
-        }
-        finally
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-        }
+        // The runtime owns the process bridging, the response bound and the
+        // private-output path under Wine; this side only parses the response.
+        var run = await runtime.RunAsync(command, arguments, BoundedSeconds, MaximumReportedBytes, ct).ConfigureAwait(false);
+        if (run.Output.Length == 0)
+            throw new IOException("The helper produced no response.");
+        using var result = JsonDocument.Parse(run.Output);
+        return result.RootElement.Deserialize<T>(WireJson.Options) ?? throw new IOException("Invalid installer response.");
     }
 }
