@@ -662,7 +662,18 @@ internal sealed class CaptureCoordinator
     public void Preview(RhinoDoc doc)
     {
         if (IsBusy || jobInFlight || closed || doc.RuntimeSerialNumber != documentSerial)
+        {
+            // A refused capture must say so: a silent return here reads as a
+            // dead button, and under Wine that is indistinguishable from a
+            // lost click.
+            PanelTrace.Write($"preview: refused busy={IsBusy} jobInFlight={jobInFlight} closed={closed} " +
+                $"serialMatch={doc.RuntimeSerialNumber == documentSerial}");
+            if (IsBusy)
+                SetStatus("A capture or render is already running. Wait for it or cancel it.");
+            else if (jobInFlight)
+                SetStatus("The engine check is still running. Try the preview again in a moment.");
             return;
+        }
         InvalidatePreview();
         previewing = true;
         SetStatus("Capturing the Rhino view…");

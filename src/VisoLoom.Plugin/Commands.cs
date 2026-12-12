@@ -173,6 +173,49 @@ internal static class SelfTest
             Write($"capture: black={black}/{total} ({100 * black / Math.Max(1, total)}%)");
         });
 
+        Step("panel", () =>
+        {
+            // The owner's report was "click Preview, nothing happens". Walk the
+            // exact button path with the real panel and name every gate that
+            // could return silently, so the log explains a dead click. The
+            // engine check runs exactly as the button's handler runs it - as
+            // an awaited task on the UI thread, never blocked on - because a
+            // blocked wait on the UI thread deadlocks its own continuations
+            // under Wine and turns the whole panel unresponsive.
+            var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            bool jobInFlight = (bool)typeof(CaptureCoordinator).GetField("jobInFlight",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            bool closed = (bool)typeof(CaptureCoordinator).GetField("closed", flags)!.GetValue(session)!;
+            Write($"panel: provider={session.SelectedProvider} model={session.SelectedModel?.Capabilities.Id ?? "none"} busy={session.IsBusy} " +
+                $"connecting={session.IsConnecting} jobInFlight={jobInFlight} closed={closed} managed={session.ManagedModels.Count}");
+            async Task RunPanelCheckAsync()
+            {
+                try
+                {
+                    var model = await session.CheckLocalEngineAsync();
+                    Write($"panel: engine model={model.Id} managed={session.ManagedModels.Count} endpoint={session.Endpoint}");
+                    using var panel = new VisoLoomPanel(doc, session, connectAutomatically: false);
+                    var primary = (Eto.Forms.Button)typeof(VisoLoomPanel).GetField("primary", flags)!.GetValue(panel)!;
+                    bool needsEngine = (bool)typeof(VisoLoomPanel).GetMethod("NeedsLocalEngine", flags)!.Invoke(panel, null)!;
+                    Write($"panel: button enabled={primary.Enabled} text='{primary.Text}' needsLocalEngine={needsEngine} busy={session.IsBusy}");
+                    session.Preview(doc);
+                    Write($"panel: previewPng={session.PreviewPng?.LongLength ?? -1} current={session.PreviewIsCurrent(doc)} " +
+                        $"plan={(session.PreviewPlan is null ? "none" : $"{session.PreviewPlan.Final.Width}x{session.PreviewPlan.Final.Height}")} " +
+                        $"buttonText='{primary.Text}' buttonEnabled={primary.Enabled}");
+                }
+                catch (Exception ex)
+                {
+                    Write($"panel: ASYNC EXCEPTION {ex.GetType().Name}: {ex.Message}");
+                }
+                finally
+                {
+                    Write("panel: async done");
+                }
+            }
+            _ = RunPanelCheckAsync();
+        });
+
         Write($"selftest: finished {DateTime.Now:HH:mm:ss} with {log.Count} lines");
         RhinoApp.WriteLine($"VisoLoomSelfTest wrote {logPath} with {log.Count} lines.");
     }

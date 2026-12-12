@@ -31,6 +31,10 @@ public sealed class VisoLoomPanel : Panel
     private bool startingEngine;
     private bool localStartupRequested;
     private string? engineError;
+    // The primary button's refusal reason. A disabled button swallows the
+    // click without any event under Wine, which reads as a dead button; a
+    // blocked button answers the click with this reason instead.
+    private string? blockedPrimary;
     private IReadOnlyList<VisoLoom.Protocol.ManagedModelDefinition> installedModels = [];
     private bool checkingInventory;
     private readonly ProgressBar renderBar = new() { MinValue = 0, MaxValue = 1000, Height = 10, Visible = false };
@@ -418,25 +422,51 @@ public sealed class VisoLoomPanel : Panel
             // it in the panel's own status area.
             try
             {
+                PanelTrace.Write($"click: needsEngine={NeedsLocalEngine()} starting={IsStartingLocalEngine} " +
+                    $"busy={session.IsBusy} connecting={session.IsConnecting} provider={session.SelectedProvider} " +
+                    $"model={session.SelectedModel?.Capabilities.Id ?? "none"} enabled={primary.Enabled}");
+                if (blockedPrimary is { } reason)
+                {
+                    // The click always answers. Under Wine a disabled button
+                    // swallows the click with no event at all, which reads as
+                    // a dead button, so the blocked states stay clickable and
+                    // name their reason instead.
+                    PanelTrace.Write($"click: blocked '{reason}'");
+                    status.Text = reason;
+                    status.Visible = feedback.Visible = true;
+                    return;
+                }
                 if (NeedsLocalEngine())
                 {
+                    PanelTrace.Write("click: branch engine-start");
                     if (!IsStartingLocalEngine) await StartLocalEngineAsync(previewAfter: true);
                     return;
                 }
                 ApplyCustomSize();
                 if (resolution.SelectedIndex == 3) settings.Focus();
                 RefreshView();
-                if (!primary.Enabled || RhinoDoc.FromRuntimeSerialNumber(serial) is not { } document) return;
+                if (!primary.Enabled || RhinoDoc.FromRuntimeSerialNumber(serial) is not { } document)
+                {
+                    PanelTrace.Write($"click: return enabled={primary.Enabled} " +
+                        $"doc={(RhinoDoc.FromRuntimeSerialNumber(serial) is null ? "gone" : "open")}");
+                    return;
+                }
                 if (session.PreviewIsCurrent(document))
                 {
+                    PanelTrace.Write("click: branch start");
                     if (!images.IsShowingInput) images.SelectInput();
                     else session.Start(document, session.SelectedPreset, prompt.Text);
                 }
                 else
+                {
+                    PanelTrace.Write("click: branch preview");
                     session.Preview(document);
+                }
+                PanelTrace.Write($"click: done previewPng={session.PreviewPng?.LongLength ?? -1} busy={session.IsBusy}");
             }
             catch (Exception ex)
             {
+                PanelTrace.Write($"click: EXCEPTION {ex.GetType().Name}: {ex.Message}");
                 engineError = ex.Message;
                 RefreshView();
             }
@@ -999,6 +1029,7 @@ public sealed class VisoLoomPanel : Panel
                         IsStartingLocalEngine ? "Checking the installed models…" : engineError ?? "";
                     status.Visible = status.Text.Length != 0;
                     primary.ToolTip = "Prepare the Rhino view. The local engine starts if needed.";
+                    blockedPrimary = null;
                     primary.Enabled = !IsStartingLocalEngine;
                     UpdatePrimaryAppearance();
                 }
@@ -1042,6 +1073,7 @@ public sealed class VisoLoomPanel : Panel
                 ? reviewInput ? "Review source" : session.SelectedProvider == "local" ? "Test capture" : "Render view"
                 : hasInput ? "Update preview" : "Preview view";
             primary.Enabled = !session.IsBusy && (!current || reviewInput || !session.IsConnecting && session.IsConfigured);
+            blockedPrimary = null;
             renderReady = current && !reviewInput;
             UpdatePrimaryAppearance();
             images.SetPrimaryReviewsInput(reviewInput);
@@ -1078,7 +1110,9 @@ public sealed class VisoLoomPanel : Panel
     private void DisablePreview(string message)
     {
         session.InvalidatePreview();
-        primary.Enabled = refreshPreview.Enabled = false;
+        blockedPrimary = message;
+        primary.Enabled = true;
+        refreshPreview.Enabled = false;
         renderReady = false;
         UpdatePrimaryAppearance();
         images.SetPrimaryReviewsInput(false);
@@ -1147,11 +1181,13 @@ public sealed class VisoLoomPanel : Panel
         string requested = session.RequestedManagedModelId;
         startingEngine = true;
         engineError = null;
+        PanelTrace.Write($"engine: start check requested={requested}");
         UpdateModels();
         RefreshView();
         try
         {
             await session.CheckLocalEngineAsync();
+            PanelTrace.Write($"engine: check done model={session.SelectedModel?.Capabilities.Id ?? "none"}");
             if (loaded && session.SelectedProvider == "managed" && session.SelectedModel is not null)
                 session.RememberModel(document);
             if (!ShowingLocalModel()) return;
@@ -1162,12 +1198,13 @@ public sealed class VisoLoomPanel : Panel
                 ApplyCustomSize();
                 RefreshView();
                 session.Preview(document);
+                PanelTrace.Write($"engine: previewed after start previewPng={session.PreviewPng?.LongLength ?? -1}");
             }
         }
         catch (Exception ex) when (ex is ProviderException or InvalidOperationException)
-        { if (ShowingLocalModel()) engineError = ex.Message; }
+        { if (ShowingLocalModel()) engineError = ex.Message; PanelTrace.Write($"engine: refused {ex.GetType().Name}: {ex.Message}"); }
         catch (Exception ex) when (ex is OperationCanceledException or IOException)
-        { if (ShowingLocalModel()) engineError = "The engine could not start. Check Local models in Settings."; }
+        { if (ShowingLocalModel()) engineError = "The engine could not start. Check Local models in Settings."; PanelTrace.Write($"engine: failed {ex.GetType().Name}: {ex.Message}"); }
         finally
         {
             startingEngine = false;
