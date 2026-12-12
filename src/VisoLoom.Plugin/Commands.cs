@@ -216,6 +216,42 @@ internal static class SelfTest
             _ = RunPanelCheckAsync();
         });
 
+        Step("settings-page", () =>
+        {
+            // The owner's report was "no models in Settings". The page's own
+            // refresh decides what renders, so run it exactly as the page's
+            // load event does and read back the lists it filled.
+            async Task RunSettingsPageCheckAsync()
+            {
+                try
+                {
+                    var flags2 = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    using var control = new LocalModelsControl(CancellationToken.None);
+                    var refresh = (Task)typeof(LocalModelsControl).GetMethod("RefreshAsync", flags2)!.Invoke(control, [null])!;
+                    await refresh;
+                    object Field(string name) => typeof(LocalModelsControl).GetField(name, flags2)!.GetValue(control)!;
+                    var buttons = (System.Collections.Generic.Dictionary<string, Eto.Forms.Button>)Field("installButtons");
+                    var installed = (System.Collections.Generic.Dictionary<string, string>)Field("installedDestinations");
+                    var models = (System.Collections.Generic.IReadOnlyList<VisoLoom.Providers.LocalModelFolder>)Field("models");
+                    var note = (WrappingLabel)Field("inventoryNote");
+                    var detailsText = (WrappingLabel)Field("details");
+                    Write($"settings-page: downloadButtons={buttons.Count} installed={installed.Count} " +
+                        $"libraryFolders={models.Count} inventoryNote='{note.Text}' details='{detailsText.Text.Split('\n')[0]}'");
+                }
+                catch (Exception ex)
+                {
+                    Write($"settings-page: ASYNC EXCEPTION {ex.GetType().Name}: {ex.Message}");
+                    foreach (string frame in ex.StackTrace?.Split('\n') ?? [])
+                        Write($"settings-page: STACK {frame.Trim()}");
+                }
+                finally
+                {
+                    Write("settings-page: async done");
+                }
+            }
+            _ = RunSettingsPageCheckAsync();
+        });
+
         Write($"selftest: finished {DateTime.Now:HH:mm:ss} with {log.Count} lines");
         RhinoApp.WriteLine($"VisoLoomSelfTest wrote {logPath} with {log.Count} lines.");
     }

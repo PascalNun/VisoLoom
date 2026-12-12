@@ -380,6 +380,7 @@ internal sealed class LocalModelsControl : Panel
         folders.Visible = models.Count != 0;
         folders.SelectedIndex = selected is null ? (models.Count == 0 ? -1 : 0) : models.ToList().FindIndex(model => model.Id == selected);
         if (models.Count == 0) details.Text = "No model folders saved.";
+        PanelTrace.Write($"settings: refreshed catalogue rows={installButtons.Count} installs={installedDestinations.Count} library={models.Count}");
         ShowSelection();
     }
 
@@ -448,7 +449,20 @@ internal sealed class LocalModelsControl : Panel
         catch (ProviderException failure)
         {
             if (lifetime.IsCancellationRequested) return;
+            PanelTrace.Write($"settings: download check refused {failure.Code}: {failure.Message}");
             var notice = new List<Control> { VisoLoomPanel.CreateLabel(failure.Message) };
+            notice.AddRange(PrimaryCatalogueIds.Select(CatalogueRow).OfType<Control>());
+            ReplaceCatalogue(SettingsLayout.Stack([.. notice]));
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
+        {
+            // The catalogue section must never stay hidden behind a failed
+            // read: an empty-looking Settings page reads as "no models",
+            // exactly the report that brought this here.
+            if (lifetime.IsCancellationRequested) return;
+            PanelTrace.Write($"settings: download check failed {ex.GetType().Name}: {ex.Message}");
+            var notice = new List<Control> { VisoLoomPanel.CreateLabel("Could not read the download catalogue. Check the local setup in Connections; the list below shows each model's status.") };
             notice.AddRange(PrimaryCatalogueIds.Select(CatalogueRow).OfType<Control>());
             ReplaceCatalogue(SettingsLayout.Stack([.. notice]));
             return;
