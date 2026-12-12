@@ -1,6 +1,9 @@
 using Rhino;
 using Rhino.Commands;
 using Rhino.UI;
+using System.IO;
+using System.Linq;
+using System.Threading;
 
 namespace VisoLoom.Plugin;
 
@@ -36,5 +39,141 @@ public sealed class VisoLoomRenderCommand : Command
         }
         session.Start(doc);
         return Result.Success;
+    }
+}
+
+// Headless diagnosis for hosts where the panel cannot be watched: runs the
+// real connection, Settings model-library and capture paths, and records every
+// step, including full exceptions and a capture blackness measurement, under
+// the local application data folder. Read the written log to see what the
+// panel environment actually did.
+public sealed class VisoLoomSelfTestCommand : Command
+{
+    public override string EnglishName => "VisoLoomSelfTest";
+
+    protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+    {
+        SelfTest.Run(doc);
+        return Result.Success;
+    }
+}
+
+internal static class SelfTest
+{
+    public static void Run(RhinoDoc doc)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisoLoom");
+        Directory.CreateDirectory(folder);
+        string logPath = Path.Combine(folder, "selftest.log");
+        try { File.Delete(logPath); } catch (IOException) { }
+        // Every line is written the moment it exists: a step that never returns
+        // still leaves the log ending at the line that blocked.
+        List<string> log = new();
+        void Write(string line)
+        {
+            log.Add(line);
+            try { File.AppendAllText(logPath, line + "\r\n"); } catch (IOException) { }
+        }
+        void Step(string name, Action body)
+        {
+            try
+            {
+                body();
+            }
+            catch (Exception ex)
+            {
+                Write($"{name}: EXCEPTION {ex.GetType().Name}: {ex.Message}");
+                foreach (string frame in ex.StackTrace?.Split('\n') ?? [])
+                    Write($"{name}: STACK {frame.Trim()}");
+                var inner = ex.InnerException;
+                while (inner is not null)
+                {
+                    Write($"{name}: INNER {inner.GetType().Name}: {inner.Message}");
+                    inner = inner.InnerException;
+                }
+            }
+        }
+        Write($"selftest: started {DateTime.Now:HH:mm:ss}");
+
+        Step("environment", () =>
+        {
+            Write($"os={Environment.OSVersion.VersionString} 64bit={Environment.Is64BitProcess}");
+            Write($"localAppData={Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)}");
+        });
+
+        VisoLoom.Protocol.LocalDevelopmentCredentials? connection = null;
+        Step("connect", () =>
+        {
+            connection = VisoLoom.Providers.LocalDevelopmentConnection.FindAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Write(connection is null
+                ? "connect: NO CONNECTION (handoff/pipe both failed)"
+                : $"connect: {connection.Endpoint}");
+        });
+
+        Step("discover", () =>
+        {
+            if (connection is null) { Write("discover: skipped, no connection"); return; }
+            using var probe = new VisoLoom.Providers.LocalProviderClient(connection.Endpoint, connection.Token);
+            var capabilities = probe.DiscoverAsync(CancellationToken.None).GetAwaiter().GetResult();
+            foreach (var model in capabilities.Models)
+                Write($"discover: model {model.Id} '{model.DisplayName}' version={model.Version}");
+        });
+
+        Step("paths", () =>
+        {
+            Write($"paths: stateDirectory={new VisoLoom.Providers.LocalModelInstaller().StateDirectory}");
+            Write($"paths: Z-exists={System.IO.Directory.Exists(@"Z:\")}");
+            Write($"paths: unix-fully-qualified={System.IO.Path.IsPathFullyQualified("/home/nun/x")}");
+            Write($"paths: GetDirectoryName(unix)={System.IO.Path.GetDirectoryName("/home/nun/a/b/c.txt")}");
+        });
+
+        Step("settings-installer", () =>
+        {
+            var installer = new VisoLoom.Providers.LocalModelInstaller();
+            var packages = installer.ListPackagesAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Write($"settings-installer: {packages.Count} packages: {string.Join(", ", packages.Select(p => p.Id))}");
+            var installs = installer.InstallsAsync(CancellationToken.None).GetAwaiter().GetResult();
+            foreach (var install in installs)
+                Write($"settings-installer: installed {install.Id} at {install.Destination}");
+        });
+
+        Step("settings-library", () =>
+        {
+            var library = new VisoLoom.Providers.LocalModelLibrary();
+            var models = library.ListAsync(CancellationToken.None).GetAwaiter().GetResult();
+            foreach (var model in models)
+                Write($"settings-library: {model.Name} files={model.FileCount} configured={model.Configured} readiness={model.Readiness}");
+            Write($"settings-library: {models.Count} folders listed");
+        });
+
+        Step("catalogue", () =>
+        {
+            foreach (var entry in VisoLoom.Providers.ModelCatalogue.Choices)
+                Write($"catalogue: {entry.Id} '{entry.Name}' profile={entry.EngineProfileId} package={entry.DownloadPackageId}");
+        });
+
+        Step("capture", () =>
+        {
+            var view = SceneBuilder.ModelViews(doc).FirstOrDefault() ?? throw new InvalidOperationException("No model view.");
+            view.Redraw();
+            var size = SceneBuilder.ViewportSize(view);
+            Write($"capture: view={view.ActiveViewport.Name} mode={view.ActiveViewport.DisplayMode.EnglishName} size={size.Width}x{size.Height}");
+            var captured = SceneBuilder.Capture(doc, view.ActiveViewportID, size, "selftest");
+            Write($"capture: png={captured.Png.LongLength} bytes frame={captured.Manifest.Frame.Width}x{captured.Manifest.Frame.Height}");
+            File.WriteAllBytes(Path.Combine(folder, "selftest-capture.png"), captured.Png);
+            using var bitmap = new System.Drawing.Bitmap(new MemoryStream(captured.Png));
+            long black = 0, total = 0;
+            for (int y = 0; y < bitmap.Height; y += 7)
+                for (int x = 0; x < bitmap.Width; x += 7)
+                {
+                    var c = bitmap.GetPixel(x, y);
+                    total++;
+                    if (c.R < 8 && c.G < 8 && c.B < 8) black++;
+                }
+            Write($"capture: black={black}/{total} ({100 * black / Math.Max(1, total)}%)");
+        });
+
+        Write($"selftest: finished {DateTime.Now:HH:mm:ss} with {log.Count} lines");
+        RhinoApp.WriteLine($"VisoLoomSelfTest wrote {logPath} with {log.Count} lines.");
     }
 }

@@ -20,6 +20,31 @@ public sealed class VisoLoomPlugIn : PlugIn
             return LoadReturnCode.ErrorShowDialog;
         }
 
+        // Headless-diagnosis marker: proves the plug-in assembly loaded in
+        // this Rhino session and names the time, even when no command ran.
+        try
+        {
+            var folder = System.IO.Path.Combine(System.IO.Path.Combine(
+                System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "VisoLoom"), "plugin-load.log");
+            System.IO.File.AppendAllText(folder, $"loaded {System.DateTime.Now:HH:mm:ss} pid={System.Diagnostics.Process.GetCurrentProcess().Id}\r\n");
+        }
+        catch (Exception) { }
+
+        // Headless diagnosis without Rhino's scripting: when the session is
+        // started with VISOLOOM_SELFTEST set, run the self test once on the
+        // first idle event - after the whole plug-in has loaded - instead of
+        // waiting for a command nobody can type.
+        if (System.Environment.GetEnvironmentVariable("VISOLOOM_SELFTEST") == "1")
+        {
+            void RunOnce(object? sender, System.EventArgs e)
+            {
+                Rhino.RhinoApp.Idle -= RunOnce;
+                try { SelfTest.Run(Rhino.RhinoDoc.ActiveDoc); }
+                catch (Exception) { }
+            }
+            Rhino.RhinoApp.Idle += RunOnce;
+        }
+
         ConnectionSettings.Load();
         // A session starts with each connected provider's current model list;
         // the persisted lists serve until the background refresh lands.
