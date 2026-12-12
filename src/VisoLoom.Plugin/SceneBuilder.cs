@@ -243,12 +243,12 @@ internal static class SceneBuilder
         // The capture must reflect a view that has actually been drawn. Rhino
         // normally keeps the frame current, but a freshly opened view can sit
         // in an undrawn state (observed under Wine), and a capture taken in
-        // that state is uniformly black. Force a complete redraw and let Rhino
-        // pump it through before the frame is read; on a healthy host this
-        // changes nothing.
+        // that state is uniformly black. Mark every view for a complete
+        // redraw before the frame is read. RhinoApp.Wait is deliberately
+        // NOT used here: it pumps the Windows message queue, which re-enters
+        // panel code on the UI thread and stalls the capture under Wine.
         doc.Views.Redraw();
         view.Redraw();
-        RhinoApp.Wait();
         var capture = new ViewCapture
         {
             Width = size.Width,
