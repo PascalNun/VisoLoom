@@ -38,25 +38,13 @@ public static class LocalEngineHost
             var ct = deadline.Token;
             string config = ConfigurationPath;
             var runtime = await EngineRuntime.ResolveAsync(config, "engine.py", ct).ConfigureAwait(false);
-            var launch = runtime.Start();
-            foreach (string argument in new[] { "-I", runtime.Helper, "installed-models", "--configuration", config })
-                launch.ArgumentList.Add(argument);
-            using var process = Process.Start(launch) ?? throw new IOException();
-            try
-            {
-                var output = process.StandardOutput.ReadToEndAsync();
-                var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
-                await process.WaitForExitAsync(ct).ConfigureAwait(false);
-                await errors.ConfigureAwait(false);
-                var json = await output.ConfigureAwait(false);
-                if (process.ExitCode != 0 || json.Length > 4096) return [];
-                return (JsonSerializer.Deserialize<string[]>(json, WireJson.Options) ?? [])
-                    .Select(ManagedModels.Find).OfType<ManagedModelDefinition>().Distinct().ToArray();
-            }
-            finally
-            {
-                if (IsRunning(process)) process.Kill(entireProcessTree: true);
-            }
+            // The bounded helper run carries the Wine bridge; the helper reads
+            // the configuration itself, so its argument holds the host form.
+            var run = await runtime.RunAsync("installed-models",
+                new[] { "--configuration", EngineRuntime.HostPath(config) }, 10, 4096, ct).ConfigureAwait(false);
+            if (run.ExitCode != 0 || run.Output.Length == 0 || run.Output.Length > 4096) return [];
+            return (JsonSerializer.Deserialize<string[]>(run.Output, WireJson.Options) ?? [])
+                .Select(ManagedModels.Find).OfType<ManagedModelDefinition>().Distinct().ToArray();
         }
         catch (Exception ex) when (ex is OperationCanceledException or ProviderException or IOException or
             UnauthorizedAccessException or InvalidOperationException or JsonException or ArgumentException or System.ComponentModel.Win32Exception)
