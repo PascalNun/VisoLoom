@@ -412,22 +412,34 @@ public sealed class VisoLoomPanel : Panel
         UpdateModels();
         primary.Click += async (_, _) =>
         {
-            if (NeedsLocalEngine())
+            // A click must never fail silently: the host can swallow an
+            // async handler's exception (observed under Wine, where the
+            // button then appears completely dead). Whatever happens, name
+            // it in the panel's own status area.
+            try
             {
-                if (!IsStartingLocalEngine) await StartLocalEngineAsync(previewAfter: true);
-                return;
+                if (NeedsLocalEngine())
+                {
+                    if (!IsStartingLocalEngine) await StartLocalEngineAsync(previewAfter: true);
+                    return;
+                }
+                ApplyCustomSize();
+                if (resolution.SelectedIndex == 3) settings.Focus();
+                RefreshView();
+                if (!primary.Enabled || RhinoDoc.FromRuntimeSerialNumber(serial) is not { } document) return;
+                if (session.PreviewIsCurrent(document))
+                {
+                    if (!images.IsShowingInput) images.SelectInput();
+                    else session.Start(document, session.SelectedPreset, prompt.Text);
+                }
+                else
+                    session.Preview(document);
             }
-            ApplyCustomSize();
-            if (resolution.SelectedIndex == 3) settings.Focus();
-            RefreshView();
-            if (!primary.Enabled || RhinoDoc.FromRuntimeSerialNumber(serial) is not { } document) return;
-            if (session.PreviewIsCurrent(document))
+            catch (Exception ex)
             {
-                if (!images.IsShowingInput) images.SelectInput();
-                else session.Start(document, session.SelectedPreset, prompt.Text);
+                engineError = ex.Message;
+                RefreshView();
             }
-            else
-                session.Preview(document);
         };
         reconnect.Click += (_, _) => session.Reconnect();
         cancel.Click += (_, _) => session.Cancel();
