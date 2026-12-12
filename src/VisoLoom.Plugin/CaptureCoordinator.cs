@@ -81,7 +81,7 @@ internal sealed class CaptureCoordinator
     private string token = "";
     private CancellationTokenSource? cancellation;
     private bool closed;
-    private readonly FrameOverlay overlay = new();
+    private FrameOverlay? overlay;
     private bool automaticConnection;
     private LocalDevelopmentCredentials? hostedConnection;
     private DateTime nextConnectionAttempt;
@@ -585,13 +585,17 @@ internal sealed class CaptureCoordinator
     }
 
     // ADR 0030: the frame conduit exists only while the panel holds a lock-off
-    // custom size. Locked, viewport-multiple and unavailable states turn it
-    // off, and the capture path suspends it around the capture call.
+    // custom size. It is constructed lazily on the first lock-off request, not
+    // with the panel: a conduit registered into Rhino's display pipeline - even
+    // one that never draws - breaks the offscreen viewport capture under Wine,
+    // and every capture of a session that never used a safe frame must stay
+    // clean. Locked, viewport-multiple and unavailable states turn it off, and
+    // the capture path suspends it around the capture call.
     public void UpdateFrameOverlay()
     {
         if (closed)
         {
-            overlay.TurnOff();
+            overlay?.TurnOff();
             return;
         }
         Rhino.Display.RhinoView? view = null;
@@ -602,15 +606,26 @@ internal sealed class CaptureCoordinator
             view = document is null ? null : SourceView(document);
         }
         catch (InvalidOperationException) { /* RefreshView explains unavailable sources. */ }
-        var chosen = view is not null && !LinkedRatio && CustomSize is { } size ? size : (PixelSize?)null;
+        if (view is null)
+        {
+            overlay?.TurnOff();
+            return;
+        }
+        var chosen = !LinkedRatio && CustomSize is { } size ? size : (PixelSize?)null;
+        if (chosen is null)
+        {
+            overlay?.TurnOff();
+            return;
+        }
+        var conduit = overlay ??= new FrameOverlay();
         // Redraw only on a real overlay change. A redraw per timer tick while
         // the frame was shown made Rhino recompute the camera frustum with
         // rounding noise, which expired a fresh preview within a second.
-        if (overlay.Update(view?.ActiveViewportID ?? Guid.Empty, chosen))
-            view?.Redraw();
+        if (conduit.Update(view.ActiveViewportID, chosen))
+            view.Redraw();
     }
 
-    internal bool FrameOverlaySuspended => overlay.IsSuspended;
+    internal bool FrameOverlaySuspended => overlay?.IsSuspended ?? false;
 
     private RenderChoice CurrentChoice()
     {
@@ -664,12 +679,12 @@ internal sealed class CaptureCoordinator
             CapturedScene captured;
             // ADR 0030: the frame conduit is disabled around the capture call,
             // so the overlay never reaches a saved source image.
-            overlay.Suspend();
+            overlay?.Suspend();
             try
             {
                 captured = SceneBuilder.Capture(doc, view.ActiveViewportID, captureSize, sessionId);
             }
-            finally { overlay.Resume(); }
+            finally { overlay?.Resume(); }
             if (NamedView.Name is { } name)
                 captured = captured with { ViewName = name };
             if (choice.ProviderId == "server")
@@ -1306,7 +1321,7 @@ internal sealed class CaptureCoordinator
         foreach (var s in Sessions.Values)
         {
             s.closed = true;
-            s.overlay.TurnOff();
+            s.overlay?.TurnOff();
             s.Changed = null;
             s.token = "";
             s.preview = null;
