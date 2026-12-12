@@ -8,7 +8,16 @@ public static class LocalDevelopmentConnection
     public static async Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken cancellationToken = default,
         string pipeName = LocalDevelopmentHandshake.PipeName, string? handoffDirectory = null)
     {
-        var viaPipe = await TryPipeAsync(cancellationToken, pipeName).ConfigureAwait(false);
+        // The pipe must answer within its deadline, but cancellation alone
+        // cannot be trusted to interrupt a blocked ConnectAsync on every host:
+        // under Wine inside Rhino the connect never observes the token and the
+        // caller would wait forever. Race the attempt against a hard ceiling
+        // and abandon it when the deadline passes; the abandoned attempt holds
+        // no credential material, and the handoff file resolves the connection.
+        var pipeAttempt = TryPipeAsync(cancellationToken, pipeName);
+        var raced = await Task.WhenAny(pipeAttempt, Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None))
+            .ConfigureAwait(false);
+        var viaPipe = raced == pipeAttempt ? await pipeAttempt.ConfigureAwait(false) : null;
         return viaPipe ?? TryReadHandoffFile(handoffDirectory);
     }
 
