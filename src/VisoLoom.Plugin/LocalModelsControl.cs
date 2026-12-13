@@ -785,8 +785,5 @@ internal sealed class LocalModelsControl : Panel
         Enable(deleteDownload, !busy && !downloading && Selected is { } folder && managedDestinations.Contains(folder.Directory));
     }
 
-    private static string DefaultDownloadRoot() => Path.Combine(
-        OperatingSystem.IsWindows() ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) :
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
-        "VisoLoom", "models");
+    private static string DefaultDownloadRoot() => LocalModelInstaller.DefaultDownloadRoot();
 }

@@ -462,7 +462,7 @@ public sealed class VisoLoomPanel : Panel
                     PanelTrace.Write("click: branch preview");
                     session.Preview(document);
                 }
-                PanelTrace.Write($"click: done previewPng={session.PreviewPng?.LongLength ?? -1} busy={session.IsBusy}");
+                PanelTrace.Write($"click: done previewPng={session.PreviewPng?.LongLength ?? -1} busy={session.IsBusy} status='{session.Status}'");
             }
             catch (Exception ex)
             {

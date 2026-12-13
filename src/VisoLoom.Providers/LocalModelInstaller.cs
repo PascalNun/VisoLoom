@@ -34,17 +34,23 @@ public sealed class LocalModelInstaller
     public string StateDirectory => EngineRuntime.HostDirectory(connection);
     public string ReceiptPath(string packageId) => Path.Combine(StateDirectory, "installs", packageId + ".json");
 
+    // Where downloads land when the owner never chose a folder: with the
+    // host's own data directory, so the engine and the plug-in read the same
+    // files on every host - under Wine that is the share behind the Z: drive,
+    // not the prefix's private profile.
+    public static string DefaultDownloadRoot() => Path.Combine(EngineRuntime.HostShareDirectory(), "models");
+
     public async Task<IReadOnlyList<ReviewedModelPackage>> ListPackagesAsync(CancellationToken ct = default)
         => await RunBoundedAsync<ReviewedModelPackage[]>("list", [], ct).ConfigureAwait(false) ?? [];
     public Task<ReviewedInstallPlan> PlanAsync(string packageId, string destination, CancellationToken ct = default)
         => RunBoundedAsync<ReviewedInstallPlan>("plan",
-            ["--package", packageId, "--destination", EngineRuntime.LocalPath(destination)], ct);
+            ["--package", packageId, "--destination", EngineRuntime.HostPath(destination)], ct);
     public async Task<IReadOnlyList<RegisteredInstallation>> InstallsAsync(CancellationToken ct = default)
         => await RunBoundedAsync<RegisteredInstallation[]>("installs", ["--state-directory", StateDirectory], ct)
             .ConfigureAwait(false) ?? [];
     public Task<ReviewedUninstall> UninstallAsync(string destination, CancellationToken ct = default)
         => RunBoundedAsync<ReviewedUninstall>("uninstall",
-            ["--destination", EngineRuntime.LocalPath(destination), "--state-directory", StateDirectory], ct);
+            ["--destination", EngineRuntime.HostPath(destination), "--state-directory", StateDirectory], ct);
 
     // One background process, one JSON object per line: progress per completed
     // file, the final record last. There is no overall timeout — a download
@@ -59,6 +65,14 @@ public sealed class LocalModelInstaller
         EngineRuntime.LocalPath(destination);
         var receiptPath = EngineRuntime.LocalPath(receipt ?? ReceiptPath(packageId));
         var runtime = await EngineRuntime.ResolveAsync(connection, "model_install.py", ct).ConfigureAwait(false);
+        // Inside Rhino under Wine the helper runs on the host, so the plain
+        // process path cannot start it; the streaming bridge carries the
+        // same protocol - token on standard input, one JSON object per
+        // output line, the engine's own staging stop marker - through a
+        // script and private files beside the engine state.
+        if (OperatingSystem.IsWindows() && runtime.Python.StartsWith('/'))
+            return await InstallThroughWineAsync(runtime, packageId, destination,
+                EngineRuntime.HostPath(receipt ?? ReceiptPath(packageId)), onProgress, ct, bearerToken).ConfigureAwait(false);
         var start = runtime.Start();
         start.RedirectStandardInput = true;
         foreach (string item in new[] { "-I", runtime.Helper, "install", "--progress", "--package", packageId,
@@ -165,6 +179,35 @@ public sealed class LocalModelInstaller
         }
         catch (JsonException) { }
         return new ProviderException(fallbackCode, fallbackMessage);
+    }
+
+    // The bridged download: the engine helper runs on the host with the same
+    // protocol as the native path - the download token once on standard
+    // input (here a private file beside the engine state), progress as one
+    // JSON object per output line, the final record last, failures reported
+    // on standard error with a non-zero exit. The engine's staging folder is
+    // named so a cancelled run leaves its stop marker and the engine deletes
+    // its own partial files.
+    private async Task<ReviewedInstallResult> InstallThroughWineAsync(EngineRuntime runtime, string packageId, string destination,
+        string receiptArgument, Action<ReviewedModelProgress>? onProgress, CancellationToken ct, string? bearerToken)
+    {
+        ReviewedInstallResult? final = null;
+        var run = await runtime.RunStreamAsync("install",
+            new[] { "--progress", "--package", packageId, "--destination", EngineRuntime.HostPath(destination),
+                "--receipt", receiptArgument, "--state-directory", StateDirectory },
+            bearerToken,
+            line =>
+            {
+                if (ProgressFromLine(line) is { } progress) { onProgress?.Invoke(progress); return; }
+                if (ResultFromLine(line) is { } done) { final = done; return; }
+                throw new IOException("The installer reported an unrecognized result. The run stopped before anything is kept.");
+            },
+            EngineRuntime.HostPath(destination) + ".partial",
+            MaximumReportedBytes, ct).ConfigureAwait(false);
+        if (run.ExitCode != 0)
+            throw FailureFromReport(run.Error, "installerUnavailable",
+                "The model download stopped before finishing. Nothing was kept.");
+        return final ?? throw new IOException("The model download finished without its result record. Check the model list before retrying.");
     }
 
     private async Task<T> RunBoundedAsync<T>(string command, string[] arguments, CancellationToken ct)

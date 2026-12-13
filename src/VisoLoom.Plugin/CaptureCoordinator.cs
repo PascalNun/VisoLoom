@@ -721,9 +721,23 @@ internal sealed class CaptureCoordinator
             SetStatus("Source image ready. Review it before rendering.", isGuidance: true);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        { SetStatus(ex.Message); }
-        catch (OverflowException) { SetStatus("The requested capture dimensions are too large."); }
-        catch (Exception) { SetStatus("Rhino could not prepare the preview. Choose a smaller size or another native display style."); }
+        {
+            PanelTrace.Write($"preview: failed {ex.GetType().Name}: {ex.Message}");
+            SetStatus(ex.Message);
+        }
+        catch (OverflowException)
+        {
+            PanelTrace.Write("preview: failed OverflowException");
+            SetStatus("The requested capture dimensions are too large.");
+        }
+        catch (Exception ex)
+        {
+            // The prepared-image step throws here on a host that cannot
+            // process the capture; the trace names the real failure because
+            // the status line keeps its honest but generic wording.
+            PanelTrace.Write($"preview: failed {ex.GetType().Name}: {ex.Message}");
+            SetStatus("Rhino could not prepare the preview. Choose a smaller size or another native display style.");
+        }
         finally
         {
             previewing = false;

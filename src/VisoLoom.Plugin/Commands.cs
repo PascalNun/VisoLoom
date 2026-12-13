@@ -203,6 +203,20 @@ internal static class SelfTest
                     Write($"panel: previewPng={session.PreviewPng?.LongLength ?? -1} current={session.PreviewIsCurrent(doc)} " +
                         $"plan={(session.PreviewPlan is null ? "none" : $"{session.PreviewPlan.Final.Width}x{session.PreviewPlan.Final.Height}")} " +
                         $"buttonText='{primary.Text}' buttonEnabled={primary.Enabled}");
+                    // The owner's own clicks selected a cloud model, and the
+                    // preview produced nothing without reaching the click's
+                    // error path. Walk that exact flow and probe the prepared-
+                    // image step directly so the log names the real failure.
+                    session.ChooseModel(doc, "bfl");
+                    session.Preview(doc);
+                    Write($"panel: cloud previewPng={session.PreviewPng?.LongLength ?? -1} status='{session.Status}'");
+                    var view = SceneBuilder.ModelViews(doc).FirstOrDefault() ?? throw new InvalidOperationException("No model view.");
+                    var source = SceneBuilder.Capture(doc, view.ActiveViewportID, SceneBuilder.ViewportSize(view), "selftest");
+                    var plan = VisoLoom.Core.ResolutionPlanner.Plan(source.Manifest.Frame,
+                        new VisoLoom.Core.PixelSize(source.Manifest.Frame.Width, source.Manifest.Frame.Height),
+                        VisoLoom.Protocol.ManagedModels.KleinFourBit.Resolution);
+                    var processed = new RhinoImageProcessor().PrepareReference(source.Png, plan);
+                    Write($"panel: preparedReference={processed.LongLength} bytes header={VisoLoom.Protocol.PngHeader.Read(processed)}");
                 }
                 catch (Exception ex)
                 {
@@ -250,6 +264,28 @@ internal static class SelfTest
                 }
             }
             _ = RunSettingsPageCheckAsync();
+        });
+
+        Step("download-bridge", () =>
+        {
+            // The streaming download bridge, exercised end to end without a
+            // download: an unknown package fails fast in the engine, and the
+            // whole protocol still runs - token to standard input, script,
+            // streamed lines, exit marker, standard-error report.
+            var installer = new VisoLoom.Providers.LocalModelInstaller();
+            try
+            {
+                var result = installer.InstallAsync("selftest-no-such-package",
+                    VisoLoom.Providers.LocalModelInstaller.DefaultDownloadRoot(),
+                    installer.ReceiptPath("selftest-no-such-package"),
+                    progress => Write($"download-bridge: progress {progress.Name} {progress.Bytes}"),
+                    CancellationToken.None, "selftest-token").GetAwaiter().GetResult();
+                Write($"download-bridge: UNEXPECTED SUCCESS {result.Destination}");
+            }
+            catch (VisoLoom.Providers.ProviderException failure)
+            {
+                Write($"download-bridge: honest refusal {failure.Code}: {failure.Message}");
+            }
         });
 
         Write($"selftest: finished {DateTime.Now:HH:mm:ss} with {log.Count} lines");

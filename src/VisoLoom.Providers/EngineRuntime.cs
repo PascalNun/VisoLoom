@@ -8,8 +8,10 @@ namespace VisoLoom.Providers;
 
 // One bounded helper run: its exit code and the stdout it produced. Under
 // Wine the bridge cannot always carry the exit code, so callers that need
-// the distinction also accept the response's own shape as evidence.
-internal sealed record HelperResult(int ExitCode, string Output);
+// the distinction also accept the response's own shape as evidence. The
+// error text is the run's captured standard error, which the streaming
+// download needs for its honest failure report.
+internal sealed record HelperResult(int ExitCode, string Output, string Error = "");
 
 // The engine prototype's private runtime configuration is the only supplier of
 // executable and script paths. Nothing here installs or downloads a runtime.
@@ -17,31 +19,27 @@ internal sealed record EngineRuntime(string Python, string Helper, string StateD
 {
     private sealed record Configuration(string Python, string Script);
 
-    public static string DefaultConnectionPath()
+    // The Windows-side form of the host's per-user VisoLoom data directory.
+    // Under Wine the Unix root maps onto its Z: drive and the data lives with
+    // the engine on the host; a native Windows profile only serves a native
+    // Windows host. The explicit override comes first, as everywhere.
+    public static string HostShareDirectory()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            // The same Wine boundary as the development handoff: a Wine-hosted
-            // plug-in reads the native setup the development service wrote,
-            // which lives on the Z: drive Wine maps over the Unix root. An
-            // explicit override comes first, then the standard per-user home;
-            // a native Windows installation keeps the ordinary per-user
-            // profile. A candidate without the file fails closed with the
-            // same honest setup message.
-            var explicitHome = Environment.GetEnvironmentVariable("VISOLOOM_DEVELOPMENT_HOME");
-            if (explicitHome is { Length: > 1 } && explicitHome.StartsWith('/') &&
-                explicitHome.All(c => c == '/' || char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
-                return $"Z:\\{explicitHome.TrimStart('/').Replace('/', '\\')}\\VisoLoom\\engine-prototype\\connection.json";
-            var user = Environment.UserName;
-            if (!string.IsNullOrWhiteSpace(user) && user.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
-                Directory.Exists($"Z:\\home\\{user}"))
-                return $"Z:\\home\\{user}\\.local\\share\\VisoLoom\\engine-prototype\\connection.json";
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "VisoLoom", "engine-prototype", "connection.json");
-        }
-        return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
-            "VisoLoom", "engine-prototype", "connection.json");
+        if (!OperatingSystem.IsWindows())
+            return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"), "VisoLoom");
+        var explicitHome = Environment.GetEnvironmentVariable("VISOLOOM_DEVELOPMENT_HOME");
+        if (explicitHome is { Length: > 1 } && explicitHome.StartsWith('/') &&
+            explicitHome.All(c => c == '/' || char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+            return $"Z:\\{explicitHome.TrimStart('/').Replace('/', '\\')}\\VisoLoom";
+        var user = Environment.UserName;
+        if (!string.IsNullOrWhiteSpace(user) && user.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
+            Directory.Exists($"Z:\\home\\{user}"))
+            return $"Z:\\home\\{user}\\.local\\share\\VisoLoom";
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisoLoom");
     }
+
+    public static string DefaultConnectionPath()
+        => Path.Combine(HostShareDirectory(), "engine-prototype", "connection.json");
 
     public static async Task<EngineRuntime> ResolveAsync(string connection, string helperName, CancellationToken ct)
     {
@@ -189,6 +187,100 @@ internal sealed record EngineRuntime(string Python, string Helper, string StateD
     }
 
     private static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
+
+    // The streaming variant of the bridged helper run, for the one
+    // long-running action that reports live: the model download. Standard
+    // input becomes a private file beside the engine state (it holds the
+    // download token once and argv, the environment and the script stay free
+    // of it), complete output lines are handed to the caller as they appear,
+    // and the exit marker ends the run as everywhere. There is no overall
+    // deadline: a download takes as long as it takes, and only the caller's
+    // token can stop it. When it stops, the engine's own staging folder, if
+    // one was given, receives its stop marker and a short grace period to
+    // delete its own partial files - a bridged child cannot be killed from
+    // here.
+    public async Task<HelperResult> RunStreamAsync(string action, IReadOnlyList<string> arguments, string? standardInput,
+        Action<string>? onLine, string? stopFolder, int maximumBytes, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows() || !Python.StartsWith('/'))
+            throw new IOException("The streaming helper run needs the bridged environment.");
+        string stem = StateDirectory.TrimEnd('/', '\\') + "/.helper-" + Guid.NewGuid().ToString("N");
+        if (standardInput is { Length: > 0 })
+            await File.WriteAllTextAsync(LocalPath(stem + ".in"), standardInput + "\n", ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(LocalPath(stem + ".sh"),
+            ShellQuote(Python) + " -I " + ShellQuote(Helper) + " " + ShellQuote(action) + " " +
+            string.Join(" ", arguments.Select(ShellQuote)) +
+            " < " + ShellQuote(standardInput is { Length: > 0 } ? stem + ".in" : "/dev/null") +
+            " > " + ShellQuote(stem + ".out") + " 2> " + ShellQuote(stem + ".err") + "\n" +
+            "printf '%s' \"$?\" > " + ShellQuote(stem + ".exit") + "\n", ct).ConfigureAwait(false);
+        var bridge = new ProcessStartInfo(@"C:\windows\system32\start.exe")
+        { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        ScrapeEnvironment(bridge);
+        bridge.ArgumentList.Add("/unix");
+        bridge.ArgumentList.Add("/bin/sh");
+        bridge.ArgumentList.Add(stem + ".sh");
+        using var process = Process.Start(bridge) ?? throw new IOException("Could not start the local helper.");
+        process.ErrorDataReceived += (_, _) => { };
+        process.BeginErrorReadLine();
+        string outputPath = LocalPath(stem + ".out");
+        string exitPath = LocalPath(stem + ".exit");
+        try
+        {
+            string seen = "", pending = "";
+            async Task DeliverAsync()
+            {
+                if (!File.Exists(outputPath)) return;
+                var info = new FileInfo(outputPath);
+                if (info.Length > maximumBytes) throw new IOException("The helper response exceeded its limit.");
+                if (info.Length < seen.Length) seen = "";
+                var current = await File.ReadAllTextAsync(outputPath, ct).ConfigureAwait(false);
+                if (current.Length <= seen.Length) return;
+                pending += current[seen.Length..];
+                seen = current;
+                while (pending.IndexOf('\n') is int end && end >= 0)
+                {
+                    string line = pending[..end].TrimEnd('\r');
+                    pending = pending[(end + 1)..];
+                    if (line.Length != 0) onLine?.Invoke(line);
+                }
+            }
+            bool cancelled = false;
+            try
+            {
+                while (!File.Exists(exitPath))
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
+                    await DeliverAsync().ConfigureAwait(false);
+                }
+                await DeliverAsync().ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { cancelled = true; throw; }
+            finally
+            {
+                if (cancelled && stopFolder is { Length: > 0 } folder && Directory.Exists(LocalPath(folder)))
+                {
+                    try { File.WriteAllText(LocalPath(Path.Combine(folder, ".visoloom-stopped")), "stop"); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    for (int wait = 0; wait < 40 && !File.Exists(exitPath); wait++)
+                        await Task.Delay(TimeSpan.FromMilliseconds(250), CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            int exitCode = 0;
+            if (File.Exists(exitPath))
+                int.TryParse((await File.ReadAllTextAsync(exitPath, CancellationToken.None).ConfigureAwait(false)).Trim(), out exitCode);
+            string output = File.Exists(outputPath) ? await File.ReadAllTextAsync(outputPath, CancellationToken.None).ConfigureAwait(false) : "";
+            string error = File.Exists(LocalPath(stem + ".err")) ? await File.ReadAllTextAsync(LocalPath(stem + ".err"), CancellationToken.None).ConfigureAwait(false) : "";
+            return new HelperResult(exitCode, output, error);
+        }
+        finally
+        {
+            foreach (string suffix in new[] { ".sh", ".in", ".out", ".err", ".exit" })
+            {
+                try { File.Delete(LocalPath(stem + suffix)); } catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
 
     public static string LocalPath(string path)
     {
