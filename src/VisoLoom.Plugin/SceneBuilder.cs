@@ -50,12 +50,28 @@ internal static class SceneBuilder
         return view;
     }
 
+    // The signature must ignore the frustum's sub-ULP drift: Rhino recomputes
+    // the camera on each draw, and the last digits of the frustum wander
+    // between two captures of a completely still view (observed under Wine,
+    // where it refused every preview of a real project). Real camera moves
+    // are orders of magnitude larger than this rounding.
     public static string ViewSignature(RhinoView view) => System.Text.Json.JsonSerializer.Serialize(new
     {
         View = view.RuntimeSerialNumber,
-        Camera = Camera(view.ActiveViewport),
+        Camera = Stable(Camera(view.ActiveViewport)),
         Mode = view.ActiveViewport.DisplayMode.Id
     }, WireJson.Options);
+
+    private static double Stable(double value) => Math.Round(value, 6);
+
+    private static CameraMetadata Stable(CameraMetadata camera) => camera with
+    {
+        Position = new(Stable(camera.Position.X), Stable(camera.Position.Y), Stable(camera.Position.Z)),
+        Direction = new(Stable(camera.Direction.X), Stable(camera.Direction.Y), Stable(camera.Direction.Z)),
+        Up = new(Stable(camera.Up.X), Stable(camera.Up.Y), Stable(camera.Up.Z)),
+        Frustum = new(Stable(camera.Frustum.Left), Stable(camera.Frustum.Right), Stable(camera.Frustum.Bottom),
+            Stable(camera.Frustum.Top), Stable(camera.Frustum.Near), Stable(camera.Frustum.Far))
+    };
 
     public static string CameraSignature(RhinoView view) => System.Text.Json.JsonSerializer.Serialize(Camera(view.ActiveViewport), WireJson.Options);
     public static CameraMetadata ViewCamera(RhinoView view) => Camera(view.ActiveViewport);
@@ -264,7 +280,14 @@ internal static class SceneBuilder
         bitmap.Save(encoded, ImageFormat.Png);
         byte[] png = encoded.ToArray();
         if (before != Interlocked.Read(ref revision) || ViewSignature(FindView(doc, expectedViewport)) != viewBefore)
+        {
+            // Name what moved: a capture that dies here reads as a dead or
+            // wrong preview, and the two halves of the guard have different
+            // meanings (document events versus the view's own state).
+            PanelTrace.Write($"capture: refused revision {before}->{Interlocked.Read(ref revision)} " +
+                $"signatureBefore={viewBefore} signatureAfter={ViewSignature(FindView(doc, expectedViewport))}");
             throw new InvalidOperationException("The Rhino scene or view changed during capture. Please test capture again.");
+        }
         if (PngHeader.Read(png) != size)
             throw new InvalidOperationException("Rhino returned unexpected capture dimensions.");
         var manifest = new SceneManifest

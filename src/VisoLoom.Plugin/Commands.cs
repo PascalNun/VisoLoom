@@ -211,12 +211,77 @@ internal static class SelfTest
                     session.Preview(doc);
                     Write($"panel: cloud previewPng={session.PreviewPng?.LongLength ?? -1} status='{session.Status}'");
                     var view = SceneBuilder.ModelViews(doc).FirstOrDefault() ?? throw new InvalidOperationException("No model view.");
-                    var source = SceneBuilder.Capture(doc, view.ActiveViewportID, SceneBuilder.ViewportSize(view), "selftest");
-                    var plan = VisoLoom.Core.ResolutionPlanner.Plan(source.Manifest.Frame,
-                        new VisoLoom.Core.PixelSize(source.Manifest.Frame.Width, source.Manifest.Frame.Height),
+                    // A scene with real geometry: the owner sees a preview of
+                    // grey with white borders, so the prepared pixels must be
+                    // judged, not just the sizes.
+                    doc.Objects.AddBrep(new Rhino.Geometry.BoundingBox(
+                        new Rhino.Geometry.Point3d(-2, -2, 0), new Rhino.Geometry.Point3d(2, 2, 3)).ToBrep());
+                    doc.Views.Redraw();
+                    view.ActiveViewport.ZoomExtents();
+                    doc.Views.Redraw();
+                    view.Redraw();
+                    // The guarded capture refuses a view whose zoom is still
+                    // settling, which would hide the actual question: does the
+                    // offscreen draw put geometry into the bitmap under Wine?
+                    // Call the same pipeline directly, without the guard.
+                    var probeSize = SceneBuilder.ViewportSize(view);
+                    var probe = new Rhino.Display.ViewCapture
+                    {
+                        Width = probeSize.Width, Height = probeSize.Height,
+                        DrawAxes = false, DrawGrid = false, DrawGridAxes = false,
+                        ScaleScreenItems = false, TransparentBackground = false
+                    };
+                    using (var bitmap = probe.CaptureToBitmap(view))
+                    {
+                        using var encoded = new MemoryStream();
+                        bitmap.Save(encoded, System.Drawing.Imaging.ImageFormat.Png);
+                        File.WriteAllBytes(Path.Combine(folder, "selftest-source.png"), encoded.ToArray());
+                        Write($"panel: probe capture {encoded.Length} bytes");
+                    }
+                    var processedSource = File.ReadAllBytes(Path.Combine(folder, "selftest-source.png"));
+                    File.WriteAllBytes(Path.Combine(folder, "selftest-source.png"), processedSource);
+                    var plan = VisoLoom.Core.ResolutionPlanner.Plan(new VisoLoom.Core.PixelSize(probeSize.Width, probeSize.Height),
+                        new VisoLoom.Core.PixelSize(probeSize.Width, probeSize.Height),
                         VisoLoom.Protocol.ManagedModels.KleinFourBit.Resolution);
-                    var processed = new RhinoImageProcessor().PrepareReference(source.Png, plan);
+                    var processed = new RhinoImageProcessor().PrepareReference(processedSource, plan);
+                    File.WriteAllBytes(Path.Combine(folder, "selftest-prepared.png"), processed);
                     Write($"panel: preparedReference={processed.LongLength} bytes header={VisoLoom.Protocol.PngHeader.Read(processed)}");
+                    // The free-frame path (aspect mismatch) draws through the
+                    // float overload on hosts where it works; a known pattern
+                    // makes any misdraw visible in the saved pixels.
+                    using (var pattern = new System.Drawing.Bitmap(1001, 733))
+                    {
+                        using (var g = System.Drawing.Graphics.FromImage(pattern))
+                        {
+                            g.Clear(System.Drawing.Color.White);
+                            g.FillRectangle(System.Drawing.Brushes.Red, 220, 340, 60, 60);
+                            g.FillRectangle(System.Drawing.Brushes.Blue, 720, 340, 60, 60);
+                        }
+                        using var patternStream = new MemoryStream();
+                        pattern.Save(patternStream, System.Drawing.Imaging.ImageFormat.Png);
+                        var patternPng = patternStream.ToArray();
+                        File.WriteAllBytes(Path.Combine(folder, "selftest-pattern.png"), patternPng);
+                        var freePlan = VisoLoom.Core.ResolutionPlanner.PlanFreeFrame(
+                            new VisoLoom.Core.PixelSize(1001, 733), new VisoLoom.Core.PixelSize(1001, 400),
+                            VisoLoom.Protocol.ManagedModels.KleinFourBit.Resolution);
+                        Write($"panel: freePlan native={freePlan.Native.Width}x{freePlan.Native.Height} " +
+                            $"sampling={freePlan.Sampling?.X},{freePlan.Sampling?.Y},{freePlan.Sampling?.Width},{freePlan.Sampling?.Height} " +
+                            $"content={freePlan.ContentRectangle.X},{freePlan.ContentRectangle.Y},{freePlan.ContentRectangle.Width},{freePlan.ContentRectangle.Height}");
+                        var freeProcessed = new RhinoImageProcessor().PrepareReference(patternPng, freePlan);
+                        File.WriteAllBytes(Path.Combine(folder, "selftest-freeframe.png"), freeProcessed);
+                        Write($"panel: freeframe {freeProcessed.LongLength} bytes header={VisoLoom.Protocol.PngHeader.Read(freeProcessed)}");
+                    }
+                    using (var shown = new Eto.Drawing.Bitmap(new MemoryStream(processed)))
+                    {
+                        double scale = Math.Min(1, 640d / Math.Max(shown.Width, shown.Height));
+                        using var scaled = new Eto.Drawing.Bitmap(shown,
+                            Math.Max(1, (int)Math.Round(shown.Width * scale)),
+                            Math.Max(1, (int)Math.Round(shown.Height * scale)), Eto.Drawing.ImageInterpolation.High);
+                        using var encoded = new MemoryStream();
+                        scaled.Save(encoded, Eto.Drawing.ImageFormat.Png);
+                        File.WriteAllBytes(Path.Combine(folder, "selftest-display.png"), encoded.ToArray());
+                        Write($"panel: displayScale shown={shown.Width}x{shown.Height} saved={encoded.Length} bytes");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -286,6 +351,24 @@ internal static class SelfTest
             {
                 Write($"download-bridge: honest refusal {failure.Code}: {failure.Message}");
             }
+        });
+
+        Step("pin", () =>
+        {
+            // The owner's project should remember its chosen model across
+            // open and close. Choose one, prove it landed in the document,
+            // then rebuild the session exactly as a reopened project does.
+            var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
+            session.ChooseModel(doc, "bfl:flux-3-image-klein");
+            Write($"pin: chosen ProjectPin={session.ProjectPin?.ModelId ?? "none"} provider={session.ProjectPin?.ProviderId ?? "none"} " +
+                $"model={session.SelectedModel?.Capabilities.Id ?? "none"} usingPin={session.UsingProjectPin}");
+            Write($"pin: document value='{doc.Strings.GetValue(ProjectModelPin.DocumentKey)}'");
+            var sessions = (System.Collections.Generic.Dictionary<uint, CaptureCoordinator>)typeof(CaptureCoordinator)
+                .GetField("Sessions", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            sessions.Remove(doc.RuntimeSerialNumber);
+            var fresh = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
+            Write($"pin: restored usingPin={fresh.UsingProjectPin} provider={fresh.SelectedProvider} " +
+                $"model={fresh.SelectedModel?.Capabilities.Id ?? "none"} status='{fresh.Status}'");
         });
 
         Write($"selftest: finished {DateTime.Now:HH:mm:ss} with {log.Count} lines");

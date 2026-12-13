@@ -712,6 +712,21 @@ internal sealed class CaptureCoordinator
             if (fingerprint != PreviewFingerprint(doc))
                 throw new InvalidOperationException("The scene or view changed during preview. Preview the capture again.");
             preview = new(captured, prepared, plan, intent, choice, fingerprint, new(fingerprint));
+            try
+            {
+                // One click's honest evidence: the raw capture and the
+                // prepared image beside the other diagnostics, so a preview
+                // that "looks nothing like the view" can be judged stage by
+                // stage on this machine instead of argued about.
+                var evidence = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VisoLoom");
+                System.IO.File.WriteAllBytes(System.IO.Path.Combine(evidence, "preview-captured.png"), captured.Png);
+                System.IO.File.WriteAllBytes(System.IO.Path.Combine(evidence, "preview-prepared.png"), prepared);
+                PanelTrace.Write($"preview: captured {captured.Png.LongLength} bytes view={view.ActiveViewport.Name} " +
+                    $"viewport={view.ActiveViewport.Size.Width}x{view.ActiveViewport.Size.Height} prepared {prepared.LongLength} bytes " +
+                    $"native={plan.Native.Width}x{plan.Native.Height} final={plan.Final.Width}x{plan.Final.Height}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             Capture = captured;
             Intent = intent;
             Result = null;
