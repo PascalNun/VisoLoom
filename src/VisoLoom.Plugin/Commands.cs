@@ -353,6 +353,54 @@ internal static class SelfTest
             }
         });
 
+        Step("wipe", () =>
+        {
+            // The compare wipe draws through Eto's Graphics, not the host
+            // codec path the prepared-image probe covers. A red reference
+            // and a blue result must land on their own sides of the split.
+            using var canvas = new Eto.Drawing.Bitmap(300, 200, Eto.Drawing.PixelFormat.Format24bppRgb);
+            using (var graphics = new Eto.Drawing.Graphics(canvas))
+            {
+                using var reference = new Eto.Drawing.Bitmap(300, 200, Eto.Drawing.PixelFormat.Format24bppRgb);
+                using var output = new Eto.Drawing.Bitmap(300, 200, Eto.Drawing.PixelFormat.Format24bppRgb);
+                using (var red = new Eto.Drawing.Graphics(reference)) red.Clear(Eto.Drawing.Colors.Red);
+                using (var blue = new Eto.Drawing.Graphics(output)) blue.Clear(Eto.Drawing.Colors.Blue);
+                ImageInspectionWindow.DrawWipe(graphics, reference, output,
+                    new Eto.Drawing.RectangleF(0, 0, 300, 200), 150);
+            }
+            using var encoded = new MemoryStream();
+            canvas.Save(encoded, Eto.Drawing.ImageFormat.Png);
+            File.WriteAllBytes(Path.Combine(folder, "selftest-wipe.png"), encoded.ToArray());
+            using var decoded = new System.Drawing.Bitmap(new MemoryStream(encoded.ToArray()));
+            System.Drawing.Color left = decoded.GetPixel(70, 100), right = decoded.GetPixel(230, 100);
+            Write($"wipe: left=({left.R},{left.G},{left.B}) right=({right.R},{right.G},{right.B}) " +
+                $"leftRed={left.R > 150 && left.G < 100 && left.B < 100} rightBlue={right.B > 150 && right.R < 100 && right.G < 100}");
+        });
+
+        Step("cloud-https", () =>
+        {
+            // The owner's BFL render died with an HTTP-level failure seconds
+            // after submission. A plain reachability probe without any key
+            // names whether the endpoint itself is reachable from inside
+            // Rhino under Wine; the known-working OpenAI origin is the
+            // control.
+            async Task ProbeAsync(string name, string url)
+            {
+                try
+                {
+                    using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+                    using var response = await client.GetAsync(url).ConfigureAwait(false);
+                    Write($"cloud-https: {name} reachable status={(int)response.StatusCode}");
+                }
+                catch (Exception ex)
+                {
+                    Write($"cloud-https: {name} FAILED {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            ProbeAsync("openai", "https://api.openai.com/v1/models").GetAwaiter().GetResult();
+            ProbeAsync("bfl", "https://api.bfl.ai/").GetAwaiter().GetResult();
+        });
+
         Step("pin", () =>
         {
             // The owner's project should remember its chosen model across

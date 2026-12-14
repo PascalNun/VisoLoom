@@ -1108,6 +1108,7 @@ internal sealed class CaptureCoordinator
         {
             // The refusal is recorded locally first; the panel sees only the
             // exception's own honest sentence.
+            PanelTrace.Write($"render: refused {ex.Code}: {ex.Message}");
             ProviderDiagnosticsLog.Record(choice.ProviderId, choice.Model.Capabilities.Id, ex);
             await OnUi(() =>
             {
@@ -1126,14 +1127,16 @@ internal sealed class CaptureCoordinator
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
+            PanelTrace.Write($"render: failed {ex.GetType().Name}: {ex.Message}");
             await OnUi(() =>
             {
                 SetStatus(ex.Message);
                 return true;
             }).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            PanelTrace.Write($"render: failed {ex.GetType().Name}: {ex.Message}");
             await OnUi(() =>
             {
                 SetStatus("The operation failed. Check the connection, image support and available disk space. Accepted generation is never retried automatically.");

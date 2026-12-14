@@ -533,6 +533,9 @@ internal sealed class PanelImages : Panel
         image.Image = null;
         bitmap?.Dispose();
         bitmap = null;
+        fitted?.Dispose();
+        fitted = null;
+        fittedFrom = null;
         comparisonSource?.Dispose();
         comparisonSource = null;
         savedComparison = null;
@@ -643,9 +646,10 @@ internal sealed class PanelImages : Panel
         compare.ToolTip = paired ? "Compare with the original Rhino capture" : "Source image unavailable for this saved render";
         wipe.Visible = divider.Visible = dividerRow.Visible = comparing;
         Bitmap? shown = !reviewing && mode == ImageMode.Source ? comparisonSource : bitmap;
-        if (image.Image != shown)
-            image.Image = shown;
-        image.Visible = !comparing && shown is not null;
+        Bitmap? fitted = Fit(shown);
+        if (image.Image != fitted)
+            image.Image = fitted;
+        image.Visible = !comparing && fitted is not null;
         frameSurface.Visible = comparing || image.Visible;
         canOpen = bitmap is not null;
         UpdateToolbar();
@@ -714,9 +718,38 @@ internal sealed class PanelImages : Panel
     {
         if (bitmap is not { Width: > 0, Height: > 0 } || Size.Width < 30) return;
         int innerWidth = Math.Min(Size.Width, frameSurface.Width);
-        int height = (int)Math.Clamp((double)Math.Max(1, innerWidth - 2) * bitmap.Height / bitmap.Width, 65, 380);
+        // Auto width, height follows the aspect: the preview fills the
+        // panel's width. The fitted bitmap is built at exactly this size -
+        // hosts whose ImageView stretches and hosts that draw 1:1 (observed
+        // under Wine) both show the whole image.
+        int width = Math.Max(30, innerWidth - 2);
+        int height = (int)Math.Clamp((double)width * bitmap.Height / bitmap.Width, 65, 380);
+        if (image.Width != width) image.Width = width;
         if (image.Height != height) image.Height = height;
         if (wipe.Height != height) wipe.Height = height;
+        UpdateImageMode();
+    }
+
+    private Bitmap? fitted;
+    private Bitmap? fittedFrom;
+
+    // The shown image scaled to the control's exact size, rebuilt whenever
+    // the source or the size changes. The previous copy leaves the control
+    // before it is disposed.
+    private Bitmap? Fit(Bitmap? source)
+    {
+        if (source is null) return null;
+        int width = Math.Max(1, image.Width), height = Math.Max(1, image.Height);
+        if (fittedFrom == source && fitted is { } current && current.Width == width && current.Height == height)
+            return current;
+        var scaled = new Bitmap(source, width, height, ImageInterpolation.High);
+        fittedFrom = source;
+        var previous = fitted;
+        fitted = scaled;
+        if (previous is not null && image.Image == previous)
+            image.Image = scaled;
+        previous?.Dispose();
+        return scaled;
     }
 
     private void SetNote(string message, string? path = null)
