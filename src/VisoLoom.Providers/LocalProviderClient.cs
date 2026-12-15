@@ -385,7 +385,10 @@ public sealed class LocalProviderClient : IRenderProvider
         "modelMemoryFit" => yourServer
             ? "Your server doesn’t have enough memory for this model. Choose a smaller model."
             : "This model needs more memory alongside Rhino. Choose a smaller local model.",
-        "memoryBudget" => "The render ran out of memory. Try a smaller output size or a smaller model.",
+        "memoryMonitorUnavailable" => yourServer
+            ? "Your server could not check memory use. Ask your server administrator to check the engine."
+            : "The engine could not check memory use. Check the local engine in Settings and try again.",
+        "memoryBudget" => "The render reached the model’s memory limit. Try a smaller output size or a smaller model.",
         "modelUnavailable" => "The selected model is unavailable. Check it in Settings or choose another model.",
         "queueFull" or "uploadBusy" => "The render server is busy. Wait for a job to finish and try again.",
         "serverRestarted" => "The render server restarted before the image was ready. Start the render again.",

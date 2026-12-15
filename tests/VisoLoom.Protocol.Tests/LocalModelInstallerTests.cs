@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using VisoLoom.Protocol;
 using VisoLoom.Providers;
+using VisoLoom.ReferenceServer;
 using Xunit;
 
 namespace VisoLoom.Protocol.Tests;
@@ -105,6 +106,37 @@ public sealed class LocalModelInstallerTests
             """{"id":"flux2-klein-4b-gguf","display":"Flux 2 Klein 4B","purpose":"Fast drafts","terms":"Apache-2.0","profile":"flux-klein","totalBytes":5207177908,"fileCount":3}""",
             WireJson.Options);
         Assert.False(open!.RequiresToken);
+    }
+
+    [Fact]
+    public void EngineAdvertisesEachWorkingModelOnceDespiteBrokenInstallations()
+    {
+        if (FindPython() is not { } python) return;
+        var directory = Directory.CreateTempSubdirectory("visoloom-engine-check-");
+        try
+        {
+            string script = Path.Combine(directory.FullName, "check.py");
+            string path = Path.Combine(directory.FullName, "connection.json");
+            File.WriteAllText(script, $$"""
+                import json, os, sys
+                name = os.path.basename(sys.argv[sys.argv.index("--installation") + 1])
+                print(json.dumps({"available": True, "modelId": "{{ManagedModels.KleinFourBit.Id}}",
+                                  "modelDigest": None if name == "broken" else "a"*64, "backend": name}))
+                """);
+            ManagedEngineInstallation Entry(string name) => new(Path.Combine(directory.FullName, name), directory.FullName);
+            var config = new ManagedEngineConfiguration(python, script,
+                [null!, new("relative", directory.FullName), Entry("broken"), Entry("first"), Entry("second")]);
+            File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(config, WireJson.Options));
+            var engine = ManagedEngine.FromConfiguration(path);
+            Assert.NotNull(engine);
+            var model = Assert.Single(engine.Models);
+            Assert.Equal(ManagedModels.KleinFourBit.Id, model.Id);
+            Assert.StartsWith("first-", model.Version);
+
+            File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(config with { Script = "relative" }, WireJson.Options));
+            Assert.Null(ManagedEngine.FromConfiguration(path));
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Fact]

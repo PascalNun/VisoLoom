@@ -79,6 +79,13 @@ def memory_sample():
     return None
 
 
+def sample_resident_bytes(backend, pid):
+    try:
+        return backend.resident_bytes(pid)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def memory_failure(maximum_worker_bytes, continuing=False):
     if maximum_worker_bytes is None:
         return None
@@ -269,6 +276,7 @@ class Engine:
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                            start_new_session=os.name != "nt")
                 deadline = time.monotonic() + self.timeout_seconds
+                missed_samples = 0
                 next_memory_check = time.monotonic()
                 next_pressure_check = next_memory_check + 3
                 while process.poll() is None:
@@ -277,10 +285,17 @@ class Engine:
                         record.update(state="cancelled" if (job / "cancel.json").exists() else "failed",
                                       cancelRequested=(job / "cancel.json").exists(), failure="timeout" if time.monotonic() >= deadline else None)
                         break
-                    if time.monotonic() >= next_memory_check and hasattr(self.backend, "resident_bytes"):
-                        resident = self.backend.resident_bytes(process.pid)
+                    if maximum_worker_bytes is not None and time.monotonic() >= next_memory_check:
+                        resident = sample_resident_bytes(self.backend, process.pid)
                         next_memory_check = time.monotonic() + 1
-                        if resident > self.backend.maximum_resident_bytes:
+                        # A missing sample is common at process exit. Never let a
+                        # prolonged monitor failure silently remove the budget.
+                        missed_samples = missed_samples + 1 if resident is None else 0
+                        if missed_samples >= 3 and process.poll() is None:
+                            stop_worker(process)
+                            record.update(state="failed", failure="memoryMonitorUnavailable")
+                            break
+                        if resident is not None and resident > maximum_worker_bytes:
                             stop_worker(process)
                             record.update(state="failed", failure="memoryBudget", observedResidentBytes=resident)
                             break
@@ -324,9 +339,16 @@ class Engine:
                     stop_worker(process)
                 record.update(state="failed", failure="workerFailed")
             finally:
+                # A force-stopped worker cannot clean up its own live preview.
+                # A locked file must not leave the job marked as running.
+                discard = ["preview.png"]
                 if record["state"] != "completed":
-                    (job / "result.png").unlink(missing_ok=True)
-                    (job / "result.json").unlink(missing_ok=True)
+                    discard.extend(["result.png", "result.json"])
+                for name in discard:
+                    try:
+                        (job / name).unlink(missing_ok=True)
+                    except OSError:
+                        record["cleanupIncomplete"] = True
                 record["updatedAt"] = time.time()
                 write_json(job / "state.json", record)
             return record
@@ -372,29 +394,29 @@ def main():
                 parser.error("installed-models requires --configuration")
             print(json.dumps(installed_models(args.configuration)))
             return 0
-        # verify-model writes the receipt, so for that action the folder's own
-        # layout picks the adapter; every other action selects by receipt profile.
-        backend = (backend_for_directory(args.model_directory) if args.action == "verify-model"
-                   else select_backend(args.installation))
-        if args.action == "verify-model":
-            if not args.installation or not args.model_directory:
-                parser.error("verify-model requires --installation and --model-directory")
-            record = model_store.verify(args.model_directory, args.installation, profile=backend.profile)
-            result = {"verified": True, "modelDigest": record["digest"], "acceptance": "unvalidated"}
-        elif args.action == "check":
-            result = backend.check(args.model_directory)
-        else:
-            engine = Engine(args.state_directory, backend, getattr(backend, "maximum_edit_seconds", 900))
-            if args.action in {"status", "cancel"}:
-                result = getattr(engine, args.action)(args.job_id)
-            elif args.action == "recover":
+        # Job control must work even if a model record has disappeared since launch.
+        if args.action in {"status", "cancel", "recover"}:
+            engine = Engine(args.state_directory)
+            if args.action == "recover":
                 with WorkerLock(engine.root):
                     engine.recover()
                 result = {"recovered": True}
             else:
-                if not all([args.job_id, args.reference, args.prompt, args.model_directory]):
-                    parser.error("edit requires --job-id, --reference, --prompt and --model-directory")
-                result = engine.edit(args.job_id, args.reference, args.prompt, args.model_directory, args.steps)
+                result = getattr(engine, args.action)(args.job_id)
+        elif args.action == "verify-model":
+            if not args.installation or not args.model_directory:
+                parser.error("verify-model requires --installation and --model-directory")
+            backend = backend_for_directory(args.model_directory)
+            record = model_store.verify(args.model_directory, args.installation, profile=backend.profile)
+            result = {"verified": True, "modelDigest": record["digest"], "acceptance": "unvalidated"}
+        elif args.action == "check":
+            result = select_backend(args.installation).check(args.model_directory)
+        else:
+            if not all([args.job_id, args.reference, args.prompt, args.model_directory]):
+                parser.error("edit requires --job-id, --reference, --prompt and --model-directory")
+            backend = select_backend(args.installation)
+            engine = Engine(args.state_directory, backend, getattr(backend, "maximum_edit_seconds", 900))
+            result = engine.edit(args.job_id, args.reference, args.prompt, args.model_directory, args.steps)
         print(json.dumps(result, ensure_ascii=False))
         return 1 if result.get("state") in {"failed", "cancelled"} or result.get("available") is False else 0
     except EngineError as exc:

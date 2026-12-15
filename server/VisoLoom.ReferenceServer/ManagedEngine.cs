@@ -32,6 +32,9 @@ public sealed class ManagedEngine : ILocalEngine
         this.entries = entries;
     }
 
+    private static bool IsLocalPath(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) && !path.StartsWith("\\\\", StringComparison.Ordinal);
+
     public static ManagedEngine? FromConfiguration(string? path)
     {
         if (path is null) return null;
@@ -39,14 +42,13 @@ public sealed class ManagedEngine : ILocalEngine
         {
             if (!PrivateStorage.IsRegularFile(path) || new FileInfo(path).Length > 16384) return null;
             var config = SubmissionValidator.Deserialize<ManagedEngineConfiguration>(File.ReadAllBytes(path));
-            // A bounded set: the machine's installations, not a wild directory.
-            if (config.Installations is not { Count: > 0 and <= 8 }) return null;
-            foreach (string local in new[] { config.Python, config.Script }
-                .Concat(config.Installations.SelectMany(installation => new[] { installation.Installation, installation.ModelDirectory })))
-                if (!Path.IsPathFullyQualified(local) || local.StartsWith("\\\\", StringComparison.Ordinal)) return null;
+            if (!IsLocalPath(config.Python) || !IsLocalPath(config.Script) ||
+                config.Installations is not { Count: > 0 and <= 8 }) return null;
             List<Entry> entries = [];
             foreach (var installation in config.Installations)
             {
+                if (installation is null || !IsLocalPath(installation.Installation) || !IsLocalPath(installation.ModelDirectory))
+                    continue;
                 try
                 {
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -74,10 +76,11 @@ public sealed class ManagedEngine : ILocalEngine
                     // readiness report until then.
                     if (!check.GetProperty("available").GetBoolean()) continue;
                     var definition = ManagedModels.Find(check.GetProperty("modelId").GetString());
-                    if (definition is null) continue;
-                    string digest = check.GetProperty("modelDigest").GetString()!;
-                    string backend = check.GetProperty("backend").GetString()!;
-                    if (digest.Length != 64 || !digest.All(Uri.IsHexDigit) || backend.Length > 80 || backend.Length == 0) continue;
+                    if (definition is null || entries.Any(entry => entry.Model.Id == definition.Id)) continue;
+                    string? digest = check.GetProperty("modelDigest").GetString();
+                    string? backend = check.GetProperty("backend").GetString();
+                    if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit) ||
+                        backend is not { Length: > 0 and <= 80 } || string.IsNullOrWhiteSpace(backend)) continue;
                     entries.Add(new(installation, digest, definition.Create(backend + "-" + digest[..16])));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or
@@ -155,6 +158,7 @@ public sealed class ManagedEngine : ILocalEngine
                 {
                     "modelMemoryFit" => "This model needs more memory alongside Rhino. Choose a smaller local model.",
                     "systemMemoryPressure" => "This computer is low on memory. Close large documents or apps before trying again.",
+                    "memoryMonitorUnavailable" => "The engine could not check memory use. Check the local engine in Settings and try again.",
                     "memoryBudget" => "The render reached the model’s memory limit. Try a smaller output size or a smaller model.",
                     _ => "The local engine did not complete the edit. Check the prepared model in Settings."
                 };

@@ -133,6 +133,24 @@ def sampling_runner_command(runner, diffusion, llm, vae, job, width, height, par
     return command + list(extra)
 
 
+def linux_process_memory():
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            # One disappearing or inaccessible process must not erase the sample.
+            with (entry / "status").open("rb") as stream:
+                parent = None
+                for line in stream:
+                    if line.startswith(b"PPid:"):
+                        parent = int(line.split()[1])
+                    elif line.startswith(b"VmRSS:") and parent is not None:
+                        yield int(entry.name), parent, int(line.split()[1])
+                        break
+        except (OSError, ValueError, IndexError):
+            continue
+
+
 class SdcppBackend:
     identifier = "sdcpp-80c4707-prototype-1"
     model_id = MODEL_ID
@@ -169,38 +187,28 @@ class SdcppBackend:
 
     @staticmethod
     def resident_bytes(pid):
-        # Sample the whole process tree: the worker supervises the runner, and
-        # the runner holds the generation state. This is a sampled abort budget,
-        # not an OS allocation cap or whole-system memory-pressure protection.
-        if os.name != "posix":
-            return 0
-        try:
-            parents, resident = {}, {}
-            for entry in Path("/proc").iterdir():
-                if not entry.name.isdigit():
-                    continue
-                with (entry / "stat").open() as stream:
-                    stat = stream.read()
-                # The comm field can contain spaces and ')' characters; the
-                # real fields only start after the last ')'.
-                fields = stat[stat.rindex(")") + 2:].split()
-                parents[entry.name] = fields[1]
-                with (entry / "status").open() as stream:
-                    for line in stream:
-                        if line.startswith("VmRSS:"):
-                            resident[entry.name] = int(line.split()[1]) * 1024
-                            break
-        except OSError:
-            return 0
-        total, counted, pending = 0, {str(pid)}, [str(pid)]
+        # The worker supervises the native runner, which owns most of the RAM.
+        # Read only numeric process data, never command lines or environments.
+        if sys.platform == "darwin":
+            snapshot = subprocess.check_output(
+                ["/bin/ps", "-axo", "pid=,ppid=,rss="], timeout=1, stderr=subprocess.DEVNULL)
+            rows = (map(int, line.split()) for line in snapshot.splitlines() if line.strip())
+        elif sys.platform == "linux":
+            rows = linux_process_memory()
+        else:
+            return None
+
+        children, resident = {}, {}
+        for process, parent, kib in rows:
+            children.setdefault(parent, []).append(process)
+            resident[process] = kib * 1024
+        if pid not in resident:
+            return None
+        total, pending = 0, [pid]
         while pending:
             current = pending.pop()
-            for name, parent in parents.items():
-                if parent == current and name not in counted and name in resident:
-                    counted.add(name)
-                    pending.append(name)
-        for name in counted:
-            total += resident.get(name, 0)
+            total += resident[current]
+            pending.extend(children.pop(current, []))
         return total
 
     @classmethod

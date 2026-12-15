@@ -48,7 +48,7 @@ class MfluxBackend:
         # allocation cap or a measurement of whole-system memory pressure.
         result = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(pid)],
                                 capture_output=True, text=True, timeout=2, check=False)
-        return int(result.stdout.strip() or "0") * 1024
+        return int(result.stdout) * 1024 if result.returncode == 0 and result.stdout.strip() else None
 
     def check(self, model_directory=None):
         result = {"backend": self.identifier, "modelId": MODEL_ID, "available": False,

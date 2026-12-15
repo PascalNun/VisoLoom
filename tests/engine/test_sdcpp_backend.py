@@ -181,18 +181,34 @@ class SdcppCheckTests(unittest.TestCase):
             process.wait(timeout=10)
             process.stdout.close()
 
+    def test_mac_samples_only_the_worker_and_descendants(self):
+        snapshot = b" 41 1 8000\n 44 43 400\n 42 41 200\n 43 42 300\n 49 41 5000\n"
+        with patch("sys.platform", "darwin"), patch("subprocess.check_output", return_value=snapshot):
+            self.assertEqual(900 * 1024, SdcppBackend.resident_bytes(42))
+            self.assertIsNone(SdcppBackend.resident_bytes(99))
+
+    def test_linux_disappearing_process_does_not_mask_runner_memory(self):
+        for pid, parent, rss in [(41, 1, 200), (42, 41, 300), (43, 1, 5000)]:
+            entry = self.root / str(pid)
+            entry.mkdir()
+            (entry / "status").write_bytes(f"PPid: {parent}\nVmRSS: {rss} kB\n".encode())
+        entries = [self.root / str(pid) for pid in (40, 41, 42, 43)]
+        with patch("sys.platform", "linux"), patch.object(Path, "iterdir", return_value=entries):
+            self.assertEqual(500 * 1024, SdcppBackend.resident_bytes(41))
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "Native POSIX memory sampling")
     def test_resident_bytes_accounts_for_spawned_children(self):
-        if sys.platform != "linux":
-            self.skipTest("Linux /proc budget sampling")
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        script = "import time; data = bytearray(8*1024**2); print('ready', flush=True); time.sleep(30)"
+        child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE)
         try:
+            self.assertEqual(b"ready", child.stdout.readline().strip())
             own = SdcppBackend.resident_bytes(child.pid)
             self.assertGreater(own, 0)
-            parent_watch = SdcppBackend.resident_bytes(os.getpid())
-            self.assertGreaterEqual(parent_watch, own)
+            self.assertGreater(SdcppBackend.resident_bytes(os.getpid()), own)
         finally:
             child.kill()
-            child.wait()
+            child.wait(timeout=5)
+            child.stdout.close()
 
 
 class SdcppFlux2Tests(unittest.TestCase):

@@ -38,7 +38,8 @@ FIXTURE_WORKER = '''
 import hashlib, json, os, pathlib, sys, time
 job = pathlib.Path(sys.argv[1])
 mode = sys.argv[2]
-(job / "started.json").write_text(json.dumps({"pid": os.getpid()}))
+(job / "started.tmp").write_text(json.dumps({"pid": os.getpid()}))
+(job / "started.tmp").replace(job / "started.json")
 if mode == "wait":
     time.sleep(60)
 if mode == "fail":
@@ -184,17 +185,42 @@ class EngineTests(unittest.TestCase):
             self.reference.write_bytes(b"not a PNG")
             self.assert_code("invalidImage", self.edit)
 
+    def test_inaccessible_preview_does_not_leave_a_cancelled_job_running(self):
+        self.backend.mode = "wait"
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(self.edit)
+            job = self.wait_started(future)
+            (job / "preview.png").mkdir()
+            self.engine.cancel(self.job_id)
+            result = future.result(timeout=5)
+        self.assertTrue(result["cleanupIncomplete"])
+        self.assertEqual("cancelled", self.engine.status(self.job_id)["state"])
+
+    def test_cli_can_cancel_after_model_record_disappears(self):
+        self.backend.mode = "wait"
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(self.edit)
+            self.wait_started(future)
+            command = [sys.executable, "-I", str(SOURCE / "engine.py"), "cancel",
+                       "--state-directory", str(self.engine.root), "--job-id", self.job_id,
+                       "--installation", str(self.base / "removed.json")]
+            response = subprocess.run(command, capture_output=True, timeout=5)
+            self.assertTrue(json.loads(response.stdout)["cancelRequested"])
+            self.assertEqual("cancelled", future.result(timeout=5)["state"])
+
     def test_cancel_waits_for_process_exit_and_discards_output(self):
         self.backend.mode = "wait"
         with ThreadPoolExecutor(1) as pool:
             future = pool.submit(self.edit)
             job = self.wait_started(future)
             pid = read_json(job / "started.json")["pid"]
+            (job / "preview.png").write_bytes(self.reference.read_bytes())
             response = self.engine.cancel(self.job_id)
             self.assertTrue(response["cancelRequested"])
             result = future.result(timeout=5)
         self.assertEqual("cancelled", result["state"])
         self.assertFalse((job / "result.png").exists())
+        self.assertFalse((job / "preview.png").exists())
         if os.name != "nt":
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
@@ -267,6 +293,25 @@ sdcpp_backend.run(job)
         self.assertEqual(("failed", "memoryBudget"), (result["state"], result["failure"]))
         self.assertEqual(2048, result["observedResidentBytes"])
         self.assertFalse((self.engine.job_directory(self.job_id) / "result.png").exists())
+
+    def test_memory_pressure_during_edit_releases_worker_for_next_job(self):
+        self.backend.mode = "wait"
+        gib = 1024**3
+        with patch("engine.memory_sample", side_effect=[(16 * gib, 8 * gib), (16 * gib, gib // 2)]):
+            result = self.edit()
+        self.assertEqual(("failed", "systemMemoryPressure"), (result["state"], result["failure"]))
+        self.backend.mode = "success"
+        self.assertEqual("completed", self.edit(str(uuid.uuid4()))["state"])
+
+    def test_memory_monitor_retries_transient_errors_but_stops_if_blind(self):
+        self.backend.mode = "wait"
+        with patch.object(self.backend, "resident_bytes", side_effect=[OSError(), None, 2048]):
+            result = self.edit()
+        self.assertEqual("memoryBudget", result["failure"])
+        with patch.object(self.backend, "resident_bytes", side_effect=subprocess.TimeoutExpired("ps", 1)) as sample:
+            result = self.edit(str(uuid.uuid4()))
+        self.assertEqual(3, sample.call_count)
+        self.assertEqual(("failed", "memoryMonitorUnavailable"), (result["state"], result["failure"]))
 
     def test_only_one_job_runs_and_recovery_cannot_touch_live_job(self):
         self.backend.mode = "wait"

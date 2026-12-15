@@ -541,7 +541,9 @@ public sealed class HttpIntegrationTests
 
     [Theory]
     [InlineData("systemMemoryPressure", "This computer is low on memory. Close a large document or app and try again.")]
-    [InlineData("memoryBudget", "The render ran out of memory. Try a smaller output size or a smaller model.")]
+    [InlineData("memoryMonitorUnavailable", "The engine could not check memory use. Check the local engine in Settings and try again.")]
+    [InlineData("modelMemoryFit", "This model needs more memory alongside Rhino. Choose a smaller local model.")]
+    [InlineData("memoryBudget", "The render reached the model’s memory limit. Try a smaller output size or a smaller model.")]
     public async Task ManagedRenderFailureOffersAnActionAndKeepsDiagnosticIdentity(string code, string message)
     {
         var engine = new FixtureEngine { Failure = new(code, "Internal engine message") };

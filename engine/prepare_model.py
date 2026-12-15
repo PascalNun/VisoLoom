@@ -11,7 +11,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
 from common import EngineError, WorkerLock
-from engine import private_directory, stop_worker, worker_environment
+from engine import private_directory, sample_resident_bytes, stop_worker, worker_environment
 from mflux_backend import MfluxBackend
 import model_store
 
@@ -64,7 +64,12 @@ def prepare(source, target, receipt):
                 start_new_session=os.name != "nt")
             deadline = time.monotonic() + 1800
             while process.poll() is None:
-                if time.monotonic() > deadline or backend.resident_bytes(process.pid) > backend.maximum_resident_bytes:
+                resident = sample_resident_bytes(backend, process.pid)
+                if resident is None:
+                    if process.poll() is not None:
+                        break
+                    raise EngineError("memoryMonitorUnavailable", "Preparation stopped because memory use could not be checked.")
+                if time.monotonic() > deadline or resident > backend.maximum_resident_bytes:
                     raise EngineError("preparationStopped", "Preparation exceeded its time or memory budget.")
                 time.sleep(1)
             if process.returncode or model_store.entries(source) != before or not backend.compatible_folder(target):

@@ -100,7 +100,11 @@ python3 engine/engine.py cancel --job-id 6148b30e-cc69-4c84-bab6-8ef4ff34b53c
 python3 engine/engine.py recover
 ```
 
-The edit command waits while its worker runs; status and cancellation can be called from another process. A cancellation request is distinct from confirmed process exit. The coordinator kills its isolated worker, waits for exit and then records cancellation. Ctrl-C follows the same path. The 15-minute deadline stops the process and records failure, without retrying. Other submissions return `engineBusy`; there is no queue yet.
+The edit command waits for the worker. From another process, use `status` or `cancel` with the job ID and state directory. Both commands work even if the installation record has since been removed. The coordinator confirms worker exit before recording cancellation. Ctrl-C follows the same path. The default time limit is 15 minutes. A model profile can set a longer limit. A timeout ends the job without a retry. The coordinator accepts one render at a time and returns `engineBusy` for concurrent submissions.
+
+Before starting a render, the coordinator checks for physical RAM equal to the model’s memory budget plus 2 GiB and at least 1,536 MiB of available memory. During a render it checks available memory every three seconds and stops below 768 MiB. On macOS it estimates availability from the system memory pressure report. On Linux it reads `MemAvailable`. If that information is unavailable, the worker limit still applies.
+
+For native models the coordinator samples the resident memory of the worker and its descendants about once a second using macOS `ps` or Linux `/proc`. This measures process memory and can miss brief peaks and GPU allocations. Exceeding the profile limit stops the render with `memoryBudget`. Three consecutive missing samples while the worker is running stop it with `memoryMonitorUnavailable`.
 
 Default failure records contain a code, exception type and stack locations without exception text or absolute paths. For a deliberate developer diagnostic run, set `VISOLOOM_ENGINE_DIAGNOSTICS=1`. This adds a bounded message to private `failure.json`, omitting the known prompt, model directory and job path. It never appears in normal status output. Keep that file private; redaction of known inputs is not a guarantee that arbitrary library messages contain no sensitive information.
 
