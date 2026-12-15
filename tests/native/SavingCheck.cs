@@ -94,7 +94,7 @@ public static class SavingCheck
         void Record(string action) => states.Add(new
         {
             action, selected = scenario.SelectedIndex, note = Field<WrappingLabel>("note").Text,
-            image = Field<ImageView>("image").Image is not null, save = Field<Button>("save").Visible,
+            image = Field<Drawable>("image").Visible && Field<Bitmap>("bitmap") is not null, save = Field<Button>("save").Visible,
             exportCount = Directory.GetFiles(Path.Combine(root, "exports")).Length
         });
     }

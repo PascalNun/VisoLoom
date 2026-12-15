@@ -434,7 +434,7 @@ internal sealed class LocalModelsControl : Panel
             downloadedNames.Clear();
             foreach (var record in records)
             {
-                if (!Directory.Exists(record.Destination))
+                if (!record.FolderExists())
                 {
                     missingPackages.Add(record.Id);
                     continue;
@@ -448,30 +448,20 @@ internal sealed class LocalModelsControl : Panel
         }
         catch (ProviderException failure)
         {
-            if (lifetime.IsCancellationRequested) return;
             PanelTrace.Write($"settings: download check refused {failure.Code}: {failure.Message}");
-            var notice = new List<Control> { VisoLoomPanel.CreateLabel(failure.Message) };
-            notice.AddRange(PrimaryCatalogueIds.Select(CatalogueRow).OfType<Control>());
-            ReplaceCatalogue(SettingsLayout.Stack([.. notice]));
+            ShowCatalogueNotice(failure.Message);
             return;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
+            ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            // The catalogue section must never stay hidden behind a failed
-            // read: an empty-looking Settings page reads as "no models",
-            // exactly the report that brought this here.
-            if (lifetime.IsCancellationRequested) return;
             PanelTrace.Write($"settings: download check failed {ex.GetType().Name}: {ex.Message}");
-            var notice = new List<Control> { VisoLoomPanel.CreateLabel("Could not read the download catalogue. Check the local setup in Connections; the list below shows each model's status.") };
-            notice.AddRange(PrimaryCatalogueIds.Select(CatalogueRow).OfType<Control>());
-            ReplaceCatalogue(SettingsLayout.Stack([.. notice]));
+            ShowCatalogueNotice("Could not read the model catalogue. Check the local engine setup and try again.");
             return;
         }
         if (packages.Count == 0)
         {
-            var notice = new List<Control> { VisoLoomPanel.CreateLabel("No models are available for download right now.") };
-            notice.AddRange(PrimaryCatalogueIds.Select(CatalogueRow).OfType<Control>());
-            ReplaceCatalogue(SettingsLayout.Stack([.. notice]));
+            ShowCatalogueNotice("No models are available for download right now.");
             return;
         }
         installStatus.Clear();
@@ -647,6 +637,14 @@ internal sealed class LocalModelsControl : Panel
         }
     }
 
+
+    private void ShowCatalogueNotice(string message)
+    {
+        if (lifetime.IsCancellationRequested) return;
+        var rows = new List<Control> { VisoLoomPanel.CreateLabel(message) };
+        rows.AddRange(PrimaryCatalogueIds.Select(CatalogueRow).OfType<Control>());
+        ReplaceCatalogue(SettingsLayout.Stack([.. rows]));
+    }
 
     private void ReplaceCatalogue(Control content)
     {

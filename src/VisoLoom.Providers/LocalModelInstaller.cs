@@ -13,7 +13,11 @@ public sealed record ReviewedInstallPlan(string Id, long TotalBytes, long FreeBy
 // live movement instead of minutes of silence per completed file.
 public sealed record ReviewedModelProgress(string Name, int Index, int FileCount, long Bytes,
     long? BytesDone = null, long? PackageBytes = null, long? PackageBytesDone = null);
-public sealed record RegisteredInstallation(string Id, string Profile, string Destination, string Receipt, string Digest, long TotalBytes, int Files, string InstalledAt);
+public sealed record RegisteredInstallation(string Id, string Profile, string Destination, string Receipt, string Digest, long TotalBytes, int Files, string InstalledAt)
+{
+    // Keep host paths intact for inventory matching. Only the filesystem check needs Wine's drive mapping.
+    public bool FolderExists() => Directory.Exists(EngineRuntime.LocalPath(Destination));
+}
 public sealed record ReviewedInstallResult(string[] Installed, string Destination, string Digest);
 public sealed record ReviewedUninstall(string Removed, string Destination);
 
@@ -52,25 +56,15 @@ public sealed class LocalModelInstaller
         => RunBoundedAsync<ReviewedUninstall>("uninstall",
             ["--destination", EngineRuntime.HostPath(destination), "--state-directory", StateDirectory], ct);
 
-    // One background process, one JSON object per line: progress per completed
-    // file, the final record last. There is no overall timeout — a download
-    // takes as long as it takes — while cancellation stops the whole process
-    // tree and the engine cleans its own staging. The download token travels
-    // over standard input once and the stream closes behind it: argv, the
-    // environment and every file stay free of it, and the engine reads it
-    // only when an authenticated pin actually needs it (ADR 0032).
+    // The engine owns staging cleanup. Both launch paths pass a gated
+    // download token exactly once through standard input (ADR 0032).
     public async Task<ReviewedInstallResult> InstallAsync(string packageId, string destination, string? receipt = null,
         Action<ReviewedModelProgress>? onProgress = null, CancellationToken ct = default, string? bearerToken = null)
     {
         EngineRuntime.LocalPath(destination);
         var receiptPath = EngineRuntime.LocalPath(receipt ?? ReceiptPath(packageId));
         var runtime = await EngineRuntime.ResolveAsync(connection, "model_install.py", ct).ConfigureAwait(false);
-        // Inside Rhino under Wine the helper runs on the host, so the plain
-        // process path cannot start it; the streaming bridge carries the
-        // same protocol - token on standard input, one JSON object per
-        // output line, the engine's own staging stop marker - through a
-        // script and private files beside the engine state.
-        if (OperatingSystem.IsWindows() && runtime.Python.StartsWith('/'))
+        if (runtime.UsesWine)
             return await InstallThroughWineAsync(runtime, packageId, destination,
                 EngineRuntime.HostPath(receipt ?? ReceiptPath(packageId)), onProgress, ct, bearerToken).ConfigureAwait(false);
         var start = runtime.Start();
@@ -79,19 +73,6 @@ public sealed class LocalModelInstaller
                    "--destination", destination, "--receipt", receiptPath, "--state-directory", StateDirectory })
             start.ArgumentList.Add(item);
         using var process = Process.Start(start) ?? throw new IOException("Could not start the model installer.");
-        if (bearerToken is { Length: > 0 })
-        {
-            var writer = process.StandardInput;
-            await writer.WriteLineAsync(bearerToken.AsMemory(), ct).ConfigureAwait(false);
-            await writer.FlushAsync().ConfigureAwait(false);
-            writer.Close();
-        }
-        else
-        {
-            // No token saved: an authenticated package fails closed in the
-            // engine with its own message instead of reading anything here.
-            process.StandardInput.Close();
-        }
         var reported = new StringBuilder();
         void Collect(string line)
         {
@@ -102,6 +83,11 @@ public sealed class LocalModelInstaller
         ReviewedInstallResult? final = null;
         try
         {
+            using (var input = process.StandardInput)
+            {
+                if (!string.IsNullOrEmpty(bearerToken))
+                    await input.WriteLineAsync(bearerToken.AsMemory(), ct).ConfigureAwait(false);
+            }
             string? line;
             while ((line = await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
             {
@@ -128,7 +114,7 @@ public sealed class LocalModelInstaller
                 try
                 {
                     var staging = new DirectoryInfo(destination + ".partial");
-                    if (staging.Exists)
+                    if (File.Exists(Path.Combine(staging.FullName, ".visoloom-staging")))
                         File.WriteAllText(Path.Combine(staging.FullName, ".visoloom-stopped"), "stop");
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -174,6 +160,7 @@ public sealed class LocalModelInstaller
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var code)
                 && root.TryGetProperty("message", out var message)
+                && code.ValueKind == JsonValueKind.String && message.ValueKind == JsonValueKind.String
                 && code.GetString() is { Length: > 0 } error && message.GetString() is { } text)
                 return new ProviderException(error, text.Length > MaximumMessageBytes ? text[..MaximumMessageBytes] : text);
         }
@@ -181,29 +168,21 @@ public sealed class LocalModelInstaller
         return new ProviderException(fallbackCode, fallbackMessage);
     }
 
-    // The bridged download: the engine helper runs on the host with the same
-    // protocol as the native path - the download token once on standard
-    // input (here a private file beside the engine state), progress as one
-    // JSON object per output line, the final record last, failures reported
-    // on standard error with a non-zero exit. The engine's staging folder is
-    // named so a cancelled run leaves its stop marker and the engine deletes
-    // its own partial files.
     private async Task<ReviewedInstallResult> InstallThroughWineAsync(EngineRuntime runtime, string packageId, string destination,
         string receiptArgument, Action<ReviewedModelProgress>? onProgress, CancellationToken ct, string? bearerToken)
     {
         ReviewedInstallResult? final = null;
-        var run = await runtime.RunStreamAsync("install",
+        var run = await WineHelper.RunAsync(runtime, "install",
             new[] { "--progress", "--package", packageId, "--destination", EngineRuntime.HostPath(destination),
                 "--receipt", receiptArgument, "--state-directory", StateDirectory },
-            bearerToken,
+            MaximumReportedBytes, ct, bearerToken,
             line =>
             {
                 if (ProgressFromLine(line) is { } progress) { onProgress?.Invoke(progress); return; }
                 if (ResultFromLine(line) is { } done) { final = done; return; }
                 throw new IOException("The installer reported an unrecognized result. The run stopped before anything is kept.");
             },
-            EngineRuntime.HostPath(destination) + ".partial",
-            MaximumReportedBytes, ct).ConfigureAwait(false);
+            EngineRuntime.HostPath(destination) + ".partial").ConfigureAwait(false);
         if (run.ExitCode != 0)
             throw FailureFromReport(run.Error, "installerUnavailable",
                 "The model download stopped before finishing. Nothing was kept.");
@@ -213,11 +192,15 @@ public sealed class LocalModelInstaller
     private async Task<T> RunBoundedAsync<T>(string command, string[] arguments, CancellationToken ct)
     {
         var runtime = await EngineRuntime.ResolveAsync(connection, "model_install.py", ct).ConfigureAwait(false);
-        // The runtime owns the process bridging, the response bound and the
-        // private-output path under Wine; this side only parses the response.
         var run = await runtime.RunAsync(command, arguments, BoundedSeconds, MaximumReportedBytes, ct).ConfigureAwait(false);
-        if (run.Output.Length == 0)
-            throw new IOException("The helper produced no response.");
+        if (run.ExitCode != 0 || string.IsNullOrWhiteSpace(run.Output))
+            throw FailureFromReport(run.Error, "installerUnavailable", command switch
+            {
+                "plan" => "Could not check the download. Check the destination folder and try again.",
+                "uninstall" => "Could not remove the model. Check the installed files and try again.",
+                "installs" => "Could not read the installed models. Check the local engine setup.",
+                _ => "Could not read the model catalogue. Check the local engine setup."
+            });
         using var result = JsonDocument.Parse(run.Output);
         return result.RootElement.Deserialize<T>(WireJson.Options) ?? throw new IOException("Invalid installer response.");
     }

@@ -644,8 +644,12 @@ class NativeFamilyTests(unittest.TestCase):
                 # this profile's own model, recipe and bounded override.
                 with patch("sdcpp_backend.platform.system", return_value="Windows"), \
                      patch("sdcpp_backend.platform.machine", return_value="AMD64"), \
-                     patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"windows-x86_64": digest}):
+                     patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"windows-x86_64": digest}), \
+                     patch("sdcpp_backend.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as probe:
+                    # The fixture has a real digest but is not a Windows executable.
                     result = profile(runner=self.runner).check(package)
+                    probe.assert_called_once()
+                    self.assertEqual([str(self.runner), "--help"], probe.call_args.args[0])
                     self.assertTrue(result["available"])
                     self.assertEqual(profile.model_id, result["modelId"])
                     self.assertEqual(profile.identifier, result["backend"])

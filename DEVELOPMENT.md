@@ -184,7 +184,19 @@ Native custom display styles are enabled; the custom Rendered_LN_PN AO/edge styl
 
 **Reconnect** is offered after an ambiguous connection loss. It reuses the saved capture and its idempotency key; a changed request is rejected instead of silently creating another job. This recovery lasts for the current Rhino session. Reopening persisted history after restarting Rhino is deferred.
 
-Local history is stored outside `.3dm` in `LocalApplicationData/VisoLoom/history`, retaining the latest 20 captures. It includes source PNG, the exact prepared model-reference PNG and its hash, scene manifest, intent/plan and completed result/provenance. Preview alone remains in memory and writes none of these files. Exported PNGs are never cleanup targets. The full scene manifest stays in local history. OpenAI receives the smaller recorded prompt context and reference image only for a cloud render; names/descriptions are optional. These fields and the visible image can still be confidential. macOS directories/files use owner-only modes; Windows uses the user's profile ACL inheritance, pending deployment-level ACL validation.
+Local history is stored outside `.3dm` in `LocalApplicationData/VisoLoom/history`, retaining the latest 20 captures. It includes source PNG, the exact prepared model-reference PNG and its hash, scene manifest, intent/plan and completed result/provenance. By default, preview alone stays in memory. [Diagnostic image export](#rhino-and-wine-diagnostics) is a separate opt-in. Exported PNGs are never cleanup targets. The full scene manifest stays in local history. OpenAI receives the smaller recorded prompt context and reference image only for a cloud render; names/descriptions are optional. These fields and the visible image can still be confidential. macOS directories/files use owner-only modes; Windows uses the user's profile ACL inheritance, pending deployment-level ACL validation.
+
+## Rhino and Wine diagnostics
+
+Developers can run `VisoLoomSelfTest` in a model viewport or start Rhino with `VISOLOOM_SELFTEST=1` to run it once after the plug-in loads. The check captures the current view in memory, prepares the image, tests the comparison divider with synthetic pixels, inspects the local service and catalogue, and submits an unknown package to verify installer error handling. It leaves geometry, camera and the project's model choice unchanged. It does not submit a render or download weights.
+
+The command reports the path to `selftest.log` in the user's local application data under `VisoLoom/diagnostics`. Each run replaces that report. Set these environment variables before launching Rhino and unset them after testing.
+
+- `VISOLOOM_TRACE=1` records panel actions and failures. Automatic self-test also enables tracing. The log rotates at 256 KiB and keeps one previous file.
+- `VISOLOOM_DIAGNOSTIC_IMAGES=1` saves the latest capture and prepared input as `preview-captured.png` and `preview-prepared.png`. These can contain confidential work. Delete both after testing. Text tracing alone never enables them.
+- `VISOLOOM_SELFTEST_HTTPS=1` adds unauthenticated reachability checks for OpenAI and Black Forest Labs during self-test. A response only confirms connectivity.
+
+Wine launches the host Python helper through a temporary shell script. For a gated download, the helper proves it can read and write the private engine directory using a one-time random value, then receives the token on standard input over a single loopback connection. The token stays out of scripts, files and arguments. Host-side tests cover the handoff, error reporting and cancellation. Verify the Windows-to-Unix launch separately in Wine with a gated download and a cancellation.
 
 ## Verification and release gates
 

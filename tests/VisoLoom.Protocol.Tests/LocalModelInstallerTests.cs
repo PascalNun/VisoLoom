@@ -160,11 +160,98 @@ public sealed class LocalModelInstallerTests
             Assert.Equal(3, dev.FileCount);
             Assert.True(dev.RequiresToken);
             Assert.Empty(await installer.InstallsAsync());
+            var refusal = await Assert.ThrowsAsync<ProviderException>(() =>
+                installer.PlanAsync("no-such-package", Path.Combine(root, "unavailable")));
+            Assert.Equal("packageUnknown", refusal.Code);
+            Assert.Contains("catalogue", refusal.Message);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task WineHostReceivesTokenOnlyOnStdinAndStreamsBeyondOneRecordLimit()
+    {
+        if (OperatingSystem.IsWindows() || FindPython() is not { } python) return;
+        var directory = Directory.CreateTempSubdirectory("VisoLoom's host ");
+        try
+        {
+            string token = Guid.NewGuid().ToString("N");
+            string helper = Path.Combine(directory.FullName, "helper.py");
+            await File.WriteAllTextAsync(helper, """
+                import hashlib, os, pathlib, sys
+                token = sys.stdin.readline().rstrip()
+                assert token and sys.stdin.read() == ''
+                assert token not in str(sys.argv) and token not in str(os.environ)
+                for path in pathlib.Path(__file__).parent.glob('.helper-*'):
+                    assert token.encode() not in path.read_bytes()
+                print(hashlib.sha256(token.encode()).hexdigest(), flush=True)
+                for i in range(1000):
+                    print(i)
+                """);
+            var runtime = new EngineRuntime(python, helper, directory.FullName);
+            var lines = new List<string>();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var run = await WineHelper.RunAsync(runtime, "install", [], 1024, timeout.Token, token, lines.Add);
+            Assert.Equal("", run.Error);
+            Assert.Equal(0, run.ExitCode);
+            Assert.Equal(1001, lines.Count);
+            Assert.Equal(ContentDigest.Sha256(System.Text.Encoding.UTF8.GetBytes(token)), lines[0]);
+            Assert.Equal("999", lines[^1]);
+            Assert.Empty(directory.GetFiles(".helper-*"));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task WineHostPropagatesInstallerRefusalsAndRemovesTemporaryFiles()
+    {
+        if (OperatingSystem.IsWindows() || FindPython() is not { } python || FindEngineRoot() is not { } engine) return;
+        var directory = Directory.CreateTempSubdirectory("visoloom-host-");
+        try
+        {
+            var runtime = new EngineRuntime(python, Path.Combine(engine, "model_install.py"), directory.FullName);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var run = await WineHelper.RunAsync(runtime, "plan",
+                ["--package", "no-such-package", "--destination", directory.FullName], 4096, timeout.Token);
+            Assert.NotEqual(0, run.ExitCode);
+            Assert.Equal("packageUnknown", LocalModelInstaller.FailureFromReport(run.Error, "fallback", "").Code);
+            Assert.Empty(directory.GetFiles());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task WineCancellationSignalsTheHostAndWaitsForCleanup()
+    {
+        if (OperatingSystem.IsWindows() || FindPython() is not { } python) return;
+        var directory = Directory.CreateTempSubdirectory("visoloom-stop-");
+        try
+        {
+            string helper = Path.Combine(directory.FullName, "helper.py");
+            await File.WriteAllTextAsync(helper, """
+                import pathlib, sys, time
+                staging = pathlib.Path(sys.argv[2])
+                staging.mkdir()
+                (staging / '.visoloom-staging').touch()
+                print('started', flush=True)
+                for _ in range(100):
+                    if (staging / '.visoloom-stopped').exists():
+                        (staging / 'stopped').touch()
+                        break
+                    time.sleep(.05)
+                """);
+            string staging = Path.Combine(directory.FullName, "model.partial");
+            var runtime = new EngineRuntime(python, helper, directory.FullName);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => WineHelper.RunAsync(runtime, "install",
+                [staging], 4096, timeout.Token, onLine: _ => timeout.Cancel(), staging: staging));
+            Assert.True(File.Exists(Path.Combine(staging, "stopped")));
+            Assert.Empty(directory.GetFiles(".helper-*"));
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     private static string? FindPython()

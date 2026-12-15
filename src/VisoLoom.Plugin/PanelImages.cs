@@ -35,7 +35,6 @@ internal sealed class PanelImages : Panel
     private readonly Button inputButton = new() { Text = "Prepared input", Height = RenderControlStyle.FieldHeight, ToolTip = "Show the exact image prepared for the next render" };
     private readonly ToggleButton source = new() { Text = "Source", Height = RenderControlStyle.FieldHeight, ToolTip = "Show the Rhino image that belongs to the selected render" };
     private readonly ToggleButton result = new() { Text = "Result", Height = RenderControlStyle.FieldHeight, ToolTip = "Show the generated image" };
-    private readonly ImageView image = new() { Width = 1, Height = 140 };
     private readonly WrappingLabel caption = SettingsLayout.Secondary("");
     private readonly WrappingLabel note = VisoLoomPanel.CreateLabel("");
     private readonly WrappingLabel provenance = VisoLoomPanel.CreateLabel("");
@@ -43,7 +42,7 @@ internal sealed class PanelImages : Panel
     private readonly StackLayout imageFooter;
     private readonly Button open = new() { Text = "Open…", Width = 45, ToolTip = "Inspect the full-resolution image" };
     private readonly ToggleButton compare = new() { Text = "Compare", Height = RenderControlStyle.FieldHeight, ToolTip = "Compare with the original Rhino capture" };
-    private readonly Drawable wipe = new() { Width = 1, Height = 140, BackgroundColor = SystemColors.ControlBackground, Visible = false };
+    private readonly Drawable image = new() { Width = 1, Height = 140, BackgroundColor = SystemColors.ControlBackground, Visible = false };
     private readonly Slider divider = new() { MinValue = 0, MaxValue = 100, Value = 50, Width = 1, Visible = false,
         ToolTip = "Move the divider between source and result" };
     private readonly Button save = new() { Text = "Save PNG…", Height = RenderControlStyle.FieldHeight };
@@ -101,11 +100,7 @@ internal sealed class PanelImages : Panel
         frameSurface = new Panel
         {
             Padding = 1, BackgroundColor = SettingsLayout.DividerColor,
-            Content = new StackLayout
-            {
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Items = { image, wipe }
-            }
+            Content = image
         };
         frameSurface.Load += (_, _) => RenderControlStyle.RoundSurface(frameSurface);
         layout.AddRow(frameSurface);
@@ -146,8 +141,8 @@ internal sealed class PanelImages : Panel
         source.Click += (_, _) => ShowSource();
         result.Click += (_, _) => ShowResult();
         compare.Click += (_, _) => SetMode(mode == ImageMode.Compare ? ImageMode.Result : ImageMode.Compare);
-        divider.ValueChanged += (_, _) => wipe.Invalidate();
-        wipe.Paint += (_, e) => PaintComparison(e.Graphics);
+        divider.ValueChanged += (_, _) => image.Invalidate();
+        image.Paint += (_, e) => PaintPreview(e.Graphics);
         save.Click += (_, _) => Save();
     }
 
@@ -530,12 +525,8 @@ internal sealed class PanelImages : Panel
             : "";
         if (summary is "Saved automatically." or "Saved to your chosen folder.") summary = "";
         SetNote(summary, path);
-        image.Image = null;
         bitmap?.Dispose();
         bitmap = null;
-        fitted?.Dispose();
-        fitted = null;
-        fittedFrom = null;
         comparisonSource?.Dispose();
         comparisonSource = null;
         savedComparison = null;
@@ -644,13 +635,8 @@ internal sealed class PanelImages : Panel
         result.Enabled = thumbnailIds.Length > 0;
         canCompare = compare.Enabled = paired;
         compare.ToolTip = paired ? "Compare with the original Rhino capture" : "Source image unavailable for this saved render";
-        wipe.Visible = divider.Visible = dividerRow.Visible = comparing;
-        Bitmap? shown = !reviewing && mode == ImageMode.Source ? comparisonSource : bitmap;
-        Bitmap? fitted = Fit(shown);
-        if (image.Image != fitted)
-            image.Image = fitted;
-        image.Visible = !comparing && fitted is not null;
-        frameSurface.Visible = comparing || image.Visible;
+        divider.Visible = dividerRow.Visible = comparing;
+        frameSurface.Visible = image.Visible = bitmap is not null;
         canOpen = bitmap is not null;
         UpdateToolbar();
         save.Visible = !reviewing && (SelectedRender is not null || SelectedFileRow is not null && bitmap is not null);
@@ -679,18 +665,21 @@ internal sealed class PanelImages : Panel
             string saved = row.Temporary ? "" : " · Saved";
             caption.Text = $"{kind} · {row.ViewName} · {FormatSize(row.Frame)}{saved}{availability}";
         }
-        if (comparing)
-            wipe.Invalidate();
+        image.Invalidate();
     }
 
-    private void PaintComparison(Graphics graphics)
+    // Use the same explicit destination for all modes. Wine can draw an
+    // ImageView at 1:1, and resizing axes independently distorts tall views.
+    private void PaintPreview(Graphics graphics)
     {
-        if (bitmap is not { } output || comparisonSource is not { } reference)
+        if (disposed || bitmap is not { } output || image.Width <= 0 || image.Height <= 0)
             return;
-        float scale = Math.Min((float)wipe.Width / output.Width, (float)wipe.Height / output.Height);
-        float width = output.Width * scale, height = output.Height * scale;
-        var frame = new RectangleF((wipe.Width - width) / 2, (wipe.Height - height) / 2, width, height);
-        ImageInspectionWindow.DrawWipe(graphics, reference, output, frame, frame.Left + frame.Width * divider.Value / 100f);
+        var bounds = ImageInspection.FitInside(new(output.Width, output.Height), image.Width, image.Height);
+        var frame = new RectangleF((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
+        if (mode == ImageMode.Compare && comparisonSource is { } reference)
+            ImageInspectionWindow.DrawWipe(graphics, reference, output, frame, frame.Left + frame.Width * divider.Value / 100f);
+        else
+            graphics.DrawImage(mode == ImageMode.Source ? comparisonSource ?? output : output, frame);
     }
 
     // A project row's pixels live on disk alone: read on demand, bounded, and
@@ -718,38 +707,10 @@ internal sealed class PanelImages : Panel
     {
         if (bitmap is not { Width: > 0, Height: > 0 } || Size.Width < 30) return;
         int innerWidth = Math.Min(Size.Width, frameSurface.Width);
-        // Auto width, height follows the aspect: the preview fills the
-        // panel's width. The fitted bitmap is built at exactly this size -
-        // hosts whose ImageView stretches and hosts that draw 1:1 (observed
-        // under Wine) both show the whole image.
         int width = Math.Max(30, innerWidth - 2);
-        int height = (int)Math.Clamp((double)width * bitmap.Height / bitmap.Width, 65, 380);
-        if (image.Width != width) image.Width = width;
+        int height = (int)Math.Clamp(Math.Round((double)width * bitmap.Height / bitmap.Width), 65, 380);
         if (image.Height != height) image.Height = height;
-        if (wipe.Height != height) wipe.Height = height;
-        UpdateImageMode();
-    }
-
-    private Bitmap? fitted;
-    private Bitmap? fittedFrom;
-
-    // The shown image scaled to the control's exact size, rebuilt whenever
-    // the source or the size changes. The previous copy leaves the control
-    // before it is disposed.
-    private Bitmap? Fit(Bitmap? source)
-    {
-        if (source is null) return null;
-        int width = Math.Max(1, image.Width), height = Math.Max(1, image.Height);
-        if (fittedFrom == source && fitted is { } current && current.Width == width && current.Height == height)
-            return current;
-        var scaled = new Bitmap(source, width, height, ImageInterpolation.High);
-        fittedFrom = source;
-        var previous = fitted;
-        fitted = scaled;
-        if (previous is not null && image.Image == previous)
-            image.Image = scaled;
-        previous?.Dispose();
-        return scaled;
+        image.Invalidate();
     }
 
     private void SetNote(string message, string? path = null)
@@ -848,7 +809,6 @@ internal sealed class PanelImages : Panel
         {
             disposed = true;
             imageMenu.Dispose();
-            image.Image = null;
             bitmap?.Dispose();
             comparisonSource?.Dispose();
             foreach (var tile in tiles) tile.Image = null;

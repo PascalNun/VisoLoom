@@ -413,7 +413,7 @@ public static class PanelCheck
             Field<int>(images, "firstTile") + visibleTiles == restored.Count;
         bool restoredPairAvailable = savedPair && source.Enabled && compare.Enabled;
         typeof(PanelImages).GetMethod("ShowSource", Private)!.Invoke(images, null);
-        bool sourceSwitches = source.Checked == true && Field<ImageView>(images, "image").Image is not null;
+        bool sourceSwitches = source.Checked == true && Field<Drawable>(images, "image").Visible && Field<Bitmap>(images, "comparisonSource") is not null;
         typeof(PanelImages).GetMethod("BuildImageActions", Private)!.Invoke(images, null);
         var actions = Field<ContextMenu>(images, "imageMenu").Items.OfType<ButtonMenuItem>().Select(item => item.Text).ToArray();
         bool fileActionsTogether = actions.Contains("Open render folder") && actions.Contains("Manage renders…") &&
@@ -521,7 +521,7 @@ public static class PanelCheck
             guidanceExpanded = Field<Expander>(panel, "guidance").Expanded,
             verticalFields = Field<List<StackLayout>>(panel, "fields").All(field => field.Orientation == Orientation.Vertical),
             horizontalOverflow = Math.Max(0, scroll.ScrollSize.Width - scroll.VisibleRect.Width),
-            imageHeight = Field<ImageView>(images, "image").Height, isInput = images.IsShowingInput,
+            imageHeight = Field<Drawable>(images, "image").Height, isInput = images.IsShowingInput,
             choices = images.ChoiceCount, previewSubmitted = session.PreviewSubmitted,
             thumbnailCount = thumbnails.Visible ? tiles.Count(tile => tile.Visible && tile.Image is not null) : 0,
             selectedThumbnail = tiles.FindIndex(tile => tile.Checked),

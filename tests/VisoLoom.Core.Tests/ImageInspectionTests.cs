@@ -5,6 +5,18 @@ namespace VisoLoom.Core.Tests;
 
 public sealed class ImageInspectionTests
 {
+    [Theory]
+    [InlineData(600, 1200, 400, 380, 190, 380)]
+    [InlineData(1600, 100, 400, 65, 400, 25)]
+    [InlineData(320, 240, 400, 300, 400, 300)]
+    public void PanelPreviewCentresTheWholeFrameAtBothHeightLimits(
+        int w, int h, int width, int height, int expectedWidth, int expectedHeight)
+    {
+        var frame = ImageInspection.FitInside(new(w, h), width, height);
+        Assert.Equal(((width - expectedWidth) / 2d, (height - expectedHeight) / 2d,
+            (double)expectedWidth, (double)expectedHeight), frame);
+    }
+
     [Fact]
     public void FitPreservesAspectAndKeepsCompleteImageVisible()
     {

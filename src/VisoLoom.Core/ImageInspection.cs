@@ -12,7 +12,19 @@ public sealed class ImageInspection
     private double width = 1, height = 1, x, y;
     public double ZoomPercent => 100 * Scale * DisplayScale;
     public (double X, double Y, double Width, double Height) Bounds => (x, y, Image.Width * Scale, Image.Height * Scale);
-    private double FitScale => Math.Min(1 / DisplayScale, Math.Min(width / Image.Width, height / Image.Height));
+    private double FitScale => Math.Min(1 / DisplayScale, ContainScale(Image, width, height));
+
+    private static double ContainScale(PixelSize image, double width, double height) =>
+        Math.Min(width / image.Width, height / image.Height);
+
+    public static (double X, double Y, double Width, double Height) FitInside(PixelSize image, int width, int height)
+    {
+        if (image.Width <= 0 || image.Height <= 0 || width <= 0 || height <= 0)
+            throw new ArgumentException("The image and preview area must have positive dimensions.");
+        double scale = ContainScale(image, width, height);
+        double w = image.Width * scale, h = image.Height * scale;
+        return ((width - w) / 2, (height - h) / 2, w, h);
+    }
 
     public ImageInspection(PixelSize image)
     {

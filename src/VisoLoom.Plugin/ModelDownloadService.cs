@@ -92,7 +92,7 @@ internal sealed class ModelDownloadService
         try
         {
             var result = await installer.InstallAsync(package.Id, destination, installer.ReceiptPath(package.Id),
-                progress => UpdateProgress(progress), token, ConnectionSettings.HuggingFaceToken).ConfigureAwait(false);
+                progress => UpdateProgress(progress), token, package.RequiresToken ? ConnectionSettings.HuggingFaceToken : null).ConfigureAwait(false);
             await library.AddAsync(result.Destination, CancellationToken.None).ConfigureAwait(false);
             verified = true;
             message = "Downloaded and verified. Check the local engine to make the model available in Render.";
