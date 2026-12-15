@@ -1,5 +1,7 @@
 # Developing VisoLoom
 
+For developers building and testing the Rhino 8 plug-in. Start with the [requirements](#requirements). On macOS, use the [launcher](#quick-test-on-your-mac). On Windows, [load the Release build](#load-and-exercise-the-plug-in). Once the panel opens, follow [Your first render](docs/first-render.md).
+
 ## Repository layout
 
 | Folder | What lives here |
@@ -19,9 +21,11 @@ To change a workflow, start with the panel and capture coordinator. To change fr
 
 ## Completed images and comparison
 
-The panel shows the prepared input or a selected recent image in one preview area. **Open…** inspects the full-resolution image and **Save PNG…** exports the selected result. **Compare…** opens a viewer with a source/result toggle and a movable **Wipe** divider. Both images share zoom and position, and 100% uses the display scale. The panel retains up to three recent thumbnails per document session, within a 128 MiB image-pair budget for older entries. A list replaces the strip in a very narrow dock. Automatic PNG copies remain available on disk after the session closes.
+The panel and **Open…** viewer share **Source**, **Result** and **Compare**. The divider moves across the original capture and the result at a common scale. **Prepared input** shows the image prepared for the next submission. It can differ from the original capture in size and padding.
 
-Every completed PNG is copied to the local VisoLoom `renders` folder before publishing the result to the panel. An explicitly selected additional folder receives a PNG for future jobs; its setting is frozen at job start. This is separate from bounded scene/prompt history. The private archive keeps the verified original capture and comparison framing under the result ID. Rolling history eviction preserves the output and its source first, and retains incomplete or unreadable records. A saved result with a verified pair can be compared after reopening the Rhino document. A write failure is reported without discarding the returned result or rerunning generation. Open the automatic folder from **Settings → Image saving**. Disk cleanup and a history/gallery UI remain future work.
+For a writable saved document the default folder is `<model name> Renders` beside the model. **Settings… → Image saving → Options…** changes the project destination. Each completed bundle contains the result, original source and comparison record. Save the Rhino file to persist its links. **Save PNG…** exports a separate copy.
+
+For unsaved or read-only models and failed project writes, check the 30-day temporary storage path. Test **Keep temporary renders…** after saving a writable document. Reopen the model with the render folder, then repeat with a missing source. The viewer must never substitute a fresh viewport capture for a missing original. See [project render files and links](docs/adr/0034-project-render-index.md).
 
 The isolated native fixture can run without restarting or replacing the loaded plug-in. It links the current sources into a uniquely named net7 test assembly, using the original Rhino 8.0 SDK and its Eto reference. It opens authored images and records UI checks and document/view state. This is not registered-panel or Windows-native acceptance.
 
@@ -32,7 +36,7 @@ dotnet build tests/native/ImageInspectionCheck.csproj --configuration Release \
   --output artifacts/native-inspection
 ```
 
-Write `artifacts/native-inspection/assembly.json` with `{"path":"/absolute/path/to/the/generated.dll"}` using a JSON serializer (Windows backslashes must be escaped). Then run [check-image-inspection.py](tests/native/check-image-inspection.py) in Rhino. Click **100%**, **Show source**, **+** and **Show result**. With focus on the image, press **T**. Enable **Wipe**, move the divider, then click **Fit** and **Close**. The script reports a private temporary `report.json`. All viewer checks and `documentUnchanged` must pass. Use a new assembly name after changing linked code in the same Rhino session, because .NET cannot replace a loaded assembly. The fixture uses authored images and keeps its report on this computer. CI compiles the fixture on Mac and Windows for manual execution.
+Write `artifacts/native-inspection/assembly.json` with `{"path":"/absolute/path/to/the/generated.dll"}` using a JSON serializer (Windows backslashes must be escaped). Then run [check-image-inspection.py](tests/native/check-image-inspection.py) in Rhino. Click **100%**, **Source**, **+** and **Result**. With focus on the image, press **T**. Enable **Compare**, move the divider, then click **Fit** and **Close**. The script reports a private temporary `report.json`. All viewer checks and `documentUnchanged` must pass. Use a new assembly name after changing linked code in the same Rhino session, because .NET cannot replace a loaded assembly. The fixture uses authored images and keeps its report on this computer. CI compiles the fixture on Mac and Windows for manual execution.
 
 Use `"check":"sizes"` to run capture/export regressions without opening a dialog. It exercises typed custom width/height, invalid input and recovery, local preview, 2× and 4× bounds, authored landmark round trips, comparison alignment and a saved 5000 × 3661 export. It makes no provider requests or original-document edits. Separately test actual keyboard editing in the panel fixture: type a width slowly, pause across timer ticks, then press Enter or Tab. The typed dimension must remain intact and its companion must update on commit.
 
@@ -66,10 +70,20 @@ The [local model check](examples/LocalModelCheck/README.md) tests one reference-
 
 ## Quick test on your Mac
 
+Install the [required SDK](#requirements) and Rhino 8 in Applications. To build and install just the development plug-in and its companion service, run this from the repository root.
+
+```sh
+./"Test VisoLoom.command" --install
+```
+
+Open Rhino or restart it if the plug-in was already loaded. Run `VisoLoom`. For a cloud render, follow [Your first render](docs/first-render.md). For local generation, [prepare the engine and model files](engine/README.md) separately.
+
+### Check the capture without a model
+
 Double-click **Test VisoLoom.command** in this checkout. It builds the current code, installs a local development copy for Rhino 8, starts the authenticated reference service and opens Rhino. The plug-in connects automatically through a local handoff restricted to your OS user. No token is copied, displayed or saved in a file.
 
 1. If Rhino was already open, save your work and restart it to load the new build. Rhino cannot replace a loaded .NET plug-in in the same session.
-2. Run `VisoLoom` and wait for the automatic local connection, then select **This computer · capture test** in Model. This check sends no scene; the launcher hands the session token to the plug-in automatically.
+2. Run `VisoLoom` and wait for the automatic local connection, then choose **Diagnostics → Capture test** in **Model**. This check sends no scene; the launcher hands the session token to the plug-in automatically.
 3. Choose a supported model view and click **Preview view**. Review the locally prepared image; **Open…** opens a larger view. Then click **Test capture**. Source and result should match. Try **Save PNG…**.
 4. Keep the launcher window open while testing. Press **Control-C** there when finished. It stops only its own local service and closes the automatic handoff.
 
@@ -77,7 +91,9 @@ After a code change, stop the service and run the launcher again, then restart R
 
 The launcher uses the existing isolated development SDK when available, then the SDK on your path. `VISOLOOM_DOTNET` can select a different `dotnet` executable deliberately. It never downloads tools or changes Rhino's application/runtime. If another service occupies the port, it stops with a message instead of replacing that process.
 
-For an installed local model, run `./"Test VisoLoom.command" --install`, then open Rhino normally. Choose an installed local model in the Render panel. VisoLoom starts the engine automatically. Restoring a document’s local choice starts the engine when the panel opens. Use the engine check in **Settings → Local models** for setup and troubleshooting. The development install includes the small loopback service. It uses the prepared local runtime and model configuration, checks the installed files, and exits when Rhino closes. No image is sent during startup. On Windows, use the existing separately launched local service until a Windows companion package is available.
+### Start a prepared local model
+
+After installing with `--install`, choose an installed local model in the Render panel. VisoLoom starts the engine automatically. Restoring a document’s local choice starts the engine when the panel opens. Use the engine check in **Settings → Local models** for setup and troubleshooting. The development install includes the small loopback service. It uses the prepared local runtime and model configuration, checks the installed files, and exits when Rhino closes. No image is sent during startup. On Windows, use the existing separately launched local service until a Windows companion package is available.
 
 The local development copy lives in `~/Library/Application Support/McNeel/Rhinoceros/8.0/MacPlugIns/VisoLoom-dev/VisoLoom.rhp/`, following [McNeel's Mac plug-in discovery layout](https://developer.rhino3d.com/guides/rhinocommon/plugin-installers-mac/). The launcher refreshes the plug-in files and its companion host there; an existing folder without its development marker is left alone. To remove this development installation, quit Rhino and remove only the `VisoLoom-dev` folder. This is a local development setup, not a public installer or Yak package.
 
@@ -91,31 +107,19 @@ For automated checks without installing or opening Rhino:
 
 For service-startup checks without opening Rhino, `--headless` builds and installs the development copy, verifies authenticated readiness and waits until stopped. Native panel/capture acceptance is a separate step; a ready local service does not prove it.
 
-Use `./"Test VisoLoom.command" --install` to build and install the plug-in while leaving the current local service running. Relaunch Rhino if it already loaded an earlier build.
-
 ## First OpenAI render
 
-Save your Rhino work, stop the old launcher with Control-C, run **Test VisoLoom.command** again and restart Rhino to load the new assembly. The launcher does not replace an already running service or a loaded plug-in.
+Follow [Your first render](docs/first-render.md) with **OpenAI** and a non-confidential model. Select the exact image model from the connection’s supported list. Check the prepared image and **Scene guidance → View full prompt…** before submitting. Test with names excluded first. The OpenAI setting for scene names and descriptions applies only to that provider.
 
-1. Open **VisoLoom → Settings…**, or the **VisoLoom** page in Rhino Options/Preferences.
-2. Under **Cloud providers**, click **Connect…** beside OpenAI, enter your API key in the password field and click **Connect**. Do not paste the key into chat or project files. Connecting is the consent to render ([ADR 0031](docs/adr/0031-consent-on-connect.md)). The optional Include scene names and descriptions tick is off by default.
-3. The key is kept in this computer's credential store. The check lists your account’s image models and sends no capture. **Disconnect and forget key** removes the stored entry; forgetting the key after use is the session-only path.
-4. Choose **OpenAI · cloud** in the panel's **Model** menu, then a preset such as **Photorealistic** or **Competition Sketch**. Use **Prompt · optional** for additional instructions. Changing these selections sends nothing.
-5. Use a non-confidential, simple architectural fixture in a supported display mode, inspect the dimensions/destination, then click **Preview view**. Review the image and the prepared prompt under **Scene guidance** before clicking **Render view**. API image generation is separately billed. Compare the result with the captured geometry and save it.
+A cloud preview prepares the reference image and instructions locally. Rendering uses the reviewed input. Changing the view, scene, model, size or instructions invalidates it. A previous submission also requires a fresh preview. See [preview before submission](docs/adr/0015-preview-before-submission.md).
 
-One request sends one PNG plus the composed preset/prompt and bounded camera, frame, units, clipping and material context. The full `.3dm`, object geometry, GUIDs, texture files and local paths are not sent. Optional names can still identify a project; text typed into the prompt and visible lettering in the image are also disclosed. **View full prompt…** shows the frozen request text before submission. Preview is local, needs no key/service and writes no history. Render uses the reviewed PNG and prompt without recapturing. View, scene, size or intent changes require **Update preview**; another render also requires a refreshed preview. Inspecting a preview creates no billable request. See [ADR 0015](docs/adr/0015-preview-before-submission.md).
-
-The first model is pinned to `gpt-image-2.5-sunburst-2026-09-08`, one output at medium quality. Unsupported sizes fail preflight. When required, the image codec fits the complete frame into a supported canvas, then removes only recorded surrounding padding and restores the requested size. The model canvas size appears in the panel; its tooltip explains padding, resizing and experimental resolutions. Both the native result and normalized PNG remain in private local history with hashes and processing provenance.
-
-Use **View → Browse named views…** to recognise a saved composition by its local thumbnail. **Choose view** selects it in VisoLoom; **Show named view in Rhino** explicitly restores its camera. The thumbnail is a navigation aid, not the final upload. Review the exact image with Preview view. Saved view editing stays in Rhino's Named Views panel. Custom width/height controls appear under Output size only when Custom is selected.
+For odd output dimensions, compare the recorded content rectangle with the exported image. Where padding is necessary, only that padding should be removed. Check for uniform scale and all four corners.
 
 **Stop waiting** ends local waiting; OpenAI may still finish and charge the request. There is no automatic retry or cloud reconnect that would submit another image. If completion is unconfirmed, check the account before deliberately trying again.
 
-Connecting saves the key to macOS Keychain or Windows Credential Manager; there is no plaintext fallback, and a store failure stops the connection with an error instead. **Disconnect and forget key** removes the saved entry; a removal failure is reported and the entry can be removed through the OS credential manager. Nonsecret preferences live in Rhino's user settings, never the model file.
+Connecting saves the key to macOS Keychain or Windows Credential Manager; there is no plaintext fallback, and a store failure stops the connection with an error instead. **Disconnect and forget key** removes the saved entry; a removal failure is reported and the entry can be removed through the OS credential manager. Connection preferences live in Rhino’s user settings. The document can remember the selected model and render links.
 
-**Current evidence:** 80 automated tests pass locally; OpenAI tests use simulated responses, with no paid requests. Screenshots confirm the Mac Settings flow, model discovery and remembered key. The first odd-size render exposed `ImageAttributes.SetWrapMode`, which Rhino's Mac drawing library does not implement. An isolated probe reproduced that missing method before submission; the corrected processor compiles directly against the installed Mac library. A real edit and its PNG export were completed afterwards. Matching local provenance confirms a 2358 × 1810 capture, a 2368 × 1824 native OpenAI output, removal of only 5-pixel side and 7-pixel top/bottom padding, scale 1, and a 2358 × 1810 export identical to the saved result. This validates the Mac padding path; resampling and Windows credential persistence remain acceptance checks. Codec failures now distinguish preparation before upload from normalization after a potentially billed result.
-
-OpenAI now documents account-based [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart), but its current plan-usage route explicitly [excludes image generation](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). It cannot replace the API key for this render adapter yet. Reassess supported login if image editing becomes eligible; do not reuse consumer browser sessions.
+A Mac test with a 2358 × 1810 capture and 2368 × 1824 model canvas removed five pixels per side and seven at the top and bottom. The export matched the saved 2358 × 1810 result at scale 1. Check resampling and Windows credential persistence separately.
 
 ## Test action in the desktop app
 
@@ -135,7 +139,14 @@ For an optional **Check VisoLoom** action that builds and runs automated checks 
 - **Rhino 8**, using its default .NET runtime, for host testing. RhinoCommon **8.0.23304.9001**, the earliest stable Rhino 8 SDK, is the pinned build reference. Windows' optional legacy .NET Framework mode is outside this build. An SDK compile is not evidence of graphics/capture compatibility.
 - Mac Apple Silicon is the primary development target; Windows CI builds and runs the independent tests as well.
 
-This workstation has Rhino 8.16, with native capture, automatic connection and PNG saving confirmed in use. It has not been updated or modified by this task. An isolated development toolchain with SDK 10.0.201 and runtime 8.0.31 was installed under `~/.local/share/visoloom-dev/dotnet`; invoke its `dotnet` when the system installation lacks .NET 8. It does not change Rhino's runtime.
+If you need a working copy, clone the repository first.
+
+```sh
+git clone https://github.com/PascalNun/VisoLoom.git
+cd VisoLoom
+```
+
+Run these commands from the repository root on either platform.
 
 ```sh
 dotnet restore VisoLoom.sln --locked-mode
@@ -143,11 +154,11 @@ dotnet build VisoLoom.sln --configuration Release --no-restore
 dotnet test VisoLoom.sln --configuration Release --no-build
 ```
 
-On this workstation substitute `~/.local/share/visoloom-dev/dotnet/dotnet` for `dotnet`. NuGet sources, package versions, transitive hashes, compiler settings and workflow action commits are pinned. Review the SDK/runtime servicing baseline before distribution, especially the .NET 8 support horizon. Do not copy host assemblies or a standalone drawing runtime into the plug-in folder.
+Keep the pinned NuGet sources, package versions and lock files in sync. Do not copy host assemblies or a standalone drawing runtime into the plug-in folder.
 
 ## Start the reference server
 
-The development service listens only on `http://127.0.0.1:5179`. It requires a fresh, random session token. It does not run an image model. It rejects browser Origin requests, unexpected Host headers and unauthenticated requests. Logging deliberately excludes credentials, payloads and filesystem paths.
+The default development service listens on `http://127.0.0.1:5179`. It requires a fresh, random session token. Without an engine configuration it returns the capture unchanged. See [local engine setup](engine/README.md#connect-the-local-service-and-rhino) for model generation. It rejects browser Origin requests, unexpected Host headers and unauthenticated requests. Logging deliberately excludes credentials, payloads and filesystem paths.
 
 In a local macOS terminal:
 
@@ -168,21 +179,23 @@ $env:VISOLOOM_REFERENCE_AUTOCONNECT = "1"
 dotnet run --project server/VisoLoom.ReferenceServer --configuration Release --no-build
 ```
 
-The token lives in process memory and the parent terminal environment, not a config file, clipboard, Scene Package or `.3dm`. Automatic development connections use a bounded named-pipe handoff with same-OS-user checks at both ends; HTTP authentication remains mandatory. See [ADR 0011](docs/adr/0011-automatic-local-development-connection.md). The temporary local token is never persisted. OpenAI has a separate optional OS credential store; see the setup below. The default server store is `Environment.SpecialFolder.LocalApplicationData/VisoLoom/reference-server`; `VISOLOOM_REFERENCE_STORAGE` can specify a deliberate absolute development directory. One process holds an exclusive storage lock. The server keeps jobs for 24 hours and expired-ID tombstones for another 24 hours. Do not expose this service as an office inference server.
+The token lives in process memory and the parent terminal environment, not a config file, clipboard, Scene Package or `.3dm`. Automatic development connections use a bounded named-pipe handoff with same-OS-user checks at both ends; HTTP authentication remains mandatory. See [ADR 0011](docs/adr/0011-automatic-local-development-connection.md). The temporary local token is never persisted. Cloud keys use the operating system’s credential store. The default server store is `Environment.SpecialFolder.LocalApplicationData/VisoLoom/reference-server`; `VISOLOOM_REFERENCE_STORAGE` can specify a deliberate absolute development directory. One process holds an exclusive storage lock. The server keeps jobs for 24 hours and expired-ID tombstones for another 24 hours. For a studio workstation, use the [separate HTTPS configuration](docs/architecture/your-server.md).
 
 ## Load and exercise the plug-in
 
 On Mac, use the launcher above to create the required `.rhp` folder and restart Rhino. On Windows, build Release and load `src/VisoLoom.Plugin/bin/Release/net7.0/VisoLoom.rhp` using Rhino's PlugInManager install/load UI. Keep the adjacent `VisoLoom.Core.dll`, `VisoLoom.Protocol.dll`, `VisoLoom.Providers.dll`, dependency manifest and runtime configuration with it. The folder must not contain RhinoCommon, Eto, Rhino.UI or System.Drawing.Common assemblies. No public installer or Yak package has been released.
 
-Run `VisoLoom` to open the native panel. Choose a saved **Named view** and click **Show named view in Rhino**, or use the active/open model viewport. Use its intended native display style, wait for the automatic local connection, select a resolution, **Preview view**, inspect it, then **Test capture**. Source and result should show the same image, with a successful hash check. **Save PNG…** exports it using the ordinary save dialog. `VisoLoomRender` submits the current preview with the document session's panel settings; it asks for a fresh preview if none is current.
+Run `VisoLoom` to open the native panel. For generation, follow [Your first render](docs/first-render.md). Cloud providers do not require a separate local service.
 
-Capture supports viewport, 2×, 4× and custom sizes within 16,777,216 pixels. Custom width and height stay linked and round to the nearest whole-pixel pair with the view's exact proportions. For example, a 2358 × 1810 view can capture at 1179 × 905 or 2358 × 1810; entering 1920 as its width resolves visibly to 2358. No cropping or stretching occurs.
+For a round trip without a model, [start the reference server](#start-the-reference-server), then select **Model → Diagnostics → Capture test**. Use **Current view** and **Viewport**. Click **Preview view**, inspect it, then click **Test capture**. Source and result should match. Check **Save PNG…**. The `VisoLoomRender` command submits a current preview or requests a fresh one.
 
-Named Views remain Rhino's saved compositions. Selection sends nothing and changes nothing. **Show named view in Rhino** explicitly restores the selected view into the active model viewport. Capture uses that visible viewport's current frame/aspect, display style and clipping, rather than an independent offscreen saved render size. Moving the camera, resizing its viewport or replacing/renaming/deleting the saved view requires showing it again or choosing Active viewport. Display-style changes are allowed. A pinned open viewport can also be captured without activating it.
+**Viewport**, **2×**, **4×** and **Custom** set the export size. Captures are limited to 16,777,216 pixels and exports to 67,108,864 pixels. Model limits can reduce the generation size further. With **Lock** on, the typed dimension stays fixed and the other rounds to a whole pixel. With **Lock** off, a different aspect ratio selects a centered frame inside the viewport. Check against [ADR 0030](docs/adr/0030-safe-frame-framing.md).
+
+Named Views remain Rhino's saved compositions. Selection sends nothing and changes nothing. **Show in Rhino** explicitly restores the selected view into the active model viewport. Capture uses that visible viewport's current frame/aspect, display style and clipping, rather than an independent offscreen saved render size. Moving the camera, resizing its viewport or replacing/renaming/deleting the saved view requires showing it again or choosing **Current view**. Display-style changes are allowed. A pinned open viewport can also be captured without activating it.
 
 Native custom display styles are enabled; the custom Rendered_LN_PN AO/edge style has authored-fixture evidence on this Mac. Two-point perspective capture is enabled after a native current-view framing check. Page/detail views, Raytraced and other live render engines remain unsupported. Wider texture, transparency and lighting checks are still required. The panel shows capture/export size, model canvas and any resized model content before Render; unsupported plans disable the action.
 
-**Reconnect** is offered after an ambiguous connection loss. It reuses the saved capture and its idempotency key; a changed request is rejected instead of silently creating another job. This recovery lasts for the current Rhino session. Reopening persisted history after restarting Rhino is deferred.
+For a capture test, **Reconnect** is offered after an ambiguous connection loss. It reuses the saved capture and its idempotency key; a changed request is rejected instead of silently creating another job. This recovery lasts for the current Rhino session. Saved image comparisons can be reopened independently of job recovery.
 
 Local history is stored outside `.3dm` in `LocalApplicationData/VisoLoom/history`, retaining the latest 20 captures. It includes source PNG, the exact prepared model-reference PNG and its hash, scene manifest, intent/plan and completed result/provenance. By default, preview alone stays in memory. [Diagnostic image export](#rhino-and-wine-diagnostics) is a separate opt-in. Exported PNGs are never cleanup targets. The full scene manifest stays in local history. OpenAI receives the smaller recorded prompt context and reference image only for a cloud render; names/descriptions are optional. These fields and the visible image can still be confidential. macOS directories/files use owner-only modes; Windows uses the user's profile ACL inheritance, pending deployment-level ACL validation.
 

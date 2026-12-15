@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="386" viewBox="0 0 1000 386" role="img" aria-labelledby="title description">
+  <title id="title">Pavilion study · front elevation and plan</title>
+  <desc id="description">Two dark posts beneath a concrete roof. An offset timber wall leaves the left bay open. Dimensions in millimetres, measured to post centres.</desc>
+  <defs>
+    <pattern id="timber" width="9" height="20" patternUnits="userSpaceOnUse">
+      <rect width="9" height="20" fill="#e2bb90"/>
+      <path d="M.5 0V20" stroke="#c69970" stroke-width=".8"/>
+    </pattern>
+    <style>
+      text { font-family: system-ui, sans-serif; font-size: 15px; fill: #405358 }
+      .heading { font-size: 18px; font-weight: 600; fill: #172f34 }
+      .slab { fill: #d3dad9; stroke: #425458 }
+      .post { fill: #203337 }
+      .wall { fill: url(#timber); stroke: #8c6448 }
+      .dim { fill: none; stroke: #819597 }
+    </style>
+  </defs>
+  <rect width="1000" height="386" rx="8" fill="#f7f9f8"/>
+  <g transform="translate(48 87)">
+    <text class="heading" y="-42">Front elevation</text>
+    <rect class="wall" x="126" y="12.6" width="294" height="189"/>
+    <rect class="post" x="37.8" y="12.6" width="8.4" height="189"/>
+    <rect class="post" x="289.8" y="12.6" width="8.4" height="189"/>
+    <rect class="slab" width="420" height="12.6"/>
+    <rect class="slab" y="201.6" width="420" height="10.5"/>
+    <path class="dim" d="M0 -12V-3 M42 -12V-3 M294 -12V-3 M420 -12V-3 M0 -8H420"/>
+    <g text-anchor="middle">
+      <text x="21" y="-15">600</text>
+      <text x="168" y="-15">3,600</text>
+      <text x="357" y="-15">1,800</text>
+    </g>
+    <text y="255">Post centres · dimensions in mm</text>
+  </g>
+  <g transform="translate(532 87)">
+    <text class="heading" y="-42">Plan</text>
+    <rect width="420" height="210" fill="#edf1f0" stroke="#425458"/>
+    <rect class="wall" x="126" y="8.4" width="294" height="12.6"/>
+    <rect class="post" x="37.8" y="184.8" width="8.4" height="8.4"/>
+    <rect class="post" x="289.8" y="184.8" width="8.4" height="8.4"/>
+    <path class="dim" d="M0 224V216 M420 224V216 M0 220H420 M430 0H438 M430 210H438 M434 0V210"/>
+    <text x="210" y="242" text-anchor="middle">6,000</text>
+    <text transform="translate(451 105) rotate(-90)" text-anchor="middle">3,000</text>
+    <text x="273" y="50" text-anchor="middle">Timber wall</text>
+    <text x="63" y="50" text-anchor="middle">Open</text>
+    <text y="255">Front</text>
+  </g>
+</svg>

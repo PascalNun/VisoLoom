@@ -1,0 +1,60 @@
+# Your first render
+
+This guide is for designers using the VisoLoom development build in Rhino 8. Start with one saved view and check the result against the design before trying another representation.
+
+If the `VisoLoom` command is unavailable, follow the [Mac setup](../DEVELOPMENT.md#quick-test-on-your-mac) or [Windows build](../DEVELOPMENT.md#requirements) and [plug-in loading instructions](../DEVELOPMENT.md#load-and-exercise-the-plug-in). Restart Rhino after replacing a loaded build.
+
+## 1. Frame the design
+
+Open a model you can use for a test, or make the [small pavilion](../examples/pavilion.md). Save the Rhino file so the images have a project folder.
+
+Choose a model viewport. Set the display mode, layers and clipping planes in Rhino. If distinguishing timber from concrete matters, make that difference visible in the viewport. A material name alone gives the image model little indication of where the finish belongs.
+
+Run `VisoLoom` and choose **Current view**. For a saved composition, select a Named View and click **Show in Rhino**. Check the visible frame again, especially if the viewport has changed shape.
+
+## 2. Connect one model
+
+Open **Settings…** and choose one route.
+
+- **Cloud providers** — Click **Connect…** beside OpenAI, Google, xAI or Black Forest Labs. Enter your API key and click **Connect**. Look for **Connected · Key saved**. The connection check sends no scene. The key is kept in the operating system’s credential store. **Manage…** lets you refresh models or disconnect and forget the key.
+- **Local models** — On a computer with the [local runtime prepared](../engine/README.md), use **Browse models…** to see available packages and their requirements. Choose **Use existing files…** to link compatible files you already have. On a configured Mac the engine starts when you select an installed model. **Installed** means the files are present. **Ready** means the engine can offer the model.
+- **Your server** — Choose **Add server…**, enter the HTTPS address and access token supplied by the person running the VisoLoom service, then select **Check connection**. A general image server needs to support the [VisoLoom protocol](architecture/local-server-protocol.md).
+
+Return to **Model** and select a model under the intended destination. Check the destination under its name. A FLUX model can run locally or through a provider.
+
+## 3. Preview the image
+
+Choose **Competition Sketch**, leave **Prompt** blank and select **Viewport**. For a specific format, choose **Custom**. Keep **Lock** on to follow the viewport proportions. Clear it to enter both dimensions independently. The centered frame shows which edges will fall outside the image.
+
+Click **Preview view**. Inspect the prepared image, including all four edges. If the panel shows a smaller generation size, the result will be resized for export. A larger PNG alone adds no design detail.
+
+### Check what leaves Rhino
+
+Open **Scene guidance → View full prompt…** after previewing. Check the instructions and the destination before you render.
+
+| Route | What to check |
+| --- | --- |
+| Local FLUX | The engine works on this computer with the prepared image and compact instructions. Model downloads need a connection to the file host. |
+| Cloud | The provider receives the prepared image and composed instructions, including a summary of the Rhino view and materials. Only the OpenAI connection offers **Include scene names and descriptions**. This adds layer and material names and material descriptions. Visible lettering and anything you type can still identify a project. |
+| Your server | The prepared image, instructions and framing information go to [your server](architecture/your-server.md). Check with its operator about storage and access. |
+
+If a drawing contains sensitive labels, hide them in Rhino and update the preview. The cloud adapters do not upload the `.3dm` file.
+
+## 4. Render and compare
+
+Click **Render view** when the frame is right. Cloud providers may charge for generation. If the button says **Update preview**, refresh the input first. **Review source** brings the prepared image back into view.
+
+Switch between **Source** and **Result**, then choose **Compare**. Move the divider through the design. Start at the silhouette, cross an opening and finish at a change of material. Use **Open…** for a closer look. Each saved comparison uses the capture from that render, even if you have moved the Rhino camera since.
+
+A sketch can simplify linework. A missing column or a shifted opening changes the design. If that happens, check the source first. Where the source is unclear, change the display mode or material contrast in Rhino. Where the source is clear, keep it fixed and try another representation or model.
+
+## 5. Keep the comparison
+
+By default, renders for `Pavilion.3dm` go into **Pavilion Renders** alongside it. Each dated folder contains the result, its source image and a small record that lets VisoLoom check the pair. Save the Rhino document again to keep the links. When moving the project, take the render folder too.
+
+- **Save PNG…** exports a copy of the result. Keep the original folder for comparison.
+- **More… → Open render folder** reveals the files. **Settings… → Image saving → Options…** lets you change the destination.
+- Unsaved or read-only documents and unwritable project folders can leave images in **Temporary renders**. These are subject to cleanup after 30 days. Save a writable project, choose **More… → Manage renders… → Keep temporary renders…**, then save the document again.
+- If the panel reports a save failure, use **Save PNG…** before closing Rhino. If **Compare** is unavailable on an older image, check that the original source and result are still together and unchanged.
+
+Next, try the [same view as a sketch and a material study](../examples/pavilion.md#compare-two-representations).
