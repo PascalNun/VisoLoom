@@ -79,6 +79,11 @@ class FixtureBackend:
 
 class EngineTests(unittest.TestCase):
     def setUp(self):
+        # The fixture runner sleeps instead of loading weights. The host may
+        # have less RAM than the real model requires, especially on CI.
+        memory = patch("engine.memory_sample", return_value=(16 * 1024**3, 8 * 1024**3))
+        memory.start()
+        self.addCleanup(memory.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.base = Path(self.temporary.name).resolve()
         self.model = self.base / "model"
@@ -127,12 +132,15 @@ class EngineTests(unittest.TestCase):
             function()
         self.assertEqual(code, error.exception.code)
 
-    def wait_started(self):
+    def wait_started(self, future):
         job = self.engine.job_directory(self.job_id)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if (job / "started.json").exists():
                 return job
+            if future.done():
+                result = future.result()
+                self.fail(f"Fixture exited before startup: {result.get('failure', result['state'])}")
             time.sleep(0.01)
         self.fail("Fixture worker did not start")
 
@@ -180,7 +188,7 @@ class EngineTests(unittest.TestCase):
         self.backend.mode = "wait"
         with ThreadPoolExecutor(1) as pool:
             future = pool.submit(self.edit)
-            job = self.wait_started()
+            job = self.wait_started(future)
             pid = read_json(job / "started.json")["pid"]
             response = self.engine.cancel(self.job_id)
             self.assertTrue(response["cancelRequested"])
@@ -223,7 +231,7 @@ sdcpp_backend.run(job)
                  sys.executable, "-I", str(self.script), str(SOURCE), str(job), str(runner)]), \
              ThreadPoolExecutor(1) as pool:
             future = pool.submit(self.edit)
-            job = self.wait_started()
+            job = self.wait_started(future)
             started = read_json(job / "started.json")
             runner_group = os.getpgid(started["pid"])
             try:
@@ -264,7 +272,7 @@ sdcpp_backend.run(job)
         self.backend.mode = "wait"
         with ThreadPoolExecutor(1) as pool:
             future = pool.submit(self.edit)
-            self.wait_started()
+            self.wait_started(future)
             self.assert_code("engineBusy", lambda: self.edit(str(uuid.uuid4())))
             other = Engine(self.engine.root, self.backend)
             self.assert_code("engineBusy", lambda: WorkerLock(other.root).__enter__())
