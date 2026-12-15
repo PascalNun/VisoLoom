@@ -126,11 +126,7 @@ internal static class ConnectionSettings
         availableBflModels = ReadListedModels(BflListedKey);
     }
 
-    public static string Configure(string key, bool includeNames)
-    {
-        IncludeNames = includeNames;
-        return Connect(ref apiKey, CredentialOrigin, key);
-    }
+    public static string Configure(string key, bool includeNames) => Connect(ref apiKey, CredentialOrigin, key, includeNames);
 
     public static string ConfigureGoogle(string key) => Connect(ref googleApiKey, GoogleCredentialOrigin, key);
 
@@ -142,7 +138,7 @@ internal static class ConnectionSettings
     {
         apiKey = "";
         availableOpenAiModels = [];
-        Save();
+        SetIncludeNames(false);
         NotifyChanged();
         Credentials.Forget(CredentialOrigin);
         Preferences.SetString(OpenAiListedKey, "");
@@ -152,7 +148,6 @@ internal static class ConnectionSettings
     {
         googleApiKey = "";
         availableGoogleModels = [];
-        Save();
         NotifyChanged();
         Credentials.Forget(GoogleCredentialOrigin);
         Preferences.SetString(GoogleListedKey, "");
@@ -162,7 +157,6 @@ internal static class ConnectionSettings
     {
         xaiApiKey = "";
         availableXaiModels = [];
-        Save();
         NotifyChanged();
         Credentials.Forget(XaiCredentialOrigin);
         Preferences.SetString(XaiListedKey, "");
@@ -172,7 +166,6 @@ internal static class ConnectionSettings
     {
         bflApiKey = "";
         availableBflModels = [];
-        Save();
         NotifyChanged();
         Credentials.Forget(BflCredentialOrigin);
         Preferences.SetString(BflListedKey, "");
@@ -251,13 +244,13 @@ internal static class ConnectionSettings
         NotifyChanged();
     }
 
-    private static string Connect(ref string current, string origin, string key)
+    private static string Connect(ref string current, string origin, string key, bool? includeNames = null)
     {
         // The key is stored, not remembered: saving is the default and a
         // store failure stops the connection instead of a plaintext copy.
         Credentials.Set(origin, key);
         current = key;
-        Save();
+        if (includeNames.HasValue) SetIncludeNames(includeNames.Value);
         NotifyChanged();
         return "Connected. API key saved in this computer's credential store.";
     }
@@ -275,7 +268,11 @@ internal static class ConnectionSettings
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    private static void Save() => Preferences.SetBool("OpenAI.IncludeNames", IncludeNames);
+    private static void SetIncludeNames(bool enabled)
+    {
+        IncludeNames = enabled;
+        Preferences.SetBool("OpenAI.IncludeNames", enabled);
+    }
 
     private const string OpenAiListedKey = "OpenAI.ListedModels";
     private const string GoogleListedKey = "Google.ListedModels";

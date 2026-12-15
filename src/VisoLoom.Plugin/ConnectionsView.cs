@@ -13,7 +13,6 @@ internal sealed class ConnectionsView : Panel
         string KeyHint,
         string RowNote,
         string[] TransmitRows,
-        bool OffersIncludeNames,
         bool RenderingOff,
         Func<bool> Ready,
         Func<string> CurrentKey,
@@ -56,7 +55,7 @@ internal sealed class ConnectionsView : Panel
                 sections.Add(SettingsLayout.Rule());
             var widgets = new CloudWidgets
             {
-                Names = cloud.OffersIncludeNames ? new CheckBox
+                Names = ProviderCatalogue.OffersSceneNames(cloud.Id) ? new CheckBox
                 {
                     Text = "Include scene names and descriptions",
                     ToolTip = "Includes layer and material names and material descriptions. They may identify the project.",
@@ -83,7 +82,6 @@ internal sealed class ConnectionsView : Panel
             "Render sends one source image, the representation and prompt, camera and frame, units, clipping planes and material summaries. Layer/material names and material descriptions are included only when enabled.",
             "Connection checks send no image. Rendering requests one image at medium quality. Stop waiting ends local waiting while OpenAI may still finish and charge the request."
         ],
-        OffersIncludeNames: true,
         RenderingOff: false,
         Ready: () => ConnectionSettings.IsReady,
         CurrentKey: () => ConnectionSettings.ApiKey,
@@ -103,7 +101,6 @@ internal sealed class ConnectionsView : Panel
         KeyHint: "Leave blank to keep the current key. Google bills this API key's own account.",
         RowNote: "A render sends one source image, your prompt and scene guidance.",
         TransmitRows: [],
-        OffersIncludeNames: false,
         RenderingOff: false,
         Ready: () => ConnectionSettings.GoogleIsReady,
         CurrentKey: () => ConnectionSettings.GoogleApiKey,
@@ -123,7 +120,6 @@ internal sealed class ConnectionsView : Panel
         KeyHint: "Leave blank to keep the current key. xAI bills this API key's own account.",
         RowNote: "A render sends one source image, your prompt and scene guidance.",
         TransmitRows: [],
-        OffersIncludeNames: false,
         RenderingOff: false,
         Ready: () => ConnectionSettings.XaiIsReady,
         CurrentKey: () => ConnectionSettings.XaiApiKey,
@@ -143,7 +139,6 @@ internal sealed class ConnectionsView : Panel
         KeyHint: "Leave blank to keep the current key. BFL bills this API key's own account.",
         RowNote: "The model list is curated. BFL bills this API key's own account.",
         TransmitRows: [],
-        OffersIncludeNames: false,
         RenderingOff: false,
         Ready: () => ConnectionSettings.BflIsReady,
         CurrentKey: () => ConnectionSettings.BflApiKey,

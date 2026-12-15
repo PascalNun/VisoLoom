@@ -640,7 +640,8 @@ internal sealed class CaptureCoordinator
                 _ => OpenAiImageProvider.Origin
             }
             : model.ServerOrigin ?? Endpoint;
-        return new(model, destination, model.Identity == ProjectPin, SelectedPreset, UserPrompt, cloud && ConnectionSettings.IncludeNames, SamplingSteps);
+        bool includeNames = ProviderCatalogue.OffersSceneNames(model.ProviderId) && ConnectionSettings.IncludeNames;
+        return new(model, destination, model.Identity == ProjectPin, SelectedPreset, UserPrompt, includeNames, SamplingSteps);
     }
 
     private string PreviewFingerprint(RhinoDoc doc)

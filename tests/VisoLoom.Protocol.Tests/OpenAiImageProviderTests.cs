@@ -455,6 +455,19 @@ public sealed class OpenAiImageProviderTests
         Assert.Equal(0, handler.Calls);
     }
 
+    [Theory]
+    [InlineData("openai", true)]
+    [InlineData("google", false)]
+    [InlineData("xai", false)]
+    [InlineData("bfl", false)]
+    [InlineData("server", false)]
+    [InlineData("managed", false)]
+    [InlineData("unknown", false)]
+    public void SceneNameConsentIsSpecificToOpenAi(string providerId, bool expected)
+    {
+        Assert.Equal(expected, ProviderCatalogue.OffersSceneNames(providerId));
+    }
+
     [Fact]
     public void NamesAndIdentifiersAreOmittedUnlessNamesAreExplicitlySelected()
     {

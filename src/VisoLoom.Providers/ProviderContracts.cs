@@ -13,6 +13,9 @@ public sealed record ProviderResult(byte[] PngBytes, RenderResult Metadata)
 public sealed record ProviderDescriptor(string Id, string DisplayName, bool Available, string Status);
 public static class ProviderCatalogue
 {
+    // A name disclosure belongs to the connection that offered the choice.
+    public static bool OffersSceneNames(string providerId) => providerId == "openai";
+
     public static IReadOnlyList<ProviderDescriptor> All { get; } = [
         new("local", "Local reference server", true, "Unchanged reference only"),
         new("bfl", "Black Forest Labs", true, "Requires an API key and cloud opt-in"),
