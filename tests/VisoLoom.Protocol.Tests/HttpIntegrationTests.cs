@@ -478,6 +478,43 @@ public sealed class HttpIntegrationTests
     }
 
     [Fact]
+    public void NativeMaterialStudyPreservesVisibleSurfacesWithoutSuggestingNewObjects()
+    {
+        var definition = ManagedModels.KleinFourBNative;
+        var model = definition.Create("fixture");
+        var caps = ReferenceCapabilities.Create() with { Models = [model] };
+        var scene = SceneFixture.Create();
+        var plan = ResolutionPlanner.Plan(scene.Frame, scene.Frame, model.Resolution);
+        byte[] image = HeaderFixture(plan.Native);
+        var preset = new RepresentationPreset { Id = "material-study", Name = "Material Study", BaseInstruction = "Study." };
+        const string cue = "Keep the warm timber on the back wall only.";
+        var intent = definition.Compose(preset, cue, scene.Frame);
+        Assert.Equal($"Study.\n\n{intent.PreservationObjective}\n\n{cue}", intent.EffectivePrompt);
+        Assert.Contains("material boundaries", intent.EffectivePrompt);
+        Assert.DoesNotContain("stairs", intent.EffectivePrompt);
+        Assert.Empty(intent.DisclosedContextFields);
+        var submission = new JobSubmission
+        {
+            ClientRequestId = scene.SceneId, ModelId = model.Id, ModelVersion = model.Version,
+            CapabilityRevision = caps.CapabilityRevision, SceneDigest = ContentDigest.Sha256(JsonSerializer.SerializeToUtf8Bytes(scene, WireJson.Options)),
+            Intent = intent, Plan = plan, PreparedReference = new(plan.Native, image.LongLength, ContentDigest.Sha256(image))
+        };
+        bool Accepts(RenderIntent candidate) =>
+            SubmissionValidator.Validate(submission with { Intent = candidate }, scene, image, caps).Count == 0;
+        Assert.True(Accepts(intent));
+        Assert.False(Accepts(intent with { EffectivePrompt = cue }));
+        Assert.False(Accepts(intent with { PreservationObjective = cue }));
+        Assert.False(Accepts(intent with { PresetId = "personal-study" }));
+        Assert.False(Accepts(intent with { PresetRevision = "2" }));
+        var server = definition.Compose(preset, cue, scene.Frame, forServer: true);
+        Assert.True(Accepts(server));
+        Assert.Contains(PreservationRules.Objective, server.EffectivePrompt);
+        Assert.Contains(preset.VegetationPolicy, server.EffectivePrompt);
+        Assert.Equal(server.EffectivePrompt, definition.Compose(preset with { Id = "personal-study" }, cue, scene.Frame).EffectivePrompt);
+        Assert.Equal(server.EffectivePrompt, ManagedModels.KleinFourBit.Compose(preset, cue, scene.Frame).EffectivePrompt);
+    }
+
+    [Fact]
     public void YourServerAcceptsCompatibleThirdPartyProfilesAndExcludesDiagnostics()
     {
         var author = ManagedModels.KleinFourBit.Create("release-1") with { Id = "studio-edit", DisplayName = "Studio Edit" };

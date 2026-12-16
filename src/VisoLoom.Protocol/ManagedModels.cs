@@ -27,7 +27,17 @@ public sealed record ManagedModelDefinition(
         Resolution = Resolution
     };
 
-    public RenderIntent Compose(RepresentationPreset preset, string userPrompt, PixelSize output, int? samplingSteps = null)
+    // Naming absent objects can cause the model to draw them. Limit this wording
+    // to the tested recipe. Existing servers still require the original objective.
+    internal const string VisibleGeometry =
+        "Keep the camera, framing and perspective fixed. Preserve the exact shapes, proportions, positions and " +
+        "material boundaries in the image. Keep every opening clear and every continuous surface intact. Change only the visual style.";
+
+    internal bool UsesVisibleGeometry(string presetId, string revision) =>
+        Id == ManagedModels.KleinFourBNative.Id && presetId == "material-study" && revision == "1";
+
+    public RenderIntent Compose(RepresentationPreset preset, string userPrompt, PixelSize output,
+        int? samplingSteps = null, bool forServer = false)
     {
         if (preset.RequiredPasses.Any(p => p != PassKind.Reference))
             throw new ArgumentException("This local model accepts only the captured reference image.");
@@ -35,12 +45,14 @@ public sealed record ManagedModelDefinition(
         // user clicked; the engine's worker rejects it again on its own.
         if (samplingSteps is { } steps && (steps < MinSteps || steps > MaxSteps))
             throw new ArgumentException($"Step overrides for this model stay between {MinSteps} and {MaxSteps}.");
-        string prompt = string.Join("\n\n", new[] { preset.BaseInstruction, PreservationRules.Objective,
-            preset.VegetationPolicy, userPrompt }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        bool visibleOnly = !forServer && UsesVisibleGeometry(preset.Id, preset.Revision);
+        string objective = visibleOnly ? VisibleGeometry : PreservationRules.Objective;
+        string prompt = string.Join("\n\n", new[] { preset.BaseInstruction, objective,
+            visibleOnly ? "" : preset.VegetationPolicy, userPrompt }.Where(s => !string.IsNullOrWhiteSpace(s)));
         if (Encoding.UTF8.GetByteCount(prompt) > MaximumPromptBytes || prompt.Contains('\0'))
             throw new ArgumentException("The local editing prompt is too long. Shorten it; your words will not be truncated.");
         return new() { PresetId = preset.Id, PresetRevision = preset.Revision, UserPrompt = userPrompt,
-            EffectivePrompt = prompt, RequestedOutput = output, SamplingSteps = samplingSteps };
+            PreservationObjective = objective, EffectivePrompt = prompt, RequestedOutput = output, SamplingSteps = samplingSteps };
     }
 }
 

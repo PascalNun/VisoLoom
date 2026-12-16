@@ -1,4 +1,4 @@
-# Your first render
+# Render and compare a Rhino view
 
 This guide is for designers using the VisoLoom development build in Rhino 8. Start with one saved view and check the result against the design before trying another representation.
 

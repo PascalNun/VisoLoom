@@ -70,6 +70,69 @@ public sealed class ContractTests
         Assert.Throws<ArgumentException>(() => ManagedModels.KleinFourBit.Compose(preset, new string('界', 1000), new(512, 448)));
     }
 
+    [Fact]
+    public void RepeatedFinishesDoNotCrowdDistinctSwatchesOutOfTheCloudContext()
+    {
+        var repeated = new MaterialMetadata { Id = Guid.NewGuid(), Name = "Steel", BaseColorSrgb = "#30363C" };
+        var materials = Enumerable.Range(0, 40).Select(i => repeated with { Id = Guid.NewGuid(), Name = $"Post {i}" })
+            .Concat(Enumerable.Range(0, 32).Select(i => new MaterialMetadata
+            {
+                Id = Guid.NewGuid(), Name = "Finish", BaseColorSrgb = $"#{i:X6}"
+            })).ToArray();
+        using var context = MaterialContext(materials, includeNames: false);
+        var rows = context.RootElement.GetProperty("materials");
+        Assert.Equal(32, rows.GetArrayLength());
+        Assert.Equal("#30363C", rows[0].GetProperty("BaseColorSrgb").GetString());
+        Assert.Equal("#00001E", rows[31].GetProperty("BaseColorSrgb").GetString());
+        Assert.Equal(1, context.RootElement.GetProperty("omittedCounts").GetProperty("materials").GetInt32());
+        Assert.DoesNotContain("Post", context.RootElement.GetRawText());
+        Assert.False(rows[0].TryGetProperty("Roughness", out _));
+    }
+
+    [Fact]
+    public void MaterialSummaryOnlyGroupsRowsWithTheSameDisclosedValues()
+    {
+        var wall = new MaterialMetadata { Id = Guid.NewGuid(), Name = "Timber", BaseColorSrgb = "#B97A46", Opacity = 1 };
+        MaterialMetadata[] materials = [
+            wall, wall with { Id = Guid.NewGuid() }, wall with { Id = Guid.NewGuid(), Name = "Paint" },
+            wall with { Id = Guid.NewGuid(), Description = "Oak" }, wall with { Id = Guid.NewGuid(), Opacity = 0.4 },
+            wall with { Id = Guid.NewGuid(), Roughness = 0.3 }, wall with { Id = Guid.NewGuid(), Metallic = 1 },
+            new() { Id = Guid.NewGuid(), Name = "Name only" }
+        ];
+        using var anonymous = MaterialContext(materials, includeNames: false);
+        using var named = MaterialContext(materials, includeNames: true);
+        Assert.Equal(4, anonymous.RootElement.GetProperty("materials").GetArrayLength());
+        Assert.Equal(7, named.RootElement.GetProperty("materials").GetArrayLength());
+        Assert.DoesNotContain("Oak", anonymous.RootElement.GetRawText());
+        Assert.Contains("Oak", named.RootElement.GetRawText());
+    }
+
+    [Fact]
+    public void HiddenNamesDoNotCountAgainstTheMaterialLimit()
+    {
+        var materials = new List<MaterialMetadata>();
+        for (var index = 0; index < 40; index++)
+        {
+            materials.Add(new MaterialMetadata { Id = Guid.NewGuid(), Name = $"name-{index}" });
+        }
+
+        materials.Add(new MaterialMetadata { Id = Guid.NewGuid(), Name = "appended", Opacity = 0d });
+
+        using var context = MaterialContext(materials.ToArray(), includeNames: false);
+
+        var only = Assert.Single(context.RootElement.GetProperty("materials").EnumerateArray());
+        Assert.Equal(0d, only.GetProperty("Opacity").GetDouble());
+        Assert.Equal(0, context.RootElement.GetProperty("omittedCounts").GetProperty("materials").GetInt32());
+    }
+
+    private static JsonDocument MaterialContext(MaterialMetadata[] materials, bool includeNames)
+    {
+        var scene = SceneFixture.Create() with { Materials = materials };
+        var intent = ScenePromptComposer.Compose(scene, new() { Id = "study", Name = "Study", BaseInstruction = "Draw." },
+            "", SceneFixture.Plan(scene.Frame), includeNames);
+        return JsonDocument.Parse(intent.EffectivePrompt[(intent.EffectivePrompt.LastIndexOf('\n') + 1)..]);
+    }
+
     private static ResolutionConstraints Limits => new()
     {
         IsKnown = true,

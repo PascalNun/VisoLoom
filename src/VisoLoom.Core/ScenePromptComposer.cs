@@ -1,41 +1,48 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace VisoLoom.Core;
 
 public static class ScenePromptComposer
 {
+    private const int MaterialLimit = 32;
+    private static readonly JsonSerializerOptions ContextJson = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
     public static readonly IReadOnlyList<string> ContextFields = ["camera", "frame", "units", "clipping", "materials"];
 
     public static RenderIntent Compose(SceneManifest scene, RepresentationPreset preset, string userPrompt, ResolutionPlan plan, bool includeNames)
     {
         if (preset.RequiredPasses.Any(kind => scene.Passes.All(p => p.Kind != kind || p.Status != PassStatus.Available)))
             throw new ArgumentException("This preset needs a scene pass that is not available.");
-        // Names are explicit opt-in. No GUIDs, document names, local paths, meshes or texture bytes.
+        // Rhino can assign separate material IDs to identical finishes. Compare only
+        // disclosed values so private names cannot affect which swatches fit.
+        var materials = scene.Materials.Select(m => new
+        {
+            name = includeNames ? Bound(m.Name) : null,
+            description = includeNames && m.Description is not null ? Bound(m.Description) : null,
+            m.BaseColorSrgb,
+            m.Roughness,
+            m.Metallic,
+            m.Opacity
+        }).Where(m => m.name is not null || m.description is not null || m.BaseColorSrgb is not null ||
+            m.Roughness.HasValue || m.Metallic.HasValue || m.Opacity.HasValue).Distinct().ToArray();
         var context = new
         {
             units = scene.Source.Units,
             omittedCounts = new
             {
                 clippingPlanes = Math.Max(0, scene.Clipping.Count(c => c.Enabled && c.AppliesToView == true) - 16),
-                materials = Math.Max(0, scene.Materials.Count - 32),
+                materials = Math.Max(0, materials.Length - MaterialLimit),
                 layerNames = includeNames ? Math.Max(0, scene.Layers.Count - 32) : scene.Layers.Count
             },
             camera = new { projection = scene.Camera.Projection.ToString(), scene.Camera.Position, scene.Camera.Direction, scene.Camera.Up, scene.Camera.Frustum },
             frame = new { source = scene.Frame, model = plan.Native, content = plan.ContentRectangle, output = plan.Final },
             clipping = scene.Clipping.Where(c => c.Enabled && c.AppliesToView == true).Take(16)
                 .Select(c => new { c.Normal, c.D, c.DepthEnabled, c.Depth, c.IsExclusion, c.Completeness }).ToArray(),
-            materials = scene.Materials.Take(32).Select(m => new
-            {
-                name = includeNames ? Bound(m.Name) : null,
-                description = includeNames && m.Description is not null ? Bound(m.Description) : null,
-                m.BaseColorSrgb,
-                m.Roughness,
-                m.Metallic,
-                m.Opacity
-            }).ToArray(),
+            materials = materials.Take(MaterialLimit),
             layers = includeNames ? scene.Layers.Take(32).Select(l => Bound(l.Name)).ToArray() : null
         };
-        string json = JsonSerializer.Serialize(context);
+        string json = JsonSerializer.Serialize(context, ContextJson);
         if (json.Length > PromptComposer.MaximumContextLength)
             throw new ArgumentException("Selected scene context is too large. Turn off names or simplify the scene context.");
         string effective = PromptComposer.Compose(preset, userPrompt).EffectivePrompt +

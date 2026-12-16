@@ -1,4 +1,4 @@
-# One pavilion, two representations
+# Check geometry and finishes in a pavilion model
 
 For designers trying VisoLoom in Rhino 8. This five-box study gives you three things to check in a generated image. Can you still see through the left bay? Is the right overhang longer? Does the timber stop at the edge of the wall?
 
@@ -22,7 +22,7 @@ In **Perspective**, look towards the front from slightly to the right. Leave a m
 
 ## Compare two representations
 
-1. Open `VisoLoom`. Follow [Your first render](../docs/first-render.md) to connect a model. Choose **Competition Sketch** and **Viewport**. Leave the optional prompt empty.
+1. Open `VisoLoom`. Follow [Render and compare a Rhino view](../docs/first-render.md) to connect a model. Choose **Competition Sketch** and **Viewport**. Leave the optional prompt empty.
 2. Preview the view, render it and use **Compare** to slide across each post. Where does the drawn line meet the edge in Rhino?
 3. Change only **Representation** to **Material Study**. Update the preview and render again. Check where the timber meets the underside of the roof.
 4. Use **Recent renders** to revisit each image. Compare each with its own source. Save the Rhino file again to keep the links.

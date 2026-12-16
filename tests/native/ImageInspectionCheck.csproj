@@ -16,6 +16,7 @@
     <Compile Include="InstanceMetadataCheck.cs" />
     <Compile Include="ModelCatalogueCheck.cs" />
     <Compile Include="PanelCheck.cs" />
+    <Compile Include="PavilionCheck.cs" />
     <Compile Include="SettingsCheck.cs" />
     <Compile Include="SavingCheck.cs" />
     <Compile Include="../Fixtures/SceneFixture.cs" />

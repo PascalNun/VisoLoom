@@ -14,7 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
 from mflux_backend import MfluxBackend
-from sdcpp_backend import PACKAGE_BACKENDS, SdcppBackend
+from sdcpp_backend import FLUX2_MODEL_ID, PACKAGE_BACKENDS, SdcppBackend
 from common import EngineError, WorkerLock, default_state_directory
 import model_store
 
@@ -55,6 +55,10 @@ OBJECTIVE = (
     "stairs, sections, object placement and composition. Change representation and "
     "appearance only. Geometric deviations are defects to reduce; generative output "
     "cannot guarantee exact preservation."
+)
+VISIBLE_GEOMETRY = (
+    "Keep the camera, framing and perspective fixed. Preserve the exact shapes, proportions, positions and "
+    "material boundaries in the image. Keep every opening clear and every continuous surface intact. Change only the visual style."
 )
 TERMINAL = {"completed", "failed", "cancelled"}
 
@@ -227,7 +231,8 @@ class Engine:
         reference = read_bytes(reference_path, MAX_IMAGE_BYTES)
         width, height = png_size(reference)
         prompt = read_bytes(prompt_path, MAX_PROMPT_BYTES).decode("utf-8")
-        if OBJECTIVE not in prompt or "\x00" in prompt:
+        visible_geometry = self.backend.model_id == FLUX2_MODEL_ID and VISIBLE_GEOMETRY in prompt
+        if "\x00" in prompt or (OBJECTIVE not in prompt and not visible_geometry):
             raise EngineError("invalidPrompt", "Keep the preservation objective in the prepared prompt.")
         model_path = Path(model_directory).resolve()
         if os.name == "nt" and str(model_path).startswith("\\\\"):

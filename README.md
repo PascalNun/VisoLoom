@@ -2,11 +2,11 @@
 
 **Generative Representation for Rhino**
 
-Turn a view you’ve composed in Rhino into a sketch, a material study or a photorealistic image. Send the view straight to the image model you choose and review the result in the VisoLoom panel.
+VisoLoom lets you use an image model as your renderer in Rhino. You can run the model locally on your computer, on your own server or through a cloud provider.
 
-You set the geometry, materials, lighting and camera in Rhino. The image model uses the captured view and your instructions to generate a new image, aiming to carry the design and framing through as closely as possible. Compare the result with the Rhino capture at the same zoom to check proportions, details and material boundaries.
+Set the camera and materials in Rhino. Choose how you want to show the view, from a sketch to a photorealistic image. The model generates the image from what’s visible in the viewport and your instructions. Use **Compare** to check the result against the original view, down to the edge of an opening or a change of finish.
 
-[First render](docs/first-render.md) · [Example study](examples/pavilion.md) · [Build for Rhino 8](DEVELOPMENT.md#requirements) · [Roadmap](docs/roadmap.md)
+[Render and compare](docs/first-render.md) · [Example study](examples/pavilion.md) · [Build for Rhino 8](DEVELOPMENT.md#requirements) · [Roadmap](docs/roadmap.md)
 
 **Development build.** VisoLoom runs from source. There is no packaged download or Rhino Package Manager release yet.
 
@@ -25,7 +25,7 @@ flowchart LR
 3. **Check the frame.** Click **Preview view**. Inspect the prepared image and the instructions under **Scene guidance**, then click **Render view**.
 4. **Compare the design.** Drag the **Compare** divider across an opening or a joint. Check where the edges meet and whether the same material continues across the same surfaces.
 
-Try [one pavilion in two representations](examples/pavilion.md). Keep the camera and model fixed, then change just the preset to see what carries through.
+[Build the pavilion in Rhino](examples/pavilion.md) or read [how the model interprets the view](docs/architecture/material-appearance.md).
 
 ## Where the render runs
 
@@ -47,11 +47,11 @@ The captured view is the visual reference. The representation preset and your op
 
 Build the plug-in for Rhino 8 using the [macOS instructions](DEVELOPMENT.md#quick-test-on-your-mac) or the [Windows build](DEVELOPMENT.md#requirements) and [loading instructions](DEVELOPMENT.md#load-and-exercise-the-plug-in). Local model setup is separate. Windows GPU rendering still needs native validation.
 
-With the plug-in loaded, follow [Your first render](docs/first-render.md). The guide covers connections, custom framing, comparison and keeping the images with the project.
+With the plug-in loaded, follow [Render and compare a Rhino view](docs/first-render.md). The guide covers connections, custom framing, comparison and keeping the images with the project.
 
 ## Documentation
 
-- **Designers** · [First render](docs/first-render.md) · [Pavilion study](examples/pavilion.md) · [Representation presets](examples/presets)
+- **Designers** · [Render and compare](docs/first-render.md) · [Pavilion study](examples/pavilion.md) · [Representation presets](examples/presets)
 - **Developers** · [Build and test](DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md) · [Architecture decisions](docs/adr/README.md) · [Scene Package](docs/scene-package/specification.md)
 - **Product direction** · [Principles](docs/ux/product-principles.md) · [Roadmap](docs/roadmap.md) · [Planned Library](docs/ux/library.md)
 

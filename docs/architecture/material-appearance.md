@@ -1,6 +1,36 @@
 # Material appearance and model context
 
-Research and proposed next experiment, 2026-10-12. No texture sampler or new upload field is implemented.
+For designers and developers checking whether an image still describes the Rhino model.
+
+## What determines the image
+
+A [path tracer](https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/Path_Tracing) estimates the light reaching the camera by sampling paths through the scene. The geometry determines where each ray intersects a surface. The sampling can be random.
+
+In VisoLoom the image model sees a projection of that scene. For example, the local FLUX.2 model starts with noise and uses the prepared Rhino image and encoded text to guide successive updates. It can infer timber grain from the description of a brown wall. It can also infer a staircase where the designer left an opening. A fixed seed controls the starting noise. It gives the model no measurements of the opening.
+
+Use **Compare** to check where a post meets a slab, whether an opening is still clear and where a finish stops. Check the texture separately. A convincing grain can still have the wrong scale or run onto the next surface.
+
+## Pavilion comparison
+
+The [pavilion](../../examples/pavilion.md) has two steel posts, a pale roof and floor, and a single offset timber wall. The Rhino materials use plain colours. Any grain in the result comes from the model.
+
+Eleven edits used native FLUX.2 klein 4B on Apple Silicon, backend `sdcpp-80c4707-flux2-native-1`, 512 × 384 px, four steps, seed 1 and Material Study revision 1. Each framing used one prepared image. The second framing is a small variation of the same view. The observations below are visual checks.
+
+| Instructions | Observed result | Framings |
+| --- | --- | --- |
+| Standard preservation and vegetation instructions | Added a staircase and planting. | Both |
+| Standard instructions plus three colour swatches | Kept the staircase. | First |
+| Standard instructions plus a timber wall cue | Added grain to the wall. The stairs remained. | First |
+| Removed just the word “stairs” | The staircase disappeared. A window and planting appeared. | First |
+| Preserve visible shapes, openings and material boundaries, with no list of objects or planting | Kept the open bay and both posts. Timber colour spread to the roof. | Both |
+| Same, plus “Keep each surface its original colour.” | The roof and floor still took on the wall colour. | Both |
+| Same geometry instructions with “Keep the warm timber on the back wall only.” | The slabs stayed pale. Grain followed the back wall and the bay stayed open. | Both |
+
+**Current behaviour.** Local native FLUX.2 klein 4B uses the visible geometry wording for the supplied Material Study preset. The wall cue is an example of a user instruction. VisoLoom has no evidence that a brown region in another view is a timber wall. It supplies no such cue automatically. Personal presets, other local models and server requests retain their standard instructions.
+
+[Reproduce the comparison](../../DEVELOPMENT.md#check-material-fidelity-in-rhino-for-mac). Before extending the change, check a real staircase, planting and a section cut across several seeds. This study cannot establish whether those features would survive, or predict results for a different model.
+
+## What a Rhino swatch describes
 
 The current `BaseColorSrgb` value comes from Rhino's legacy `Material.DiffuseColor`. It is neither a texture average nor the resolved PBR base colour. Rhino documents texture enablement and influence independently of the colour swatch. A texture, transparency, roughness, lighting and mapping can therefore make the visible surface differ from that swatch. [Rhino Materials](https://docs.mcneel.com/rhino/8/help/en-us/commands/materials.htm).
 
@@ -30,9 +60,9 @@ Provider documentation establishes that reference images and text can be used to
 
 | Input | Current path | Decision for the next pass |
 | --- | --- | --- |
-| Prepared Rhino reference image, preset, preservation instructions and optional prompt | Local managed and cloud edits. The local managed prompt also uses the preset's vegetation policy. | Keep as the common baseline. The visible frame is the authority for camera and materials. |
+| Prepared Rhino reference image, preset, preservation instructions and optional prompt | Local managed and cloud edits. Local models include the vegetation policy except in the Material Study case above. | Keep as the common baseline. The visible frame is the authority for camera and materials. |
 | Camera, framing, units and clipping | Cloud prompt includes camera position/orientation/frustum, frame plan, units and up to 16 active planes. Actual image transforms and local validation use the captured metadata independently. | Keep local capture and validation detail. Measure whether a concise description of visible effects, such as preserving a cut stair, helps more than raw coordinates. The panel redesign does not change payloads. |
-| Material properties | Cloud prompt serializes up to 32 material summaries. The Rhino extractor presently populates legacy diffuse color and opacity for eligible ordinary objects. Roughness and metallic fields exist in the schema. Table entries have no screen-space assignment, texture map or resolved block/subobject appearance. | Do not expand by default. Test explicit, spatially identifiable material cues before choosing new fields. Treat swatches as approximate. |
+| Material properties | Cloud requests include up to 32 distinct material summaries after privacy filtering. Empty rows and repeated finishes do not consume slots. The five pavilion parts yielded three summaries with names off. The Rhino extractor presently populates legacy diffuse color and opacity for eligible ordinary objects. Roughness and metallic fields exist in the schema. Table entries have no screen-space assignment, texture map or resolved block/subobject appearance. | Do not expand by default. Test explicit, spatially identifiable material cues before choosing new fields. Treat swatches as approximate. |
 | Layer or material names and descriptions | Cloud only and subject to the connection setting. Up to 32 layer names and 32 material summaries, with bounded strings. The composer supports descriptions when present. Names by themselves do not map a material to image pixels. | Keep opt-in. Keep raw names out of core prompt instructions. Test short descriptions tied to recognizable visible regions, for example “retain vertical timber grain on the entrance wall.” |
 | Geometry, textures and ancillary image passes | The current edit request uses its prepared reference image. The .3dm geometry and texture files are not uploaded as additional inputs. | Keep scene files and raw assets local. Test a separate aligned pass only with an adapter that explicitly supports its intended conditioning semantics, and disclose the extra image. |
 

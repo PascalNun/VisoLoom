@@ -60,6 +60,14 @@ public static class PngHeader
 
 public static class SubmissionValidator
 {
+    private static bool HasPreservationObjective(RenderIntent intent, ManagedModelDefinition? definition)
+    {
+        bool supported = intent.PreservationObjective == PreservationRules.Objective ||
+            (intent.PreservationObjective == ManagedModelDefinition.VisibleGeometry &&
+             definition?.UsesVisibleGeometry(intent.PresetId, intent.PresetRevision) == true);
+        return supported && intent.EffectivePrompt.Contains(intent.PreservationObjective, StringComparison.Ordinal);
+    }
+
     public static IReadOnlyList<ValidationIssue> Validate(JobSubmission request, SceneManifest scene, byte[] reference, CapabilitiesResponse capabilities, bool allowServerModels = false)
     {
         var issues = SceneValidator.Validate(scene).ToList();
@@ -90,7 +98,7 @@ public static class SubmissionValidator
                 if (request.Intent is null || request.Plan is null || request.Plan != ExpectedManagedPlan(scene.Frame, request.Intent.RequestedOutput, model!.Resolution) ||
                     request.PreparedReference is not { } prepared || prepared.Size != request.Plan.Native || prepared.ByteCount != reference.LongLength || prepared.Sha256 != ContentDigest.Sha256(reference) ||
                     request.Intent.DisclosedContextFields is not { Count: 0 } || string.IsNullOrEmpty(request.Intent.EffectivePrompt) || request.Intent.EffectivePrompt.Contains('\0') ||
-                    !request.Intent.EffectivePrompt.Contains(PreservationRules.Objective, StringComparison.Ordinal) ||
+                    !HasPreservationObjective(request.Intent, definition) ||
                     Encoding.UTF8.GetByteCount(request.Intent.EffectivePrompt) > promptLimit)
                     Error("unsupportedIntent", "intent", "Preview a complete prepared frame and bounded local editing prompt.");
             }

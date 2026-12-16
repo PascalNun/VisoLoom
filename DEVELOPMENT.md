@@ -1,6 +1,6 @@
 # Developing VisoLoom
 
-For developers building and testing the Rhino 8 plug-in. Start with the [requirements](#requirements). On macOS, use the [launcher](#quick-test-on-your-mac). On Windows, [load the Release build](#load-and-exercise-the-plug-in). Once the panel opens, follow [Your first render](docs/first-render.md).
+For developers building and testing the Rhino 8 plug-in. Start with the [requirements](#requirements). On macOS, use the [launcher](#quick-test-on-your-mac). On Windows, [load the Release build](#load-and-exercise-the-plug-in). Once the panel opens, follow [Render and compare a Rhino view](docs/first-render.md).
 
 ## Repository layout
 
@@ -52,6 +52,12 @@ Use `"check":"model-pins"` to verify that the model choice survives saving and r
 
 Use `"check":"instances"` to verify the block-metadata contract on disposable headless documents: definition and placement Attribute User Text stay separate, copies inherit the definition but only their own values, a definition edit keeps identity and metadata, and save/reopen resolves the same placements through the real extraction path, nested placements composed to document space.
 
+### Check material fidelity in Rhino for Mac
+
+Build the fixture above without the `AssemblyName` override in a fresh session. Run [check-pavilion.py](tests/native/check-pavilion.py) with Rhino’s `RunPythonScript`. It opens a disposable millimetre document, builds the [pavilion](examples/pavilion.md) and saves the document, viewport capture, prepared reference and `study.json` under `artifacts/native-inspection/pavilion-*`. It checks the three finishes without contacting a provider.
+
+For a matched comparison, use [one prepared edit](engine/README.md#run-one-prepared-edit) per variant with native FLUX.2 klein 4B. Pass `--installation` with a private copy of the native model receipt and `--state-directory` with an empty test folder. Use the same `reference.png` and a fresh job ID each time. Write the decoded string from `baseline`, `palette`, `located`, `neutral` or `neutralLocated` to a UTF-8 file without an extra newline. Compare the source hashes, model digest, seed and steps in the job records before [reviewing the renders](docs/architecture/material-appearance.md#pavilion-comparison). Keep the files local.
+
 ## Managed local engine
 
 Under **Settings → Local models**, use **Browse models…** to see the recorded catalogue: reviewed downloads with their hardware and storage requirements, and licensed models as **Get weights…** rows linking the publisher's files and the licence to review. **Download** checks the destination and shows the size before copying verified files. Choose a default destination under **Download folder**. Models with gated files ask for a **Hugging Face token**: it is stored in the operating system's credential store and sent only to huggingface.co as the download's authorization header ([ADR 0032](docs/adr/0032-gated-weights-huggingface-token.md)); accepting the licence itself stays on the publisher's page. A download runs with the Rhino session: it keeps going when Settings closes, Settings reopened mid-download shows its progress again, and cancelling it — or quitting Rhino — removes its own staging, so no partial files are ever left on the disk and a partial download never registers as installed. Use **Use existing files… → Choose folder…** to check and link a folder you already have. **Check setup** reports the next step for that folder. Use **Refresh model files** after reconnecting an external drive. **Forget location** removes the saved link. [Local engine setup](engine/README.md)
@@ -76,7 +82,7 @@ Install the [required SDK](#requirements) and Rhino 8 in Applications. To build 
 ./"Test VisoLoom.command" --install
 ```
 
-Open Rhino or restart it if the plug-in was already loaded. Run `VisoLoom`. For a cloud render, follow [Your first render](docs/first-render.md). For local generation, [prepare the engine and model files](engine/README.md) separately.
+Open Rhino or restart it if the plug-in was already loaded. Run `VisoLoom`. For a cloud render, follow [Render and compare a Rhino view](docs/first-render.md). For local generation, [prepare the engine and model files](engine/README.md) separately.
 
 ### Check the capture without a model
 
@@ -109,7 +115,7 @@ For service-startup checks without opening Rhino, `--headless` builds and instal
 
 ## First OpenAI render
 
-Follow [Your first render](docs/first-render.md) with **OpenAI** and a non-confidential model. Select the exact image model from the connection’s supported list. Check the prepared image and **Scene guidance → View full prompt…** before submitting. Test with names excluded first. The OpenAI setting for scene names and descriptions applies only to that provider.
+Follow [Render and compare a Rhino view](docs/first-render.md) with **OpenAI** and a non-confidential model. Select the exact image model from the connection’s supported list. Check the prepared image and **Scene guidance → View full prompt…** before submitting. Test with names excluded first. The OpenAI setting for scene names and descriptions applies only to that provider.
 
 A cloud preview prepares the reference image and instructions locally. Rendering uses the reviewed input. Changing the view, scene, model, size or instructions invalidates it. A previous submission also requires a fresh preview. See [preview before submission](docs/adr/0015-preview-before-submission.md).
 
@@ -185,7 +191,7 @@ The token lives in process memory and the parent terminal environment, not a con
 
 On Mac, use the launcher above to create the required `.rhp` folder and restart Rhino. On Windows, build Release and load `src/VisoLoom.Plugin/bin/Release/net7.0/VisoLoom.rhp` using Rhino's PlugInManager install/load UI. Keep the adjacent `VisoLoom.Core.dll`, `VisoLoom.Protocol.dll`, `VisoLoom.Providers.dll`, dependency manifest and runtime configuration with it. The folder must not contain RhinoCommon, Eto, Rhino.UI or System.Drawing.Common assemblies. No public installer or Yak package has been released.
 
-Run `VisoLoom` to open the native panel. For generation, follow [Your first render](docs/first-render.md). Cloud providers do not require a separate local service.
+Run `VisoLoom` to open the native panel. For generation, follow [Render and compare a Rhino view](docs/first-render.md). Cloud providers do not require a separate local service.
 
 For a round trip without a model, [start the reference server](#start-the-reference-server), then select **Model → Diagnostics → Capture test**. Use **Current view** and **Viewport**. Click **Preview view**, inspect it, then click **Test capture**. Source and result should match. Check **Save PNG…**. The `VisoLoomRender` command submits a current preview or requests a fresh one.
 

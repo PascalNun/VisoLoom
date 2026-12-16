@@ -21,10 +21,10 @@ import zlib
 SOURCE = Path(__file__).resolve().parents[2] / "engine"
 sys.path.insert(0, str(SOURCE))
 from common import EngineError, WorkerLock
-from engine import Engine, OBJECTIVE, installed_models, memory_failure, read_json, worker_environment, write_json
+from engine import Engine, OBJECTIVE, VISIBLE_GEOMETRY, installed_models, memory_failure, read_json, worker_environment, write_json
 import model_store
 from mflux_backend import MfluxBackend, count_prompt, diagnostic_message, failure_code, run
-from sdcpp_backend import PACKAGE_FILES, SdcppBackend
+from sdcpp_backend import FLUX2_MODEL_ID, PACKAGE_FILES, SdcppBackend
 
 
 def png(width=128, height=128, colour=b"\xff\xff\xff"):
@@ -172,6 +172,15 @@ class EngineTests(unittest.TestCase):
         self.prompt.write_text(OBJECTIVE + "\nDraw a restrained architectural sketch.")
         (self.model / "model.txt").write_text("different weights")
         self.assert_code("idempotencyConflict", self.edit)
+
+    def test_visible_geometry_is_limited_to_native_flux2_klein_4b(self):
+        self.prompt.write_text(VISIBLE_GEOMETRY)
+        self.assert_code("invalidPrompt", self.edit)
+        self.backend.model_id = FLUX2_MODEL_ID
+        self.prompt.write_text(VISIBLE_GEOMETRY + "\x00")
+        self.assert_code("invalidPrompt", self.edit)
+        self.prompt.write_text(VISIBLE_GEOMETRY)
+        self.assertEqual("completed", self.edit()["state"])
 
     def test_bad_prompt_and_frame_never_start_a_worker(self):
         with patch("subprocess.Popen", side_effect=AssertionError("Must not start")):

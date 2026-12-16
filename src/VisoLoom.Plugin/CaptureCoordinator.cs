@@ -703,7 +703,8 @@ internal sealed class CaptureCoordinator
                 captured = captured with { Manifest = ServerScene(captured.Manifest) };
             var intent = IsCloud(choice.ProviderId)
                 ? ScenePromptComposer.Compose(captured.Manifest, choice.Preset, choice.UserPrompt, plan, choice.IncludeNames)
-                : VisoLoom.Protocol.ManagedModels.Find(choice.Model.Capabilities.Id) is { } definition ? definition.Compose(choice.Preset, choice.UserPrompt, size, choice.SamplingSteps)
+                : VisoLoom.Protocol.ManagedModels.Find(choice.Model.Capabilities.Id) is { } definition
+                    ? definition.Compose(choice.Preset, choice.UserPrompt, size, choice.SamplingSteps, forServer: choice.ProviderId == "server")
                 : choice.ProviderId == "server" ? ServerModelProfile.Compose(choice.Preset, choice.UserPrompt, size)
                 : new RenderIntent { RequestedOutput = size };
             byte[] prepared = choice.ProviderId != "local"

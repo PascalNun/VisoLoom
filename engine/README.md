@@ -82,7 +82,7 @@ python3 -I engine/model_install.py install --package flux2-klein-4b-gguf --desti
 
 ## Run one prepared edit
 
-Prepare a PNG with edges divisible by 64, at most 1536 pixels per edge and 1.5 megapixels. Any scaling/padding belongs in the recorded capture plan before this boundary. The engine never crops, stretches or resizes it. Prepare the effective prompt in a UTF-8 text file using the concise preset, preservation objective and optional user instructions; see `OBJECTIVE` in `engine.py`.
+Prepare a PNG with edges divisible by 64, at most 1536 pixels per edge and 1.5 megapixels. Any scaling/padding belongs in the recorded capture plan before this boundary. The engine never crops, stretches or resizes it. Prepare the effective prompt in a UTF-8 text file using the concise preset, preservation objective and optional user instructions. The standard wording is `OBJECTIVE` in `engine.py`. Native FLUX.2 klein 4B also accepts `VISIBLE_GEOMETRY` for [Material Study](../docs/architecture/material-appearance.md#pavilion-comparison).
 
 ```sh
 python3 engine/engine.py edit \
