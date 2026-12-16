@@ -55,6 +55,7 @@ public static class PavilionCheck
         var prepared = new RhinoImageProcessor().PrepareReference(capture.Png, plan);
         File.WriteAllBytes(Path.Combine(directory, "capture.png"), capture.Png);
         File.WriteAllBytes(Path.Combine(directory, "reference.png"), prepared);
+        var cues = PavilionVisibility.Check(doc, viewport, scene, plan, directory);
         var preset = PromptPresets.All.Single(p => p.Id == "material-study");
         const string wallCue = "Keep the warm timber on the back wall only.";
         string paletteCue = "Approximate material colours in the view: " + string.Join(", ", swatches) + ".";
@@ -72,6 +73,7 @@ public static class PavilionCheck
             palette = Instructions(paletteCue, forServer: true),
             located = Instructions(wallCue, forServer: true),
             neutral = Instructions(""), neutralLocated = Instructions(wallCue),
+            automatic = Instructions(cues.All), single = Instructions(cues.Largest),
             cloudContext = cloud.EffectivePrompt
         };
         File.WriteAllBytes(Path.Combine(directory, "study.json"), JsonSerializer.SerializeToUtf8Bytes(report, WireJson.Options));

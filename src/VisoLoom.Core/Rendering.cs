@@ -19,6 +19,26 @@ public sealed record ResolutionPlan
     // Coordinates are pixel-center positions, e.g. the first center is (0.5, 0.5).
     public (double X, double Y) ToNative(double x, double y) => (x * Scale + (Sampling?.X ?? ContentRectangle.X), y * Scale + (Sampling?.Y ?? ContentRectangle.Y));
     public (double X, double Y) ToCapture(double x, double y) => ((x - (Sampling?.X ?? ContentRectangle.X)) / Scale, (y - (Sampling?.Y ?? ContentRectangle.Y)) / Scale);
+
+    // ToCapture returns coordinates relative to the safe frame. A camera ray
+    // needs the original capture origin and has no meaning in model padding.
+    public bool TryMapToFullCapture(double nativeX, double nativeY, out double x, out double y)
+    {
+        x = y = 0;
+        var bounds = Sampling ?? new SamplingRectangle(ContentRectangle.X, ContentRectangle.Y,
+            ContentRectangle.Width, ContentRectangle.Height);
+        if (!(nativeX >= bounds.X && nativeX < bounds.X + bounds.Width &&
+              nativeY >= bounds.Y && nativeY < bounds.Y + bounds.Height))
+            return false;
+        (x, y) = ToCapture(nativeX, nativeY);
+        if (!ResolutionPlanner.KeepsLinkedAspect(Capture, Final))
+        {
+            var frame = SafeFrame.LargestCentered(Capture, Final);
+            x += frame.X;
+            y += frame.Y;
+        }
+        return true;
+    }
 }
 
 public sealed record ResolutionConstraints

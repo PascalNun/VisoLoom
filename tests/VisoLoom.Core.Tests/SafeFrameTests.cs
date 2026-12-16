@@ -87,6 +87,48 @@ public sealed class SafeFrameTests
     }
 
     [Fact]
+    public void CameraSamplesIncludeTheCropOffsetAndExcludePadding()
+    {
+        var limits = Limits with { FixedSizes = [new(448, 448)] };
+        var plan = ResolutionPlanner.PlanFreeFrame(new(800, 600), new(400, 400), limits);
+        Assert.True(plan.TryMapToFullCapture(24.5, 24.5, out double x, out double y));
+        Assert.Equal(100.75, x, 8);
+        Assert.Equal(0.75, y, 8);
+        Assert.True(plan.TryMapToFullCapture(224, 224, out x, out y));
+        Assert.Equal(400, x, 8);
+        Assert.Equal(300, y, 8);
+        Assert.False(plan.TryMapToFullCapture(23.5, 224, out _, out _));
+        Assert.False(plan.TryMapToFullCapture(424, 224, out _, out _));
+        Assert.False(plan.TryMapToFullCapture(224, 23.5, out _, out _));
+        Assert.False(plan.TryMapToFullCapture(224, 424, out _, out _));
+    }
+
+    [Fact]
+    public void SamplingBoundsTakePrecedenceOverTheEnclosingPixelRectangle()
+    {
+        var plan = new ResolutionPlan
+        {
+            Capture = new(600, 801), Final = new(400, 400), Native = new(448, 448),
+            ContentRectangle = new(23, 23, 401, 401), Sampling = new(23.5, 23.5, 400, 400), Scale = 2.0 / 3
+        };
+        Assert.False(plan.TryMapToFullCapture(23.25, 30, out _, out _));
+        Assert.False(plan.TryMapToFullCapture(30, 423.5, out _, out _));
+        Assert.True(plan.TryMapToFullCapture(23.5, 23.5, out double x, out double y));
+        Assert.Equal(0, x, 8);
+        Assert.Equal(100.5, y, 8);
+    }
+
+    [Fact]
+    public void LinkedCaptureMapsWithoutCroppingAtRoundedAspectRatios()
+    {
+        var plan = ResolutionPlanner.Plan(new(800, 601), new(400, 300), Limits);
+        var centre = plan.ToNative(400, 300.5);
+        Assert.True(plan.TryMapToFullCapture(centre.X, centre.Y, out double x, out double y));
+        Assert.Equal(400, x, 8);
+        Assert.Equal(300.5, y, 8);
+    }
+
+    [Fact]
     public void FreeFramesFollowTheModelCanvasRules()
     {
         var square = Limits with { FixedSizes = [new(1024, 1024)] };

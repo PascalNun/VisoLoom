@@ -30,6 +30,32 @@ Eleven edits used native FLUX.2 klein 4B on Apple Silicon, backend `sdcpp-80c470
 
 [Reproduce the comparison](../../DEVELOPMENT.md#check-material-fidelity-in-rhino-for-mac). Before extending the change, check a real staircase, planting and a section cut across several seeds. This study cannot establish whether those features would survive, or predict results for a different model.
 
+## Locating a finish in the view
+
+The [pavilion visibility check](../../tests/native/PavilionVisibility.cs) is a local experiment for developers. The Render panel still uses the inputs above.
+
+For each of 128 × 96 sample positions, undo the prepared image’s padding, scale and centred crop. Project that point through the [Rhino viewport](https://developer.rhino3d.com/api/rhinocommon/type/rhino.display.rhinoviewport/) and trace the [first mesh intersection](https://developer.rhino3d.com/api/rhinocommon/type/rhino.geometry.intersect.intersection/). Follow the hit face to its object and the object’s material binding. Check the line direction against the camera. The first Mac run traced from the far end and lost the post in front of the wall.
+
+Keep hits separate by object. The roof and floor use the same material, but the space between them is mostly air and timber. A bounding rectangle around both would be misleading. The rectangles in `regions.json` describe the extent of sampled hits. Only the grid records which samples the post obscures.
+
+### Local comparison
+
+Two further FLUX.2 klein 4B edits used the second pavilion reference above, with the same model digest, seed and steps. The only change from the visible geometry baseline was the optional text derived from the grid and the fixture’s material names. The model received no extra image.
+
+| Input | Observation |
+| --- | --- |
+| No cue | The roof and floor picked up the wall colour. |
+| Largest sampled object and its horizontal position, “Keep warm timber on the centre-right surface only.” | The timber stayed on the wall. The boards ran vertically. |
+| A position and shape description for each of the five objects | The slabs stayed pale and both dark posts remained visible. The boards ran horizontally. |
+
+The plain Rhino colour gave no grain direction to check. A region can locate a finish without specifying its texture mapping. These two edits cover one opaque, unclipped scene and one seed.
+
+### Before using this in Render
+
+Check a real section, glass in front of an opaque surface, a partially hidden block with inherited finishes, and subobject assignments. A first hit alone cannot describe transparency or reflections. Unsupported foreground geometry must obscure any claim about the surface behind it. Mark uncertain samples as unknown and omit ambiguous cues. Small features can fall between samples.
+
+Keep the grid local. Preserve the existing choice about sharing names and descriptions. Test with names off, verify every proposed cue in **Scene guidance**, and measure capture time on large models before enabling automatic guidance. The fixture uses controlled material names and performs synchronous work on just five objects.
+
 ## What a Rhino swatch describes
 
 The current `BaseColorSrgb` value comes from Rhino's legacy `Material.DiffuseColor`. It is neither a texture average nor the resolved PBR base colour. Rhino documents texture enablement and influence independently of the colour swatch. A texture, transparency, roughness, lighting and mapping can therefore make the visible surface differ from that swatch. [Rhino Materials](https://docs.mcneel.com/rhino/8/help/en-us/commands/materials.htm).
