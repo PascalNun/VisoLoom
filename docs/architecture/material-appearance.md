@@ -50,11 +50,25 @@ Two further FLUX.2 klein 4B edits used the second pavilion reference above, with
 
 The plain Rhino colour gave no grain direction to check. A region can locate a finish without specifying its texture mapping. These two edits cover one opaque, unclipped scene and one seed.
 
+### Nested blocks, glass and section cuts
+
+The [material surface fixture](../../DEVELOPMENT.md#check-blocks-glass-clipping-and-mapped-textures) checks three cases in the same Rhino view.
+
+- A steel finish on the outer block passes through two placements to a member set to inherit its parent's material. The probe composes the block transforms before testing visibility.
+- A ray through the glass records the pane and the concrete behind it. The viewport reference carries the actual tint and appearance. The probe checks surface order.
+- A solid in front of the active clipping plane disappears and exposes the wall. Where the plane cuts into a closed solid, the probe marks the section separately. Rhino's section style controls the cut's appearance. [Rhino clipping plane display settings](https://docs.mcneel.com/rhino/8/help/en-us/options/view_display_mode_clippingplanes.htm)
+
+### Mapped concrete
+
+The test assigns a bitmap with formwork joints and tie holes to the back wall in Rhino. The prepared reference shows the pattern through the blue glass and around the two foreground solids. In a paired FLUX.2 klein 4B material study with four steps and seed 1, the textured source carried those landmarks into the output. The flat source yielded a flat wall. In a paired pencil-and-wash study, the textured source carried the main joint and hole positions through, with extra small fasteners. The flat source produced a different panel layout even though the same wording requested details only where present.
+
+Use Rhino's rendered pixels as the primary evidence for finish, pattern scale and mapping. Position cues can say which surface to preserve. A bare material name leaves the pattern and scale for the model to infer. This check covers a mapped bitmap, one camera, and one model and seed.
+
 ### Before using this in Render
 
-Check a real section, glass in front of an opaque surface, a partially hidden block with inherited finishes, and subobject assignments. A first hit alone cannot describe transparency or reflections. Unsupported foreground geometry must obscure any claim about the surface behind it. Mark uncertain samples as unknown and omit ambiguous cues. Small features can fall between samples.
+The experiment covers closed Breps, simple transparency, inherited materials and a single viewport-wide clipping plane. Check section depth and participation, subobject assignments, layered glass and larger models before using the probe in general scenes. Mark uncertain samples as unknown and omit ambiguous cues. Small features can fall between samples.
 
-Keep the grid local. Preserve the existing choice about sharing names and descriptions. Test with names off, verify every proposed cue in **Scene guidance**, and measure capture time on large models before enabling automatic guidance. The fixture uses controlled material names and performs synchronous work on just five objects.
+Keep the grid local. Preserve the existing choice about sharing names and descriptions. Test with names off, verify every proposed cue in **Scene guidance**, and measure capture time on large models before enabling automatic guidance.
 
 ## What a Rhino swatch describes
 
