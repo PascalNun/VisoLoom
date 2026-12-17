@@ -21,6 +21,8 @@ public sealed class VisoLoomPanel : Panel
     private readonly Expander guidance = new() { Header = "Scene guidance", Expanded = false };
     private readonly WrappingLabel sceneContext = CreateLabel("");
     private readonly Label guidanceSummary = new();
+    private readonly CheckBox rhinoMaterials = new() { Text = "Use visible Rhino materials", Checked = false };
+    private readonly WrappingLabel materialGuidanceStatus = SettingsLayout.Secondary("");
     private readonly Button reviewPrompt = new() { Text = "View full prompt…", Enabled = false };
     private readonly Button refreshPreview = new() { Text = "Update source image", Visible = false };
     private readonly PanelImages images;
@@ -107,6 +109,7 @@ public sealed class VisoLoomPanel : Panel
     {
         serial = doc.RuntimeSerialNumber;
         this.session = session;
+        rhinoMaterials.Checked = session.UseRhinoMaterials;
         this.connectAutomatically = connectAutomatically;
         RenderButtonSurface settingsSurface = new(settings);
         RenderButtonSurface browseSurface = new(browseViews);
@@ -173,6 +176,8 @@ public sealed class VisoLoomPanel : Panel
         };
         var advanced = new DynamicLayout { Padding = new Padding(0, 2, 0, 3), Spacing = new Size(6, 4) };
         advanced.AddRow(sceneContext);
+        advanced.AddRow(rhinoMaterials);
+        advanced.AddRow(materialGuidanceStatus);
         advanced.AddRow(promptSurface);
         advanced.AddRow(refreshSurface);
         guidance.Header = SettingsLayout.Actions(
@@ -365,6 +370,13 @@ public sealed class VisoLoomPanel : Panel
             var choice = PromptPresets.All.FirstOrDefault(p => p.Id == id);
             if (choice is not null)
                 SelectPreset(choice);
+        };
+        rhinoMaterials.CheckedChanged += (_, _) =>
+        {
+            session.UseRhinoMaterials = rhinoMaterials.Checked == true;
+            session.InvalidatePreview();
+            Refresh();
+            RefreshView();
         };
         prompt.TextChanged += (_, _) =>
         {
@@ -880,7 +892,8 @@ public sealed class VisoLoomPanel : Panel
         cancel.Text = session.ActiveProvider is "openai" or "google" or "xai" or "bfl" ? "Stop waiting" : "Cancel";
         settings.Enabled = !session.IsBusy;
         cancel.Enabled = cancel.Visible = session.ActiveProvider is not null;
-        reviewPrompt.Visible = session.Intent is { EffectivePrompt.Length: > 0 };
+        bool previewCurrent = RhinoDoc.FromRuntimeSerialNumber(serial) is { } previewDoc && session.PreviewIsCurrent(previewDoc);
+        reviewPrompt.Visible = previewCurrent && session.Intent is { EffectivePrompt.Length: > 0 };
         reviewPrompt.Enabled = !session.IsBusy;
         resolution.Enabled = sourceView.Enabled = showNamedView.Enabled = browseViews.Enabled = model.Enabled = !session.IsBusy;
         preset.Enabled = editPreset.Enabled = prompt.Enabled = generating && !session.IsBusy;
@@ -903,9 +916,16 @@ public sealed class VisoLoomPanel : Panel
             "local" when captureTest => "Returns the captured image.",
             _ => "Choose a model to see what it uses."
         };
+        rhinoMaterials.Visible = session.OffersRhinoMaterials;
+        rhinoMaterials.Enabled = !session.IsBusy;
+        bool materialGuidanceEnabled = rhinoMaterials.Visible && session.UseRhinoMaterials;
+        materialGuidanceStatus.Visible = materialGuidanceEnabled;
+        materialGuidanceStatus.Text = materialGuidanceEnabled && previewCurrent && session.MaterialGuidanceStatus is { } materialStatus
+            ? materialStatus
+            : "Preview a Rendered view to add short notes about visible finishes.";
         guidanceSummary.Text = session.SelectedProvider switch
         {
-            "managed" => "Image and prompt",
+            "managed" => materialGuidanceEnabled ? "Rhino materials" : "Image and prompt",
             "server" => "Image, prompt and framing",
             "openai" or "google" or "xai" or "bfl" => "Image, prompt and Rhino context",
             _ => ""

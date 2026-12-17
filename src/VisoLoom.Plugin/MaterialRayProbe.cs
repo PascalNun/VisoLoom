@@ -1,0 +1,225 @@
+using System.Diagnostics;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Rhino.Geometry;
+using Rhino.Geometry.Intersect;
+using VisoLoom.Core;
+
+namespace VisoLoom.Plugin;
+
+// Approximate the rendered view using bounded ray samples. Unknown foreground
+// geometry reserves its bounding box so we cannot name a finish behind it.
+internal sealed class MaterialRayProbe : IDisposable
+{
+    private readonly List<Part> parts = [];
+    private readonly ClippingMetadata? clip;
+    private readonly double tolerance;
+    private readonly Stopwatch timer = Stopwatch.StartNew();
+
+    private const int PartLimit = 256;
+    private const int FaceLimit = 100_000;
+    private const int MillisecondLimit = 450;
+    private sealed record Part(BoundingBox Bounds, string? Name, bool Glass, Brep? Solid, Mesh? Mesh);
+    public sealed record Sample(string? Glazing, string? Opaque, bool Section);
+
+    public MaterialRayProbe(RhinoDoc doc, RhinoViewport viewport, SceneManifest scene)
+    {
+        tolerance = Math.Max(1e-8, doc.ModelAbsoluteTolerance);
+        var clips = scene.Clipping.Where(c => c.Enabled && c.AppliesToView == true).ToArray();
+        if (clips.Length > 1 || clips.Any(c => c.DepthEnabled == true || c.IsExclusion.HasValue))
+            throw new InvalidOperationException("Material guidance supports one clipping plane applied to the whole view, without custom depth.");
+        clip = clips.SingleOrDefault();
+        int meshFaces = 0;
+        try
+        {
+            foreach (var row in scene.Objects)
+            {
+                if (doc.Objects.FindId(row.Id) is not { } obj)
+                    throw new InvalidOperationException("The view changed while checking materials.");
+                if (obj is not ClippingPlaneObject)
+                    Add(obj, Transform.Identity, null, 0);
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+
+        void Add(RhinoObject obj, Transform transform, Material? parent, int depth)
+        {
+            CheckTime();
+            if (depth > 8)
+                throw new InvalidOperationException("This view has a block nested too deeply for material guidance.");
+            if (obj.IsHidden || doc.Layers[obj.Attributes.LayerIndex] is not { IsVisible: true } layer ||
+                !layer.PerViewportIsVisible(viewport.Id))
+                return;
+            var material = obj.Attributes.MaterialSource == ObjectMaterialSource.MaterialFromParent && parent is not null
+                ? parent : obj.GetMaterial(true);
+            if (obj is InstanceObject instance && instance.InstanceDefinition is { } definition)
+            {
+                foreach (var child in definition.GetObjects())
+                    Add(child, transform * instance.InstanceXform, material, depth + 1);
+                return;
+            }
+
+            // Curves and point objects have no surface finish.
+            var geometry = obj.Geometry;
+            if (geometry is Curve or Point or PointCloud)
+                return;
+            var bounds = geometry.GetBoundingBox(false);
+            bounds.Transform(transform);
+            if (!bounds.IsValid)
+                throw new InvalidOperationException("Rhino could not locate one of the visible objects.");
+            if (!viewport.IsVisible(bounds))
+                return;
+            if (parts.Count >= PartLimit)
+                throw new InvalidOperationException("This view has too many visible objects for material guidance. Try isolating the area you want to show.");
+
+            var brep = geometry as Brep;
+            bool explicitFinish = brep is null || !brep.Faces.Any(f => f.MaterialChannelIndex != 0);
+            if (material is null || !explicitFinish || clip is not null && brep is not { IsSolid: true })
+            {
+                parts.Add(new(bounds, null, false, null, null));
+                return;
+            }
+
+            Mesh[]? meshes = geometry is Mesh original ? [original] : obj.GetMeshes(MeshType.Render);
+            Brep? solid = null;
+            Mesh? mesh = null;
+            bool ownsSourceMeshes = false;
+            try
+            {
+                if (meshes is not { Length: > 0 } && brep is { IsSolid: true } && brep.Faces.Count <= 12)
+                {
+                    meshes = Mesh.CreateFromBrep(brep, MeshingParameters.FastRenderMesh);
+                    ownsSourceMeshes = true;
+                }
+                if (meshes is { Length: > 0 })
+                {
+                    foreach (var piece in meshes)
+                    {
+                        if (piece.Faces.Count > FaceLimit - meshFaces)
+                            throw new InvalidOperationException("This view has too many render mesh faces for material guidance.");
+                        meshFaces += piece.Faces.Count;
+                    }
+                    mesh = new Mesh();
+                    mesh.Append(meshes);
+                    if (!mesh.Transform(transform))
+                        throw new InvalidOperationException("Rhino could not place a render mesh.");
+                    if (clip is not null)
+                    {
+                        solid = brep!.DuplicateBrep();
+                        if (!solid.Transform(transform))
+                            throw new InvalidOperationException("Rhino could not place a sectioned solid.");
+                    }
+                }
+                parts.Add(new(bounds, mesh is null ? null : material.Name, material.Transparency > 0, solid, mesh));
+                mesh = null;
+                solid = null;
+            }
+            finally
+            {
+                mesh?.Dispose();
+                solid?.Dispose();
+                if (ownsSourceMeshes && meshes is not null)
+                    foreach (var piece in meshes) piece.Dispose();
+            }
+        }
+    }
+
+    public void CheckTime()
+    {
+        if (timer.ElapsedMilliseconds > MillisecondLimit)
+            throw new InvalidOperationException("Material guidance took too long for this view. Try isolating the objects you want to show.");
+    }
+
+    public Sample Trace(RhinoViewport viewport, double x, double y) => Trace(viewport, x, y, out _);
+
+    public Sample Trace(RhinoViewport viewport, double x, double y, out int opaquePart)
+    {
+        opaquePart = -1;
+        if (!viewport.GetFrustumLine(x, y, out var line))
+            throw new InvalidOperationException("Could not project the capture through the Rhino camera.");
+        var direction = line.UnitTangent;
+        if (direction * viewport.CameraDirection < 0)
+        {
+            line.Flip();
+            direction = line.UnitTangent;
+        }
+
+        double opaqueDepth = double.PositiveInfinity;
+        double glassDepth = double.PositiveInfinity;
+        string? opaque = null, glass = null;
+        bool section = false;
+        double near = 0, far = line.Length;
+        if (clip is not null)
+        {
+            var normal = new Vector3d(clip.Normal.X, clip.Normal.Y, clip.Normal.Z);
+            double distance = normal * (Vector3d)line.From + clip.D;
+            if (!TryClip(ref near, ref far, -distance, -(normal * direction)))
+                return new(null, null, false);
+        }
+
+        var ray = new Ray3d(line.From + near * direction, direction);
+        var cutPoint = line.From + (near + tolerance) * direction;
+        for (int index = 0; index < parts.Count; index++)
+        {
+            var part = parts[index];
+            if (!Intersection.LineBox(line, part.Bounds, tolerance, out var interval) ||
+                interval.T1 * line.Length < near || interval.T0 * line.Length > Math.Min(far, opaqueDepth))
+                continue;
+            // A cut face may have its own section style. Reserve its depth
+            // and let the rendered source describe it.
+            bool cut = near > tolerance && part.Solid?.IsPointInside(cutPoint, tolerance, true) == true;
+            double distanceOnMesh = part.Mesh is null ? Math.Max(0, interval.T0 * line.Length - near)
+                : cut ? 0 : Intersection.MeshRay(part.Mesh, ray);
+            if (distanceOnMesh < 0 || near + distanceOnMesh > far)
+                continue;
+
+            double depth = near + distanceOnMesh;
+            if (part.Glass && !cut)
+            {
+                if (depth < glassDepth)
+                {
+                    glassDepth = depth;
+                    glass = part.Name;
+                }
+            }
+            else if (depth < opaqueDepth)
+            {
+                opaqueDepth = depth;
+                section = cut;
+                opaque = cut ? null : part.Name;
+                opaquePart = cut || part.Mesh is null ? -1 : index;
+            }
+        }
+        return new(glassDepth < opaqueDepth ? glass : null, opaque, section);
+    }
+
+    // Restrict the ray segment to the visible side of the plane.
+    private static bool TryClip(ref double min, ref double max, double atStart, double slope)
+    {
+        if (slope == 0)
+            return atStart <= 0;
+
+        double crossing = -atStart / slope;
+        double entry = slope > 0 ? min : Math.Max(min, crossing);
+        double exit = slope > 0 ? Math.Min(max, crossing) : max;
+        if (entry >= exit)
+            return false;
+        min = entry;
+        max = exit;
+        return true;
+    }
+
+    public void Dispose()
+    {
+        foreach (var part in parts)
+        {
+            part.Solid?.Dispose();
+            part.Mesh?.Dispose();
+        }
+    }
+}

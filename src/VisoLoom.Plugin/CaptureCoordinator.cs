@@ -384,6 +384,9 @@ internal sealed class CaptureCoordinator
     // preset id persists in Rhino settings, restored when it still exists.
     public RepresentationPreset SelectedPreset { get; set; } = PromptPresets.DefaultChoice();
     public string UserPrompt { get; set; } = "";
+    public bool UseRhinoMaterials { get; set; }
+    public bool OffersRhinoMaterials => RhinoMaterialGuidance.Supports(SelectedModel, SelectedPreset);
+    public string? MaterialGuidanceStatus => preview?.MaterialGuidanceStatus;
     // The run's sampling dial: a per-render override of the reviewed recipe,
     // null meaning the recipe itself. It freezes into the preview's intent.
     public int? SamplingSteps { get; set; }
@@ -641,7 +644,8 @@ internal sealed class CaptureCoordinator
             }
             : model.ServerOrigin ?? Endpoint;
         bool includeNames = ProviderCatalogue.OffersSceneNames(model.ProviderId) && ConnectionSettings.IncludeNames;
-        return new(model, destination, model.Identity == ProjectPin, SelectedPreset, UserPrompt, includeNames, SamplingSteps);
+        return new(model, destination, model.Identity == ProjectPin, SelectedPreset, UserPrompt, includeNames, SamplingSteps,
+            UseRhinoMaterials && RhinoMaterialGuidance.Supports(model, SelectedPreset));
     }
 
     private string PreviewFingerprint(RhinoDoc doc)
@@ -680,6 +684,7 @@ internal sealed class CaptureCoordinator
         SetStatus("Capturing the Rhino view…");
         try
         {
+            string? materialStatus = null;
             string fingerprint = PreviewFingerprint(doc);
             var view = SourceView(doc);
             var size = RequestedSize(view);
@@ -711,9 +716,34 @@ internal sealed class CaptureCoordinator
                 ? new RhinoImageProcessor().PrepareReference(captured.Png, plan) : captured.Png;
             if (PngHeader.Read(prepared) != plan.Native || prepared.LongLength > choice.Model.MaximumInputBytes)
                 throw new ArgumentException("The prepared image exceeds the model's input limits. Choose a smaller size.");
+            if (choice.UseRhinoMaterials)
+            {
+                try
+                {
+                    string? cues = RhinoMaterialGuidance.Collect(doc, view.ActiveViewport, captured.Manifest, plan);
+                    if (cues is null)
+                        materialStatus = "No finish notes added. This preview uses the source image and prompt.";
+                    else
+                    {
+                        var localModel = VisoLoom.Protocol.ManagedModels.Find(choice.Model.Capabilities.Id)!;
+                        if (System.Text.Encoding.UTF8.GetByteCount(intent.EffectivePrompt) +
+                            System.Text.Encoding.UTF8.GetByteCount(cues) + 2 > localModel.MaximumPromptBytes)
+                            materialStatus = "The prompt is too long to add finish guidance. Shorten it and update the preview.";
+                        else
+                        {
+                            intent = localModel.Compose(choice.Preset, choice.UserPrompt, size, choice.SamplingSteps, materialGuidance: cues);
+                            materialStatus = "Visible finishes added. Open View full prompt to check them.";
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                {
+                    materialStatus = ex.Message + " This preview uses the source image and prompt.";
+                }
+            }
             if (fingerprint != PreviewFingerprint(doc))
                 throw new InvalidOperationException("The scene or view changed during preview. Preview the capture again.");
-            preview = new(captured, prepared, plan, intent, choice, fingerprint, new(fingerprint));
+            preview = new(captured, prepared, plan, intent, choice, fingerprint, new(fingerprint), materialStatus);
             PanelTrace.SaveImages(captured.Png, prepared);
             PanelTrace.Write($"preview: captured {captured.Png.Length} bytes, prepared {prepared.Length} bytes, " +
                 $"native={plan.Native.Width}x{plan.Native.Height} final={plan.Final.Width}x{plan.Final.Height}");
@@ -1368,12 +1398,12 @@ internal sealed class CaptureCoordinator
     }
 
     private sealed record RenderChoice(RenderModelProfile Model, Uri Destination, bool ProjectPinned,
-        RepresentationPreset Preset, string UserPrompt, bool IncludeNames, int? SamplingSteps = null)
+        RepresentationPreset Preset, string UserPrompt, bool IncludeNames, int? SamplingSteps = null, bool UseRhinoMaterials = false)
     {
         public string ProviderId => Model.ProviderId;
     }
     private sealed record PreparedCapture(CapturedScene Capture, byte[] PreparedPng, ResolutionPlan Plan,
-        RenderIntent Intent, RenderChoice Choice, string Fingerprint, PreviewGuard Guard);
+        RenderIntent Intent, RenderChoice Choice, string Fingerprint, PreviewGuard Guard, string? MaterialGuidanceStatus);
 
     private sealed class CallbackProgress(Action<ProviderProgress> action) : IProgress<ProviderProgress>
     {

@@ -33,11 +33,11 @@ public sealed record ManagedModelDefinition(
         "Keep the camera, framing and perspective fixed. Preserve the exact shapes, proportions, positions and " +
         "material boundaries in the image. Keep every opening clear and every continuous surface intact. Change only the visual style.";
 
-    internal bool UsesVisibleGeometry(string presetId, string revision) =>
+    public bool UsesVisibleGeometry(string presetId, string revision) =>
         Id == ManagedModels.KleinFourBNative.Id && presetId == "material-study" && revision == "1";
 
     public RenderIntent Compose(RepresentationPreset preset, string userPrompt, PixelSize output,
-        int? samplingSteps = null, bool forServer = false)
+        int? samplingSteps = null, bool forServer = false, string? materialGuidance = null)
     {
         if (preset.RequiredPasses.Any(p => p != PassKind.Reference))
             throw new ArgumentException("This local model accepts only the captured reference image.");
@@ -48,7 +48,7 @@ public sealed record ManagedModelDefinition(
         bool visibleOnly = !forServer && UsesVisibleGeometry(preset.Id, preset.Revision);
         string objective = visibleOnly ? VisibleGeometry : PreservationRules.Objective;
         string prompt = string.Join("\n\n", new[] { preset.BaseInstruction, objective,
-            visibleOnly ? "" : preset.VegetationPolicy, userPrompt }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            visibleOnly ? materialGuidance : preset.VegetationPolicy, userPrompt }.Where(s => !string.IsNullOrWhiteSpace(s)));
         if (Encoding.UTF8.GetByteCount(prompt) > MaximumPromptBytes || prompt.Contains('\0'))
             throw new ArgumentException("The local editing prompt is too long. Shorten it; your words will not be truncated.");
         return new() { PresetId = preset.Id, PresetRevision = preset.Revision, UserPrompt = userPrompt,

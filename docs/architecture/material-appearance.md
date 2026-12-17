@@ -32,7 +32,7 @@ Eleven edits used native FLUX.2 klein 4B on Apple Silicon, backend `sdcpp-80c470
 
 ## Locating a finish in the view
 
-The [pavilion visibility check](../../tests/native/PavilionVisibility.cs) is a local experiment for developers. The Render panel still uses the inputs above.
+The [pavilion visibility check](../../tests/native/PavilionVisibility.cs) records the first local experiment. The Render panel offers [Use visible Rhino materials](../first-render.md#use-visible-rhino-materials) for native local FLUX.2 klein 4B with Material Study.
 
 For each of 128 × 96 sample positions, undo the prepared image’s padding, scale and centred crop. Project that point through the [Rhino viewport](https://developer.rhino3d.com/api/rhinocommon/type/rhino.display.rhinoviewport/) and trace the [first mesh intersection](https://developer.rhino3d.com/api/rhinocommon/type/rhino.geometry.intersect.intersection/). Follow the hit face to its object and the object’s material binding. Check the line direction against the camera. The first Mac run traced from the far end and lost the post in front of the wall.
 
@@ -64,11 +64,11 @@ The test assigns a bitmap with formwork joints and tie holes to the back wall in
 
 Use Rhino's rendered pixels as the primary evidence for finish, pattern scale and mapping. Position cues can say which surface to preserve. A bare material name leaves the pattern and scale for the model to infer. This check covers a mapped bitmap, one camera, and one model and seed.
 
-### Before using this in Render
+### Render panel limits
 
-The experiment covers closed Breps, simple transparency, inherited materials and a single viewport-wide clipping plane. Check section depth and participation, subobject assignments, layered glass and larger models before using the probe in general scenes. Mark uncertain samples as unknown and omit ambiguous cues. Small features can fall between samples.
+The optional setting samples a 48 × 36 grid inside the prepared frame and adds up to three notes. It uses a fixed vocabulary for finish terms and keeps the original user prompt intact. Raw material names and the sampled map stay local. The rendered capture carries the texture mapping. The sampler leaves out ambiguous locations, cut faces and opaque surfaces seen through glazing.
 
-Keep the grid local. Preserve the existing choice about sharing names and descriptions. Test with names off, verify every proposed cue in **Scene guidance**, and measure capture time on large models before enabling automatic guidance.
+Supported cases include render meshes with one material, nested block inheritance and a single viewport-wide clipping plane. On complex views, the preview falls back to the image and existing prompt when sampling exceeds its limits or the panel encounters scoped or depth-limited clipping. Subobject materials and surfaces without usable geometry are treated as uncertain. See the [native fixture](../../DEVELOPMENT.md#check-blocks-glass-clipping-and-mapped-textures) for the cases checked in Rhino.
 
 ## What a Rhino swatch describes
 

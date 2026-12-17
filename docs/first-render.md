@@ -40,6 +40,13 @@ Open **Scene guidance → View full prompt…** after previewing. Check the inst
 
 If a drawing contains sensitive labels, hide them in Rhino and update the preview. The cloud adapters do not upload the `.3dm` file.
 
+
+### Use visible Rhino materials
+
+For a local **FLUX.2 klein 4B native** render with **Material Study**, open **Scene guidance** and enable **Use visible Rhino materials**. Set the source view to Rhino's **Rendered** display mode and update the preview. The capture shows your mapped finishes. The preview can add a few short notes about where visible finishes belong. Open **View full prompt…** to review them before rendering.
+
+Give assigned materials descriptive names such as *Pale concrete*, *Dark steel* or *Oak*. VisoLoom uses recognised finish terms from the visible surfaces. If it cannot add notes for the view, the preview explains why and still lets you render from the source image and your instructions.
+
 ## 4. Render and compare
 
 Click **Render view** when the frame is right. Cloud providers may charge for generation. If the button says **Update preview**, refresh the input first. **Review source** brings the prepared image back into view.

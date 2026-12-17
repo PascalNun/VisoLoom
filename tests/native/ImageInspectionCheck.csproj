@@ -16,7 +16,6 @@
     <Compile Include="InstanceMetadataCheck.cs" />
     <Compile Include="ModelCatalogueCheck.cs" />
     <Compile Include="PanelCheck.cs" />
-    <Compile Include="MaterialRayProbe.cs" />
     <Compile Include="MaterialSurfaceCheck.cs" />
     <Compile Include="ConcretePattern.cs" />
     <Compile Include="PavilionCheck.cs" />

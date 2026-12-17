@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Reflection;
 using System.Text.Json;
 using Rhino;
 using Rhino.Display;
@@ -70,7 +71,7 @@ public static partial class MaterialSurfaceCheck
         if (reference.AsSpan().SequenceEqual(plainReference))
             throw new InvalidOperationException("The rendered capture did not change after assigning the texture.");
 
-        using var probe = new MaterialRayProbe(doc, textured.Manifest);
+        using var probe = new MaterialRayProbe(doc, viewport, textured.Manifest);
         var checks = new[]
         {
             Check("Concrete behind glazing", new(650, 500, 1100), new("Glazing", "Pale concrete", false)),
@@ -96,9 +97,10 @@ public static partial class MaterialSurfaceCheck
         }
         map.Save(Path.Combine(directory, "visibility.png"), ImageFormat.Png);
         var preset = PromptPresets.All.Single(p => p.Id == "material-study");
+        var panelCheck = CheckPanel(doc, viewport, model, preset, directory);
         var report = new
         {
-            model.Id, checks, plan, clips = textured.Manifest.Clipping.Count,
+            model.Id, checks, panelCheck, plan, clips = textured.Manifest.Clipping.Count,
             referenceSha256 = ContentDigest.Sha256(reference), plainSha256 = ContentDigest.Sha256(plainReference),
             preserve = model.Compose(preset, "Keep the visible finishes and surface patterns as shown, including their scale and direction.", plan.Final).EffectivePrompt
         };
@@ -133,6 +135,55 @@ public static partial class MaterialSurfaceCheck
             if (doc.Objects.AddBrep(geometry, attributes) == Guid.Empty)
                 throw new InvalidOperationException("Could not add a fixture part.");
         }
+    }
+
+    private static object CheckPanel(RhinoDoc doc, RhinoViewport viewport, ManagedModelDefinition model, RepresentationPreset preset, string directory)
+    {
+        var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var ready = model.Create("material-fixture");
+        typeof(CaptureCoordinator).GetProperty(nameof(CaptureCoordinator.ManagedModels))!.SetValue(session, new[] { ready });
+        session.SelectedManagedModelId = model.Id;
+        session.SelectedPreset = preset;
+        session.UserPrompt = "Keep the glazing as shown.";
+
+        using var panel = new VisoLoomPanel(doc, session, connectAutomatically: false);
+        var option = (Eto.Forms.CheckBox)typeof(VisoLoomPanel).GetField("rhinoMaterials", fields)!.GetValue(panel)!;
+        session.Preview(doc);
+        var without = session.Intent;
+        byte[] source = session.PreviewPng ?? throw new InvalidOperationException(session.Status);
+        if (!option.Visible || option.Checked != false || session.MaterialGuidanceStatus is not null)
+            throw new InvalidOperationException("Expected an opt-in material control for the local fixture.");
+
+        option.Checked = true;
+        if (session.PreviewIsCurrent(doc))
+            throw new InvalidOperationException("Changing material guidance must require a new preview.");
+        session.Preview(doc);
+        var with = session.Intent;
+        if (!session.PreviewIsCurrent(doc) || with is null || without is null || with.UserPrompt != without.UserPrompt ||
+            with.EffectivePrompt == without.EffectivePrompt || !with.EffectivePrompt.Contains("Keep concrete on", StringComparison.Ordinal) ||
+            !with.EffectivePrompt.Contains("Keep steel on", StringComparison.Ordinal) ||
+            !with.EffectivePrompt.EndsWith(with.UserPrompt, StringComparison.Ordinal) ||
+            with.DisclosedContextFields.Count != 0 || !source.AsSpan().SequenceEqual(session.PreviewPng))
+            throw new InvalidOperationException($"Current={session.PreviewIsCurrent(doc)}. " +
+                $"Same image={source.AsSpan().SequenceEqual(session.PreviewPng)}. {session.MaterialGuidanceStatus} {with?.EffectivePrompt}");
+
+        File.WriteAllBytes(Path.Combine(directory, "panel-reference.png"), source);
+        viewport.DisplayMode = DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId);
+        session.Preview(doc);
+        if (!session.PreviewIsCurrent(doc) || session.MaterialGuidanceStatus?.Contains("Rendered", StringComparison.Ordinal) != true ||
+            session.Intent?.EffectivePrompt != without.EffectivePrompt)
+            throw new InvalidOperationException("An unsupported display mode should keep the standard prompt and explain the fallback.");
+        viewport.DisplayMode = DisplayModeDescription.GetDisplayMode(DisplayModeDescription.RenderedId);
+
+        session.SelectedModelKey = "openai";
+        if (option.Visible || session.OffersRhinoMaterials)
+            throw new InvalidOperationException("The local material option must disappear for a cloud model.");
+        return new
+        {
+            sourceUnchanged = true, with.EffectivePrompt, baseline = without.EffectivePrompt,
+            referenceSha256 = ContentDigest.Sha256(source), session.UseRhinoMaterials
+        };
     }
 
     private static Brep Box(int x, int y, int z, int endX, int endY, int endZ) =>
