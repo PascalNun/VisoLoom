@@ -569,7 +569,7 @@ public sealed class VisoLoomPanel : Panel
             session.InvalidatePreview();
         session.SelectedPreset = choice;
         PromptPresets.RememberDefault(choice);
-        UpdatePresetChoices();
+        Refresh();
         RefreshView();
     }
 
