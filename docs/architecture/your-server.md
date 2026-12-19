@@ -12,6 +12,20 @@ The setup provides a trusted HTTPS address and revocable access credentials. Col
 
 The source-build service below is available for development deployments. Packaging the host as an installer and adding multi-user administration are planned in [ADR 0022](../adr/0022-engine-bundling-and-one-click-model-install.md#a-server-you-own).
 
+### Platform and administration
+
+Start with a Linux package for a dedicated GPU workstation. Run the server as an OS service that can restart after reboot. Serve the administration interface from the host, so the operator can configure runtimes, install or link compatible weights, inspect disk and GPU usage, and manage access from a browser. Reuse the service and its administration interface on Windows and Apple Silicon once their runtime packages have passed host acceptance.
+
+A firm may maintain its own fine-tuned model or adapter weights. Offer import or linking when they match a supported inference profile. Keep the model revision, weight provenance and permitted usage visible in the host catalogue so a project can recover the same model later.
+
+### Future clients beyond Rhino
+
+The same host could serve staff who prepare presentations, design studies and marketing images. A small browser application would offer the approved model catalogue, a prompt, reference image upload, render status and downloads. It can later be packaged as a desktop client if there is a concrete need.
+
+Rhino remains responsible for model capture and scene guidance. The future image client needs an explicit image-editing input independent of Rhino's Scene Manifest. Share the server's model discovery, job execution, access control, queue and result handling. Extend the protocol when this client is built, with task-specific input requirements and support for text-to-image only where the selected model offers it.
+
+The first office release should establish a reliable host and Rhino client with two independent users. The browser image client follows that release.
+
 ## Run the VisoLoom server
 
 Prepare the model installations on the rendering machine using the [engine setup](../../engine/README.md). The host serves the compatible models that pass its setup check. VisoLoom can also connect to another implementation of the [VisoLoom v1 protocol](local-server-protocol.md) that offers prepared image editing. Connections operate at a single HTTPS origin.
