@@ -26,7 +26,7 @@ Eleven edits used native FLUX.2 klein 4B on Apple Silicon, backend `sdcpp-80c470
 | Same, plus “Keep each surface its original colour.” | The roof and floor still took on the wall colour. | Both |
 | Same geometry instructions with “Keep the warm timber on the back wall only.” | The slabs stayed pale. Grain followed the back wall and the bay stayed open. | Both |
 
-**Current behaviour.** Local native FLUX.2 klein 4B uses the visible geometry wording for the supplied Material Study preset. The wall cue is an example of a user instruction. VisoLoom has no evidence that a brown region in another view is a timber wall. It supplies no such cue automatically. Personal presets, other local models and server requests retain their standard instructions.
+**Pavilion experiment.** Local native FLUX.2 klein 4B uses the visible geometry wording for the supplied Material Study preset. The wall cue in this experiment was a user instruction. The later opt-in material guidance below generates location-specific notes from Rhino material assignments. Personal presets, other local models and server requests retain their standard instructions.
 
 [Reproduce the comparison](../../DEVELOPMENT.md#check-material-fidelity-in-rhino-for-mac). Before extending the change, check a real staircase, planting and a section cut across several seeds. This study cannot establish whether those features would survive, or predict results for a different model.
 
@@ -112,3 +112,5 @@ Provider documentation establishes that reference images and text can be used to
 2. Compare **A** image plus short preservation and preset prompt, **B** current structured context with names off, and **C** short spatially identifiable architectural or material cues. If B offers a repeatable gain, isolate clipping/camera context, material properties, and opt-in names separately before keeping them by default. Test a compatible aligned pass in a later experiment if geometry drift remains.
 3. Blind the review to prompt variant. Check crop and landmarks, opening and stair counts, section voids, planted positions, material boundaries, tone, and texture scale. Score representation quality separately from geometric or material correctness. Record the exact payload, output dimensions, latency, and the tested model/revision.
 4. Change each provider's default only when repeat comparisons show a meaningful improvement on the relevant fixtures. Until then the native panel should accurately describe the current inputs and let the user inspect the prepared prompt.
+
+The [material guidance implementation plan](../development/material-guidance-plan.md) records the current Render panel and engine behaviour, further matched tests, and the next improvements.
