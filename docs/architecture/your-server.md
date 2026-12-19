@@ -4,6 +4,14 @@ Use **Your server** when a studio workstation, office server or a machine at hom
 
 The preview and full prompt are prepared in Rhino. Rendering sends the prepared image, prompt and the framing information needed by the VisoLoom protocol. Layer and material names, object and block metadata, and the Rhino file stay on your computer. The result and the original capture are saved using your project’s normal image-saving settings. Save the Rhino file to remember the model and server identity. A colleague opening that file needs their own connection to the same HTTPS address.
 
+## Planned office host application
+
+The standalone host package should let an office administrator install VisoLoom Server on a dedicated rendering workstation, choose the runtime for its hardware, and download models or link existing model folders. The runtime manages the model files, a shared render queue and job storage on the host. A small administration interface should show available models, service health, active jobs, restart controls and storage usage.
+
+The setup provides a trusted HTTPS address and revocable access credentials. Colleagues connect using **Your server** in Rhino and render through its model picker. The renderer runs independently on the host. An office can install the weights once and serve several Rhino workstations on its network or private VPN. Each colleague receives their own render results and stores them with their own project. For a first studio pilot, verify separate user credentials and job ownership, queueing, cancellation, recovery after restart and configurable retention.
+
+The source-build service below is available for development deployments. Packaging the host as an installer and adding multi-user administration are planned in [ADR 0022](../adr/0022-engine-bundling-and-one-click-model-install.md#a-server-you-own).
+
 ## Run the VisoLoom server
 
 Prepare the model installations on the rendering machine using the [engine setup](../../engine/README.md). The host serves the compatible models that pass its setup check. VisoLoom can also connect to another implementation of the [VisoLoom v1 protocol](local-server-protocol.md) that offers prepared image editing. Connections operate at a single HTTPS origin.
