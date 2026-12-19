@@ -2,6 +2,12 @@
 
 19 December 2026. For contributors working on representation fidelity in the Render panel. The objective is to retain Rhino’s assigned finishes, mapping and geometry in different intended representations, while leaving the designer free to compose the view and describe the desired image.
 
+## Preparation in Rhino
+
+The designer establishes the intended level of material detail in Rhino. A mapped concrete surface already communicates its location, pattern, scale and orientation through the rendered capture. For an early design study, a plain surface may be a deliberate abstraction. The representation should respect both forms of preparation. An instruction to elaborate a plain surface can be part of a chosen representation or user prompt.
+
+The prepared view is the principal material input. Improve its fidelity and legibility first. Add semantic or positional notes selectively when they resolve ambiguity or help preserve a specified appearance. The earlier [mapped-concrete comparison](../architecture/material-appearance.md#mapped-concrete) demonstrates how much information the image carries on its own. The current cue comparison below shows that a generic material name can work against an already clear source. Consequently, require guidance to demonstrate a benefit over image and preset alone before expanding its payload or building a comprehensive texture resolver. Test intentionally simplified views alongside textured ones.
+
 ## Current implementation
 
 - **Source appearance.** `SceneBuilder` captures the selected Rhino display mode. The same framing plan prepares the image for each model. Assigned textures, transparency and the visible effect of clipping already appear in the rendered source. The capture manifest records the eligible scene, material bindings and block placements.
@@ -57,7 +63,7 @@ Measure extraction time and coverage on a small fixture and a larger model with 
 
 The initial acceptance target is reliable, repeatable coverage for ordinary architecture models and a responsive preview, with visible status when material notes could not be generated. Measure the actual cost and agree on a performance budget from those results.
 
-## 3. Resolve the visible finish before writing the prompt
+## 3. Resolve the visible finish before deciding whether to add guidance
 
 Keep three things available locally for each reliable region. Record its material identity and assignment provenance, estimated footprint in the prepared image and visible appearance. Keep disconnected or differently occluded regions separate. Surface extent, sample count and uncertain occlusion should determine whether a descriptor is sufficiently reliable. Inspect this through a diagnostic overlay during development, using the exact same framing transform as the prepared source.
 
@@ -65,7 +71,7 @@ Keep three things available locally for each reliable region. Record its materia
 - **Material properties.** Read effective Rhino render material and assignment, including PBR properties when the source genuinely has them. Rhino exposes [PBR material data](https://developer.rhino3d.com/api/rhinocommon/type/rhino.docobjects.material/). Keep resolved base colour, texture enablement, opacity and surface properties with their source and uncertainty. Distinguish displayed appearance from physical inputs. A legacy diffuse value or a colour-map mean describes a limited aspect of a material and should never overwrite the visible capture or imply the texture’s direction or scale.
 - **Appearance in the image.** Where the footprint is reliable, measure representative colours from interior pixels of the actual prepared capture. Avoid boundaries, background, glazing and uncertainty. Use locally observed tone and known finish descriptors only when they help explain where the existing appearance belongs. Do not infer a color statistic from an arbitrary texture on the material. The captured image remains the primary evidence for mapped grains, joints, profiles and tint.
 
-Produce compact representation-aware notes from this information. For example, “Keep the dark charcoal steel on the narrow centre-right surface as shown.” Limit the number and length of notes using the model’s actual prompt constraints, prioritising the most visually significant and contrasting finishes. Preserve the designer’s original prompt. Keep raw material names, file paths, texture data and geometry local unless a compatible provider path deliberately includes an approved input. Retain the chosen guidance and coverage status in the private preview and render record so an existing result remains understandable.
+Produce compact representation-aware notes from this information only where they help convey the designer’s intent. When the source reads clearly, existing capture and preservation instructions may already be sufficient. For example, “Keep the dark charcoal steel on the narrow centre-right surface as shown.” Limit the number and length of notes using the model’s actual prompt constraints, prioritising the most visually significant and contrasting finishes. Preserve the designer’s original prompt. Keep raw material names, file paths, texture data and geometry local unless a compatible provider path deliberately includes an approved input. Retain the chosen guidance and coverage status in the private preview and render record so an existing result remains understandable.
 
 ## 4. Integrate guidance across representations and model routes
 
@@ -85,4 +91,4 @@ Keep the original single-image render route. Additional passes become render inp
 
 ## Immediate deliverable
 
-Extend the completed first cue comparison to other seeds and a real project, correct appearance qualifiers for the local native FLUX.2 Material Study workflow, and test the revised guidance against the existing material-surface fixture plus a realistic Rhino project. In parallel, profile the current extraction on the realistic model and establish which material assignments are unresolved. The next implementation starts with this scoped improvement; extend to more presets and providers after evidence supports the behaviour.
+Extend the completed first cue comparison to other seeds and a real project, including deliberately simplified and fully textured captures. Correct appearance qualifiers for the local native FLUX.2 Material Study workflow where they improve on the image and preset alone, and test the revised guidance against the existing material-surface fixture plus a realistic Rhino project. In parallel, profile the current extraction on the realistic model and establish which material assignments are unresolved. The next implementation starts with this scoped improvement; extend to more presets and providers after evidence supports the behaviour.
