@@ -32,6 +32,10 @@ Rhino’s legacy diffuse swatch can differ from a rendered texture. Eligible obj
 
 Test the same views locally and through each advertised provider. Keep model discovery, successful generation and visual quality as separate results. Confirm the exact model is restored with the project and an unavailable choice never silently changes provider. Use the [model selection plan](development/model-selection-plan.md), [local editor research](providers/local-image-editors.md) and [FLUX 3 review](providers/flux3-klein.md) for the adapter decisions.
 
+### Additional image connections
+
+Evaluate [named image connections](architecture/image-gateways.md) for organisational AI gateways. Start with the [amber tenant check](architecture/amber-image-editing.md). Keep this alongside the fidelity work, using the existing render-provider interface and verified image-editing contracts.
+
 ## Rhino material collection
 
 The material collection and asset browser are two areas of the planned [VisoLoom Library](ux/library.md). The core rendering workflow remains the current priority. The Library's panel placement and navigation are deferred until a usable collection can be tested in Rhino. The [asset production plan](development/library-asset-production-plan.md) sequences the first collection milestone and its extraction prerequisites.
