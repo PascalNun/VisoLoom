@@ -16,7 +16,7 @@ The source-build service below is available for development deployments. Packagi
 
 Start with a Linux package for a dedicated GPU workstation. Run the server as an OS service that can restart after reboot. Serve the administration interface from the host, so the operator can configure runtimes, install or link compatible weights, inspect disk and GPU usage, and manage access from a browser. Reuse the service and its administration interface on Windows and Apple Silicon once their runtime packages have passed host acceptance.
 
-A firm may maintain its own fine-tuned model or adapter weights. Offer import or linking when they match a supported inference profile. Keep the model revision, weight provenance and permitted usage visible in the host catalogue so a project can recover the same model later.
+A firm may maintain its own fine-tuned model or adapter weights. Offer import or linking when they match a supported inference profile. Keep the model revision, weight provenance and permitted usage visible in the host catalogue so a project can recover the same model later. The [studio visual language research](studio-visual-language.md) describes how an office can develop and evaluate its own representation adapters.
 
 ### Future clients beyond Rhino
 
