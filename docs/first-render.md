@@ -43,9 +43,9 @@ If a drawing contains sensitive labels, hide them in Rhino and update the previe
 
 ### Use visible Rhino materials
 
-For a local **FLUX.2 klein 4B native** render with **Material Study**, open **Scene guidance** and enable **Use visible Rhino materials**. Set the source view to Rhino's **Rendered** display mode and update the preview. The capture shows your mapped finishes. The preview can add a few short notes about where visible finishes belong. Open **View full prompt…** to review them before rendering.
+For a local **FLUX.2 klein 4B native** render with **Material Study**, open **Scene guidance** and enable **Use visible Rhino materials**. Choose **Rendered** or a custom shaded display style that shows assigned Rhino render materials and update the preview. The capture shows your mapped finishes. The preview can add short notes about where visible finishes belong and their characteristic colour. Open **View full prompt…** to review them before rendering.
 
-Give assigned materials descriptive names such as *Pale concrete*, *Dark steel* or *Oak*. VisoLoom uses recognised finish terms from the visible surfaces. If it cannot add notes for the view, the preview explains why and still lets you render from the source image and your instructions.
+Give assigned materials descriptive names such as *Pale concrete*, *Dark steel* or *Oak*. VisoLoom combines recognised finish terms with representative colours sampled inside visible material regions. When the colour or region is ambiguous, it relies on the capture. If it cannot add notes for the view, the preview explains why and still lets you render from the source image and your instructions.
 
 ## 4. Render and compare
 

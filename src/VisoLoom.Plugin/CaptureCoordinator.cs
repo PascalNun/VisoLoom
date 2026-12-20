@@ -720,7 +720,7 @@ internal sealed class CaptureCoordinator
             {
                 try
                 {
-                    string? cues = RhinoMaterialGuidance.Collect(doc, view.ActiveViewport, captured.Manifest, plan);
+                    string? cues = RhinoMaterialGuidance.Collect(doc, view.ActiveViewport, captured.Manifest, plan, prepared);
                     if (cues is null)
                         materialStatus = "No finish notes added. This preview uses the source image and prompt.";
                     else

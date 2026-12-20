@@ -922,7 +922,7 @@ public sealed class VisoLoomPanel : Panel
         materialGuidanceStatus.Visible = materialGuidanceEnabled;
         materialGuidanceStatus.Text = materialGuidanceEnabled && previewCurrent && session.MaterialGuidanceStatus is { } materialStatus
             ? materialStatus
-            : "Preview a Rendered view to add short notes about visible finishes.";
+            : "Preview a view showing assigned Rhino materials to add finish notes.";
         guidanceSummary.Text = session.SelectedProvider switch
         {
             "managed" => materialGuidanceEnabled ? "Rhino materials" : "Image and prompt",

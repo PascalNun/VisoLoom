@@ -66,9 +66,9 @@ Use Rhino's rendered pixels as the primary evidence for finish, pattern scale an
 
 ### Render panel limits
 
-The optional setting samples a 48 × 36 grid inside the prepared frame and adds up to three notes. It uses a fixed vocabulary for finish terms and keeps the original user prompt intact. Raw material names and the sampled map stay local. The rendered capture carries the texture mapping. The sampler leaves out ambiguous locations, cut faces and opaque surfaces seen through glazing.
+The optional setting samples a 48 × 36 grid inside the prepared frame and adds up to three notes. It uses connected visible regions, a fixed vocabulary for finish terms and representative colour words from interior pixels of the actual prepared capture. It keeps the original user prompt intact. Raw material names and the sampled map stay local. The rendered capture carries the texture mapping. The sampler leaves out ambiguous or insufficiently sampled colours and locations, cut faces and opaque surfaces seen through glazing. Standard and compatible custom display styles that show the assigned Rhino material can use the notes.
 
-Supported cases include render meshes with one material, nested block inheritance and a single viewport-wide clipping plane. On complex views, the preview falls back to the image and existing prompt when sampling exceeds its limits or the panel encounters scoped or depth-limited clipping. Subobject materials and surfaces without usable geometry are treated as uncertain. See the [native fixture](../../DEVELOPMENT.md#check-blocks-glass-clipping-and-mapped-textures) for the cases checked in Rhino.
+Supported cases include render meshes with one material, nested block inheritance, legacy and physically based transparent materials, and a single viewport-wide clipping plane. Conservative screen-space bounds reduce intersection work, and the sampler accepts up to 1,024 parts within its face and time budgets. On complex views, the preview falls back to the image and existing prompt when sampling exceeds its limits or the panel encounters scoped or depth-limited clipping. Subobject materials and surfaces without usable geometry are treated as uncertain. See the [native fixture](../../DEVELOPMENT.md#check-blocks-glass-clipping-and-mapped-textures) for the cases checked in Rhino.
 
 ## What a Rhino swatch describes
 

@@ -17,10 +17,14 @@ internal sealed class MaterialRayProbe : IDisposable
     private readonly double tolerance;
     private readonly Stopwatch timer = Stopwatch.StartNew();
 
-    private const int PartLimit = 256;
+    private const int PartLimit = 1024;
     private const int FaceLimit = 100_000;
     private const int MillisecondLimit = 450;
-    private sealed record Part(BoundingBox Bounds, string? Name, bool Glass, Brep? Solid, Mesh? Mesh);
+    private sealed record Part(BoundingBox Bounds, ScreenBounds? Screen, string? Name, bool Glass, Brep? Solid, Mesh? Mesh);
+    private readonly record struct ScreenBounds(double Left, double Top, double Right, double Bottom)
+    {
+        public bool Contains(double x, double y) => x >= Left && x <= Right && y >= Top && y <= Bottom;
+    }
     public sealed record Sample(string? Glazing, string? Opaque, bool Section);
 
     public MaterialRayProbe(RhinoDoc doc, RhinoViewport viewport, SceneManifest scene)
@@ -74,6 +78,7 @@ internal sealed class MaterialRayProbe : IDisposable
                 throw new InvalidOperationException("Rhino could not locate one of the visible objects.");
             if (!viewport.IsVisible(bounds))
                 return;
+            var screen = ProjectBounds(viewport, bounds, tolerance);
             if (parts.Count >= PartLimit)
                 throw new InvalidOperationException("This view has too many visible objects for material guidance. Try isolating the area you want to show.");
 
@@ -81,7 +86,7 @@ internal sealed class MaterialRayProbe : IDisposable
             bool explicitFinish = brep is null || !brep.Faces.Any(f => f.MaterialChannelIndex != 0);
             if (material is null || !explicitFinish || clip is not null && brep is not { IsSolid: true })
             {
-                parts.Add(new(bounds, null, false, null, null));
+                parts.Add(new(bounds, screen, null, false, null, null));
                 return;
             }
 
@@ -115,7 +120,9 @@ internal sealed class MaterialRayProbe : IDisposable
                             throw new InvalidOperationException("Rhino could not place a sectioned solid.");
                     }
                 }
-                parts.Add(new(bounds, mesh is null ? null : material.Name, material.Transparency > 0, solid, mesh));
+                bool transparent = mesh is not null && (material.Transparency > 0 ||
+                    material.IsPhysicallyBased && material.PhysicallyBased is { } pbr && pbr.Opacity < 1);
+                parts.Add(new(bounds, screen, mesh is null ? null : material.Name, transparent, solid, mesh));
                 mesh = null;
                 solid = null;
             }
@@ -167,6 +174,8 @@ internal sealed class MaterialRayProbe : IDisposable
         for (int index = 0; index < parts.Count; index++)
         {
             var part = parts[index];
+            if (part.Screen is { } screen && !screen.Contains(x, y))
+                continue;
             if (!Intersection.LineBox(line, part.Bounds, tolerance, out var interval) ||
                 interval.T1 * line.Length < near || interval.T0 * line.Length > Math.Min(far, opaqueDepth))
                 continue;
@@ -184,7 +193,9 @@ internal sealed class MaterialRayProbe : IDisposable
                 if (depth < glassDepth)
                 {
                     glassDepth = depth;
-                    glass = part.Name;
+                    // A transparent pane with no name still obscures the
+                    // appearance of the opaque surface behind it.
+                    glass = part.Name ?? string.Empty;
                 }
             }
             else if (depth < opaqueDepth)
@@ -192,10 +203,39 @@ internal sealed class MaterialRayProbe : IDisposable
                 opaqueDepth = depth;
                 section = cut;
                 opaque = cut ? null : part.Name;
-                opaquePart = cut || part.Mesh is null ? -1 : index;
+                // Keep unknown foreground parts available for ambiguity checks,
+                // but never assign a named finish to a section face.
+                opaquePart = cut ? -1 : index;
             }
         }
         return new(glassDepth < opaqueDepth ? glass : null, opaque, section);
+    }
+
+    // A conservative screen rectangle avoids native line-box calls for
+    // unrelated parts. Boxes that cross the camera plane fall back to the
+    // original intersection path, where perspective projection can diverge.
+    private static ScreenBounds? ProjectBounds(RhinoViewport viewport, BoundingBox bounds, double tolerance)
+    {
+        bounds.Inflate(tolerance);
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        var eye = viewport.CameraLocation;
+        var direction = viewport.CameraDirection;
+        foreach (var corner in bounds.GetCorners())
+        {
+            if (!viewport.IsParallelProjection && (corner - eye) * direction <= tolerance)
+                return null;
+            var point = viewport.WorldToClient(corner);
+            if (!point.IsValid)
+                return null;
+            left = Math.Min(left, point.X);
+            right = Math.Max(right, point.X);
+            top = Math.Min(top, point.Y);
+            bottom = Math.Max(bottom, point.Y);
+        }
+        // Include the pixel margin around projected edges and avoid losing
+        // samples to rounding. Bounds are only a broad-phase test.
+        return new(left - 2, top - 2, right + 2, bottom + 2);
     }
 
     // Restrict the ray segment to the visible side of the plane.
