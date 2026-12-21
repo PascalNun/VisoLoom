@@ -14,21 +14,33 @@ amber documents hosted access in Europe and data processing safeguards. A firm's
 
 ## Verify an image edit
 
-Use an approved test tenant and a synthetic Rhino capture with a distinct crop and visible landmarks. Begin with the documented REST interface. Users with the Developer role can create an API key in amber's technical settings. The alternative is an administrator-registered OAuth client. [Authentication and API key access](https://developers.ambersearch.de/mcp/introduction#authentication)
+Run [the test](../../examples/amber/check_edit.py) from the repository root with Python 3 and Pillow 9.1 or later. Replace the example address with your approved amber tenant. Enter the key at the hidden terminal prompt or use `AMBER_API_KEY`. Users with the Developer role can create a key in [technical settings](https://developers.ambersearch.de/mcp/introduction#authentication).
 
-| Step | Test |
-| --- | --- |
-| Discover | Use bearer authentication with `GET /api/beta/amberai/models` on the tenant origin. Record exact model identifiers and the available API credit budget. |
-| Prepare | Use a small, synthetic PNG with distinctive geometry and material boundaries. Upload it through `POST /api/beta/files/upload?type=image` and retain the returned file ID for the call. |
-| Edit | Investigate `POST /api/beta/amberai/chat/completions` with a discovered model, `metadata.files` containing the image ID and the named `imageGeneration` tool. This is an experimental route. Confirm whether amber accepts the invocation and supplies the source image to the editing model. |
-| Retrieve | Check whether the documented response contains image bytes or an authenticated download. Validate media type, dimensions and the actual decoded image. |
-| Verify | Check that the landmarks survive, which image model processed the request, how credits were applied and how the upload and result can be managed. Save a redacted response fixture. |
+First check [API access and remaining credits](https://developers.ambersearch.de/api-reference/openai/get-credits) and list the available chat models. This step uploads nothing.
 
-See the [model list](https://developers.ambersearch.de/api-reference/openai/list-models), [upload contract](https://developers.ambersearch.de/api-reference/endpoint/upload-file) and [chat contract](https://developers.ambersearch.de/api-reference/openai/create-chat-completion). The documentation index lists a credit endpoint, although the detailed page was unavailable during review. Confirm its current contract with amber.
+```sh
+python3 examples/amber/check_edit.py https://studio.ambersearch.de
+```
 
-The public [MCP tool list](https://developers.ambersearch.de/mcp/introduction#tools) covers search and document information. An MCP connection alone cannot establish that the image editor is callable. The documented native chat tool and file reference are the best initial investigation.
+With approval to spend API credits, replace `CHAT_MODEL_ID` with an exact ID from the list. This selects the chat model. The image model that performs the edit may be different.
 
-A successful chat answer or function invocation is insufficient. VisoLoom requires an edited image with the source composition. If the experiment succeeds, ask amber to confirm the supported invocation and result retrieval contract before shipping. Failed experiments should record the status and response shape without credentials, private file IDs or image payloads.
+```sh
+python3 examples/amber/check_edit.py https://studio.ambersearch.de --edit 'CHAT_MODEL_ID'
+```
+
+The test uploads a synthetic PNG, passes its ID in `metadata.files` and requests one edit using `imageGeneration`. The upload may remain on the tenant. The script makes no retries. Check usage before repeating an interrupted request.
+
+## Read the result
+
+The instruction asks for a red square to turn blue. It leaves the other shapes and their locations unspecified so that a model needs the reference to reproduce them.
+
+- **Exit 0 after an edit** means the returned image passed five colour samples. Compare `source.png` and `result.png` in the printed temporary folder. Check the edges, spacing and framing as well as the green circle, orange triangle and purple bar.
+- **Exit 2** means the samples failed or no supported inline image was found. The test reads PNG, JPEG and WebP. It ignores tool arguments and never follows returned links. A file ID or link needs a documented way to retrieve the image.
+- **Exit 1** indicates an access, request, response or local file error. An error after submission can still cost credits.
+
+Before adding a provider, confirm with amber that the tenant can pass the actual reference to the editor, retrieve the result, identify the image model and manage retained files. Record only the response structure, status and credit use. Keep credentials, image data and private identifiers out of reports.
+
+Run the offline checks with `python3 -B -m unittest discover -s examples/amber -v`.
 
 ## Connection in Settings
 
