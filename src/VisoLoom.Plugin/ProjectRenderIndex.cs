@@ -7,7 +7,7 @@ namespace VisoLoom.Plugin;
 
 internal sealed record ProjectRenderRow(Guid ResultId, string File, string Model, string ViewName,
     string DisplayStyle, int Width, int Height, DateTimeOffset CompletedAt, bool IsCaptureTest, string? AutomaticFile = null,
-    bool ProjectRelative = false, bool Temporary = false)
+    bool ProjectRelative = false, bool Temporary = false, ProjectModelPin? GatewayModel = null)
 {
     public PixelSize Frame => new(Width, Height);
     public string ImagePath => Path.IsPathFullyQualified(File) && (System.IO.File.Exists(File) || AutomaticFile is null)
@@ -119,7 +119,7 @@ internal static class ProjectRenderIndex
         row is not null && row.ResultId != Guid.Empty &&
         (row.ProjectRelative ? IsRelativePath(row.File) && row.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase) : IsImagePath(row.File)) &&
         (row.AutomaticFile is null || IsImagePath(row.AutomaticFile)) &&
-        row.Model is { Length: > 0 and <= 128 } &&
+        row.Model is { Length: > 0 and <= 384 } &&
         row.ViewName is { Length: <= 256 } &&
         row.DisplayStyle is { Length: <= 256 } &&
         row.Width is > 0 and <= 32768 && row.Height is > 0 and <= 32768 &&

@@ -65,9 +65,11 @@ internal sealed class ConnectionsView : Panel
             rows.Add((cloud, widgets));
             sections.Add(BuildCloud(cloud, widgets));
         }
+        sections.Add(SettingsLayout.Rule());
+        sections.Add(new GatewayConnectionsView(lifetime));
         Content = SettingsLayout.Stack([.. sections]);
         // The recorded first screen opens the first provider until one exists.
-        if (rows.Count != 0 && rows.All(row => !row.Cloud.Ready()))
+        if (rows.Count != 0 && rows.All(row => !row.Cloud.Ready()) && !GatewayConnections.Available.Any(connection => connection.IsReady))
             rows[0].Widgets.Detail.Visible = true;
         ConnectionSettings.Changed += ConnectionChanged;
     }

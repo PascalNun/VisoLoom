@@ -41,6 +41,7 @@ public sealed record RenderResult
     public long? NativeOutputByteCount { get; init; }
     public string AdapterVersion { get; init; } = "1.0";
     public string? RemoteJobId { get; init; }
+    public string? ConnectionName { get; init; }
     public bool IsUnchangedReference { get; init; }
     public IReadOnlyList<PassKind> ConsumedPasses { get; init; } = [];
     public IReadOnlyList<PassKind> OmittedPasses { get; init; } = [];

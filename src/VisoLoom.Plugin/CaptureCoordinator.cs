@@ -23,8 +23,8 @@ internal sealed class CaptureCoordinator
     private static bool jobInFlight;
     // The cloud providers share one prompt, consent and provenance flow; xAI
     // and BFL are wired exactly like OpenAI and Google (ADR 0026/0027).
-    private static bool IsCloud(string providerId) => providerId is "openai" or "google" or "xai" or "bfl";
-    private static string CloudName(string providerId) => providerId switch { "openai" => "OpenAI", "google" => "Google", "xai" => "xAI", "bfl" => "BFL", _ => "" };
+    internal static bool IsCloud(string providerId) => providerId is "openai" or "google" or "xai" or "bfl" || GatewayConnections.IsGateway(providerId);
+    private static string CloudName(string providerId) => providerId switch { "openai" => "OpenAI", "google" => "Google", "xai" => "xAI", "bfl" => "BFL", _ => GatewayConnections.Find(providerId)?.Name ?? "Cloud connection" };
     // The status line follows the local worker's own phases, so a full-canvas
     // edit on a small computer shows its real pace instead of one silent string.
     private static string LocalStatusLabel(string providerId, ProviderProgress progress)
@@ -70,7 +70,7 @@ internal sealed class CaptureCoordinator
         "google" => ConnectionSettings.GoogleIsReady,
         "xai" => ConnectionSettings.XaiIsReady,
         "bfl" => ConnectionSettings.BflIsReady,
-        _ => false
+        _ => GatewayConnections.Find(providerId)?.IsReady == true
     };
     // The guidance status every cloud provider shares, named for its own connection check.
     private static string CloudStatus(string providerId) => IsCloudConnected(providerId)
@@ -106,6 +106,7 @@ internal sealed class CaptureCoordinator
     private string selectedBflModelId = "";
     private string selectedManagedModelId = "";
     private string selectedServerModelId = "";
+    private string selectedGatewayModelId = "";
     public bool UsingProjectPin => SelectedModelKey == ProjectModelKey;
     public bool CaptureTestSelected { get; private set; }
     public string SelectedProvider => !UsingProjectPin ? SelectedModelKey : ProjectPin?.ProviderId switch
@@ -116,6 +117,7 @@ internal sealed class CaptureCoordinator
         "xai" => "xai",
         "bfl" => "bfl",
         "server" => "server",
+        { } id when GatewayConnections.IsGateway(id) => id,
         _ => ""
     };
     public string SelectedModelKey
@@ -124,7 +126,7 @@ internal sealed class CaptureCoordinator
         set
         {
             if (selectedModelKey == value || IsBusy || closed ||
-                value is not ("local" or "openai" or "google" or "xai" or "bfl" or "managed" or "server"))
+                (value is not ("local" or "openai" or "google" or "xai" or "bfl" or "managed" or "server") && !GatewayConnections.IsGateway(value)))
                 return;
             selectedModelKey = value;
             InvalidatePreview();
@@ -301,7 +303,7 @@ internal sealed class CaptureCoordinator
                 "server" => ServerSelection(),
                 "managed" when local is not null &&
                     VisoLoom.Protocol.ManagedModels.Find(local.Id) is { } definition => new("managed", local, definition.MaximumImageBytes),
-                _ => null
+                _ => GatewaySelection(SelectedProvider)
             };
             if (!UsingProjectPin || ProjectPin is not { } saved)
                 return model;
@@ -314,7 +316,7 @@ internal sealed class CaptureCoordinator
                 "google" => ConnectionSettings.AvailableGoogleModels,
                 "xai" => ConnectionSettings.AvailableXaiModels,
                 "bfl" => ConnectionSettings.AvailableBflModels,
-                _ => []
+                _ => GatewayConnections.Find(saved.ProviderId)?.Models ?? []
             };
             return IsCloudConnected(saved.ProviderId) && available.Count > 0 &&
                 available.All(capability => capability.Id != saved.ModelId) ? null : model;
@@ -374,11 +376,21 @@ internal sealed class CaptureCoordinator
         return new("server", model, limit, origin, capabilities.MaximumDecodedPixels);
     }
 
+    private RenderModelProfile? GatewaySelection(string providerId)
+    {
+        var connection = GatewayConnections.Find(providerId);
+        if (connection?.IsReady != true) return null;
+        string? id = UsingProjectPin ? ProjectPin?.ModelId : selectedGatewayModelId;
+        var model = connection.Models.FirstOrDefault(model => model.Id == id);
+        return model is null ? null : new(providerId, model, connection.MaximumInputBytes, MaximumInputPixels: connection.MaximumInputPixels);
+    }
+
     public string ModelUnavailableMessage => UsingProjectPin
         ? ProjectPin is { } pin && CompatibilityCatalogueStore.Current?.Find(pin.ProviderId, pin.ModelId) is { Retired: true }
             ? "This project's saved model is retired. Choose another model in the Model menu."
             : "This project's saved model is unavailable. Reconnect it in Settings or choose another model."
         : SelectedProvider == "server" ? "Choose an available model or check Your server in Settings."
+        : GatewayConnections.IsGateway(SelectedProvider) ? "Choose a model or reconnect the cloud connection in Settings."
         : "No local model is connected. Check the connection in Settings.";
     // The representation default is a per-user preference: the last chosen
     // preset id persists in Rhino settings, restored when it still exists.
@@ -406,7 +418,7 @@ internal sealed class CaptureCoordinator
         "bfl" => ConnectionSettings.BflIsReady,
         "server" => ConnectionSettings.ServerToken.Length != 0,
         "local" or "managed" => token.Length != 0,
-        _ => false
+        _ => GatewayConnections.Find(SelectedProvider)?.IsReady == true
     };
     public bool IsBusy => previewing || cancellation is not null;
     public byte[]? PreviewPng => preview?.PreparedPng;
@@ -501,6 +513,7 @@ internal sealed class CaptureCoordinator
             InvalidatePreview();
         }
 
+        int separator = key.IndexOf(':');
         if (key.StartsWith("openai:", StringComparison.Ordinal))
             SelectedOpenAiModelId = key["openai:".Length..];
         else if (key.StartsWith("google:", StringComparison.Ordinal))
@@ -519,6 +532,17 @@ internal sealed class CaptureCoordinator
             InvalidatePreview();
             SelectedModelKey = "server";
             SetStatus("Preview the view to render on your server.", isGuidance: true);
+        }
+        else if (separator > 0 && GatewayConnections.IsGateway(key[..separator]))
+        {
+            string provider = key[..separator];
+            string id = key[(separator + 1)..];
+            if (GatewayConnections.Find(provider) is not { IsReady: true } connection ||
+                !connection.Models.Any(model => model.Id == id)) return;
+            selectedGatewayModelId = id;
+            InvalidatePreview();
+            SelectedModelKey = provider;
+            SetStatus(CloudStatus(provider), isGuidance: true);
         }
         else
             SelectedModelKey = key;
@@ -633,19 +657,18 @@ internal sealed class CaptureCoordinator
     private RenderChoice CurrentChoice()
     {
         var model = SelectedModel ?? throw new InvalidOperationException(ModelUnavailableMessage);
-        bool cloud = IsCloud(model.ProviderId);
-        var destination = cloud
-            ? model.ProviderId switch
-            {
-                "google" => GoogleImageProvider.Origin,
-                "xai" => XaiImageProvider.Origin,
-                "bfl" => BflImageProvider.Origin,
-                _ => OpenAiImageProvider.Origin
-            }
-            : model.ServerOrigin ?? Endpoint;
+        var gateway = GatewayConnections.Find(model.ProviderId);
+        var destination = model.ProviderId switch
+        {
+            "openai" => OpenAiImageProvider.Origin,
+            "google" => GoogleImageProvider.Origin,
+            "xai" => XaiImageProvider.Origin,
+            "bfl" => BflImageProvider.Origin,
+            _ => gateway?.ApiBase ?? model.ServerOrigin ?? Endpoint
+        };
         bool includeNames = ProviderCatalogue.OffersSceneNames(model.ProviderId) && ConnectionSettings.IncludeNames;
         return new(model, destination, model.Identity == ProjectPin, SelectedPreset, UserPrompt, includeNames, SamplingSteps,
-            UseRhinoMaterials && RhinoMaterialGuidance.Supports(model, SelectedPreset));
+            UseRhinoMaterials && RhinoMaterialGuidance.Supports(model, SelectedPreset), gateway?.Name);
     }
 
     private string PreviewFingerprint(RhinoDoc doc)
@@ -1046,8 +1069,11 @@ internal sealed class CaptureCoordinator
                 "xai" => new XaiImageProvider(key, cloudAllowed, new RhinoImageProcessor(), modelId: choice.Model.Capabilities.Id),
                 "bfl" => new BflImageProvider(key, cloudAllowed, new RhinoImageProcessor(), modelId: choice.Model.Capabilities.Id),
                 "server" => LocalProviderClient.ForServer(choice.Destination, key, choice.Model.Capabilities.Id, new RhinoImageProcessor()),
-                _ => new LocalProviderClient(choice.Destination, token, modelId: choice.Model.Capabilities.Id,
-                    images: new RhinoImageProcessor())
+                "local" or "managed" => new LocalProviderClient(choice.Destination, token, modelId: choice.Model.Capabilities.Id,
+                    images: new RhinoImageProcessor()),
+                _ when GatewayConnections.Find(choice.ProviderId) is { IsReady: true } gateway && gateway.ApiBase == choice.Destination
+                    => GatewayConnections.CreateProvider(gateway, new RhinoImageProcessor(), choice.Model.Capabilities.Id),
+                _ => throw new InvalidOperationException("The cloud connection changed. Preview again before rendering.")
             };
             var caps = await provider.DiscoverAsync(ct).ConfigureAwait(false);
             var available = caps.Models.SingleOrDefault(model => model.Id == choice.Model.Capabilities.Id && model.Version == choice.Model.Capabilities.Version)
@@ -1111,9 +1137,15 @@ internal sealed class CaptureCoordinator
                 ? await xai.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : provider is BflImageProvider bfl
                 ? await bfl.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
+                : provider is OpenRouterImageProvider router
+                ? await router.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
+                : provider is CompatibleImageProvider compatible
+                ? await compatible.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : choice.ProviderId is ("managed" or "server") && provider is LocalProviderClient local
                 ? await local.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : await provider.RenderAsync(captured.Manifest, assets, intent, plan, progress, ct).ConfigureAwait(false);
+            if (GatewayConnections.IsGateway(choice.ProviderId))
+                result = result with { Metadata = result.Metadata with { ConnectionName = choice.ConnectionName } };
             var saved = await Task.Run(() => SaveCompletedImage(directory, captured, result, destination), CancellationToken.None).ConfigureAwait(false);
             await OnUi(() =>
             {
@@ -1277,7 +1309,9 @@ internal sealed class CaptureCoordinator
             ProjectRenders = ProjectRenderIndex.Append(RhinoDoc.FromRuntimeSerialNumber(documentSerial),
                 new(result.Metadata.ResultId, path, ModelDisplay(result.Metadata), captured.ViewName, captured.DisplayStyle,
                     frame.Width, frame.Height, result.Metadata.CompletedAt, result.Metadata.IsUnchangedReference,
-                    saved.Temporary ? null : saved.AutomaticPath, Temporary: saved.Temporary),
+                    saved.Temporary ? null : saved.AutomaticPath, Temporary: saved.Temporary,
+                    GatewayModel: GatewayConnections.IsGateway(result.Metadata.ProviderId)
+                        ? new(result.Metadata.ProviderId, result.Metadata.ModelId, result.Metadata.ModelVersion) : null),
                 ProjectRenders);
     }
 
@@ -1289,6 +1323,7 @@ internal sealed class CaptureCoordinator
         "bfl" => "BFL · " + metadata.ModelId,
         "managed" => "Local · " + metadata.ModelId,
         "server" => "Your server · " + metadata.ModelId,
+        _ when GatewayConnections.IsGateway(metadata.ProviderId) => (metadata.ConnectionName ?? CloudName(metadata.ProviderId)) + " · " + metadata.ModelId,
         _ => metadata.ModelId
     };
 
@@ -1398,7 +1433,7 @@ internal sealed class CaptureCoordinator
     }
 
     private sealed record RenderChoice(RenderModelProfile Model, Uri Destination, bool ProjectPinned,
-        RepresentationPreset Preset, string UserPrompt, bool IncludeNames, int? SamplingSteps = null, bool UseRhinoMaterials = false)
+        RepresentationPreset Preset, string UserPrompt, bool IncludeNames, int? SamplingSteps = null, bool UseRhinoMaterials = false, string? ConnectionName = null)
     {
         public string ProviderId => Model.ProviderId;
     }
@@ -1463,6 +1498,7 @@ internal static class LocalHistory
                     "xai" => "xaiCloud",
                     "bfl" => "bflCloud",
                     "server" => "yourServer",
+                    _ when GatewayConnections.IsGateway(model.ProviderId) => "cloudGateway",
                     _ => "loopbackReferenceServer"
                 },
                 preparedReferenceSha256 = ContentDigest.Sha256(preparedReference)

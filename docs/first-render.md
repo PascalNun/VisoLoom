@@ -17,6 +17,7 @@ Run `VisoLoom` and choose **Current view**. For a saved composition, select a Na
 Open **Settings…** and choose one route.
 
 - **Cloud providers** — Click **Connect…** beside OpenAI, Google, xAI or Black Forest Labs. Enter your API key and click **Connect**. Look for **Connected · Key saved**. The connection check sends no scene. The key is kept in the operating system’s credential store. **Manage…** lets you refresh models or disconnect and forget the key.
+- **Additional cloud connections** — Under Cloud providers, choose **Add connection…** for OpenRouter, Langdock or an OpenAI-compatible image service. Give the connection a name, enter its API key and, for a custom service, its HTTPS API base address. [Connection details](architecture/image-gateways.md) explains the accepted models and endpoint formats.
 - **Local models** — On a computer with the [local runtime prepared](../engine/README.md), use **Browse models…** to see available packages and their requirements. Choose **Use existing files…** to link compatible files you already have. On a configured Mac the engine starts when you select an installed model. **Installed** means the files are present. **Ready** means the engine can offer the model.
 - **Your server** — Choose **Add server…**, enter the HTTPS address and access token supplied by the person running the VisoLoom service, then select **Check connection**. A general image server needs to support the [VisoLoom protocol](architecture/local-server-protocol.md).
 
@@ -35,7 +36,7 @@ Open **Scene guidance → View full prompt…** after previewing. Check the inst
 | Route | What to check |
 | --- | --- |
 | Local FLUX | The engine works on this computer with the prepared image and compact instructions. Model downloads need a connection to the file host. |
-| Cloud | The provider receives the prepared image and composed instructions, including a summary of the Rhino view and materials. Only the OpenAI connection offers **Include scene names and descriptions**. This adds layer and material names and material descriptions. Visible lettering and anything you type can still identify a project. |
+| Cloud | The provider receives the prepared image and composed instructions, including a summary of the Rhino view and materials. Only the OpenAI connection offers **Include scene names and descriptions**. This adds layer and material names and material descriptions. Visible lettering and anything you type can still identify a project. A gateway may forward the request to an upstream provider. Check the service’s routing and data policy for confidential work. |
 | Your server | The prepared image, instructions and framing information go to [your server](architecture/your-server.md). Check with its operator about storage and access. |
 
 If a drawing contains sensitive labels, hide them in Rhino and update the preview. The cloud adapters do not upload the `.3dm` file.

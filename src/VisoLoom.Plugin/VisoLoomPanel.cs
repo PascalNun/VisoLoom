@@ -679,6 +679,11 @@ public sealed class VisoLoomPanel : Panel
         AddCloud("bfl", "Black Forest Labs", BflImageProvider.AccountModel(BflImageProvider.ModelId),
             ConnectionSettings.BflIsReady, ConnectionSettings.AvailableBflModels.Where(model => BflImageProvider.IsCuratedModel(model.Id)));
 
+        foreach (var connection in GatewayConnections.Available.Where(connection => connection.IsReady))
+            foreach (var capability in connection.Models)
+                choices.Add(new(connection.ProviderId + ":" + capability.Id, "Cloud", capability.DisplayName,
+                    "Cloud · " + connection.Name, Subgroup: connection.Name, ModelId: capability.Id, Version: capability.Version));
+
         foreach (var server in ConnectionSettings.ServerCapabilities?.Models ?? [])
             choices.Add(new("server:" + server.Id, "Your server", ModelName(server.DisplayName),
                 "Your server · " + ConnectionSettings.ServerOrigin?.Authority, ModelId: server.Id, Version: server.Version));
@@ -693,7 +698,8 @@ public sealed class VisoLoomPanel : Panel
             ? providerKey + ":" + profile.Capabilities.Id : session.SelectedModelKey;
         var current = choices.Find(choice => choice.Key == currentKey)
             ?? new(currentKey, "", ModelName(profile?.Capabilities.DisplayName ?? currentKey), "Model", "Unavailable");
-        if (session.UsingProjectPin && session.ProjectPin is { } saved &&
+        if (session.ProjectPin is { } saved && (session.UsingProjectPin ||
+            GatewayConnections.IsGateway(providerKey) && saved.ProviderId == providerKey) &&
             (profile is null || !choices.Any(choice => choice.Key == currentKey)) &&
             (providerKey != "managed" || current.Status != "Installed"))
         {
@@ -705,6 +711,7 @@ public sealed class VisoLoomPanel : Panel
                 "xai" => "Cloud · xAI",
                 "bfl" => "Cloud · Black Forest Labs",
                 "server" => "Your server",
+                _ when GatewayConnections.IsGateway(saved.ProviderId) => "Cloud · " + (GatewayConnections.Find(saved.ProviderId)?.Name ?? "Connection unavailable"),
                 _ => "Model"
             };
             string section = providerKey switch { "managed" => "This computer", "server" => "Your server", _ => "Cloud" };
@@ -736,7 +743,7 @@ public sealed class VisoLoomPanel : Panel
 
         static string CloudProviderName(string key) => key switch
         {
-            "openai" => "OpenAI", "google" => "Google", "xai" => "xAI", "bfl" => "Black Forest Labs", _ => ""
+            "openai" => "OpenAI", "google" => "Google", "xai" => "xAI", "bfl" => "Black Forest Labs", _ => GatewayConnections.Find(key)?.Name ?? ""
         };
     }
 
@@ -767,7 +774,7 @@ public sealed class VisoLoomPanel : Panel
         "google" when GoogleImageProvider.IsImageModel(pin.ModelId) => GoogleImageProvider.AccountModel(pin.ModelId).DisplayName,
         "xai" when XaiImageProvider.IsImageModel(pin.ModelId) => XaiImageProvider.AccountModel(pin.ModelId).DisplayName,
         "bfl" when BflImageProvider.IsCuratedModel(pin.ModelId) => BflImageProvider.AccountModel(pin.ModelId).DisplayName,
-        _ => pin.ModelId
+        _ => GatewayConnections.Find(pin.ProviderId)?.Models.FirstOrDefault(model => model.Id == pin.ModelId)?.DisplayName ?? pin.ModelId
     });
 
     private void SessionChanged(object? sender, EventArgs e)
@@ -887,9 +894,10 @@ public sealed class VisoLoomPanel : Panel
             "xai" => "Sends the source image and scene guidance to xAI.",
             "bfl" => "Sends the source image and scene guidance to Black Forest Labs.",
             "local" when captureTest => "Capture test returns the source image.",
+            _ when GatewayConnections.Find(session.SelectedProvider) is { } gateway => $"Sends the source image and scene guidance to {gateway.Name} ({gateway.ApiBase.Authority}).",
             _ => ""
         };
-        cancel.Text = session.ActiveProvider is "openai" or "google" or "xai" or "bfl" ? "Stop waiting" : "Cancel";
+        cancel.Text = session.ActiveProvider is { } active && CaptureCoordinator.IsCloud(active) ? "Stop waiting" : "Cancel";
         settings.Enabled = !session.IsBusy;
         cancel.Enabled = cancel.Visible = session.ActiveProvider is not null;
         bool previewCurrent = RhinoDoc.FromRuntimeSerialNumber(serial) is { } previewDoc && session.PreviewIsCurrent(previewDoc);
@@ -914,6 +922,7 @@ public sealed class VisoLoomPanel : Panel
             "server" => "Sends the prepared image, composed prompt, camera, framing and units to your server.",
             "openai" or "google" or "xai" or "bfl" => "Uses the Rhino capture, composed prompt, camera, framing, units, active clipping planes and material context. Names depend on your connection settings.",
             "local" when captureTest => "Returns the captured image.",
+            _ when GatewayConnections.IsGateway(session.SelectedProvider) => "Uses the Rhino capture, composed prompt, camera, framing, units, active clipping planes and material context.",
             _ => "Choose a model to see what it uses."
         };
         rhinoMaterials.Visible = session.OffersRhinoMaterials;
@@ -927,7 +936,7 @@ public sealed class VisoLoomPanel : Panel
         {
             "managed" => materialGuidanceEnabled ? "Rhino materials" : "Image and prompt",
             "server" => "Image, prompt and framing",
-            "openai" or "google" or "xai" or "bfl" => "Image, prompt and Rhino context",
+            _ when CaptureCoordinator.IsCloud(session.SelectedProvider) => "Image, prompt and Rhino context",
             _ => ""
         };
         images.Update(prepared, session.RecentRenders, session.ProjectRenders);

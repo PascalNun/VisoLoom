@@ -25,6 +25,10 @@ internal sealed record ProjectModelPin(string ProviderId, string ModelId, string
 {
     public const string DocumentKey = "VisoLoom\\ModelPinV1";
 
+    private static bool IsModelIdentifier(string providerId, string? value) => GatewayConnections.IsGateway(providerId)
+        ? GatewayConnections.IsModelIdentifier(value)
+        : ServerModelProfile.IsIdentifier(value);
+
     public static ProjectModelPin? Parse(string? json)
     {
         if (json is null || json.Length is 0 or > 1024)
@@ -33,7 +37,7 @@ internal sealed record ProjectModelPin(string ProviderId, string ModelId, string
         {
             var pin = JsonSerializer.Deserialize<ProjectModelPin>(json, WireJson.Options);
             return pin is not null && ServerModelProfile.IsIdentifier(pin.ProviderId) &&
-                ServerModelProfile.IsIdentifier(pin.ModelId) && ServerModelProfile.IsIdentifier(pin.ModelVersion) &&
+                IsModelIdentifier(pin.ProviderId, pin.ModelId) && IsModelIdentifier(pin.ProviderId, pin.ModelVersion) &&
                 (pin.ProviderId == "server" ? pin.ServerId is { Length: 64 } id && id.All(Uri.IsHexDigit) : pin.ServerId is null) ? pin : null;
         }
         catch (JsonException) { return null; }

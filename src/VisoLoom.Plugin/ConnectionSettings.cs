@@ -124,6 +124,7 @@ internal static class ConnectionSettings
         availableGoogleModels = ReadListedModels(GoogleListedKey);
         availableXaiModels = ReadListedModels(XaiListedKey);
         availableBflModels = ReadListedModels(BflListedKey);
+        GatewayConnections.Load();
     }
 
     public static string Configure(string key, bool includeNames) => Connect(ref apiKey, CredentialOrigin, key, includeNames);
@@ -184,6 +185,7 @@ internal static class ConnectionSettings
         serverToken = "";
         ServerConnected = false;
         ServerCapabilities = null;
+        GatewayConnections.ClearSession();
         NotifyChanged();
     }
 
@@ -262,7 +264,7 @@ internal static class ConnectionSettings
         catch (Exception ex) when (StoreUnavailable(ex)) { return ""; }
     }
 
-    private static void NotifyChanged()
+    internal static void NotifyChanged()
     {
         Revision++;
         Changed?.Invoke(null, EventArgs.Empty);

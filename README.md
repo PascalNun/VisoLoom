@@ -34,7 +34,7 @@ Choose a destination in **Settings…**, then select a specific model in the Ren
 | Destination | What you need |
 | --- | --- |
 | **This computer** | A [prepared local engine](engine/README.md) and compatible model files. On a configured Mac, selecting an installed model starts the engine. |
-| **Cloud providers** | An API key for OpenAI, Google, xAI or Black Forest Labs. Available models depend on the provider and account. Rendering may incur charges. |
+| **Cloud providers** | An API key for OpenAI, Google, xAI or Black Forest Labs. **Add connection…** also supports OpenRouter, Langdock and [OpenAI-compatible image endpoints](docs/architecture/image-gateways.md). Available models depend on the account. Rendering may incur charges. |
 | **Your server** | The HTTPS address and access token for a [VisoLoom-compatible service](docs/architecture/your-server.md). |
 
 ## What the image model receives

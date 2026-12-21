@@ -36,6 +36,8 @@ internal static class AccountListRefresh
                     providers.Add(RefreshAsync(new XaiImageProvider(ConnectionSettings.XaiApiKey, true, new RhinoImageProcessor()), ConnectionSettings.SetAvailableXaiModels));
                 if (ConnectionSettings.BflIsReady)
                     providers.Add(RefreshAsync(new BflImageProvider(ConnectionSettings.BflApiKey, true, new RhinoImageProcessor()), ConnectionSettings.SetAvailableBflModels));
+                foreach (var connection in GatewayConnections.Available.Where(connection => connection.IsReady))
+                    providers.Add(RefreshGatewayAsync(connection));
                 published = (await Task.WhenAll(providers).ConfigureAwait(false)).Any(listed => listed);
             }
             finally
@@ -45,6 +47,30 @@ internal static class AccountListRefresh
                 Volatile.Write(ref inFlight, 0);
             }
         });
+    }
+
+    private static async Task<bool> RefreshGatewayAsync(GatewayConnection connection)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var capabilities = await GatewayConnections.RefreshModelsAsync(connection, timeout.Token).ConfigureAwait(false);
+            if (Application.Instance is { } app)
+                app.AsyncInvoke(Publish);
+            else
+                Publish();
+            return capabilities.Models.Count != 0;
+
+            void Publish()
+            {
+                try { GatewayConnections.PublishIfCurrent(connection, capabilities); }
+                catch (Exception ex) when (ex is ArgumentException || ConnectionSettings.StoreUnavailable(ex)) { }
+            }
+        }
+        catch (Exception ex) when (ex is ProviderException or OperationCanceledException or HttpRequestException or ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static async Task<bool> RefreshAsync(IRenderProvider provider, Action<IReadOnlyList<ModelCapabilities>> publish)

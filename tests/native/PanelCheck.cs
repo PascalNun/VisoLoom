@@ -158,10 +158,32 @@ public static class PanelCheck
         var retiredSession = CaptureCoordinator.ForDocument(stale.RuntimeSerialNumber);
         bool unavailablePinDoesNotFallBack = retiredSession.UsingProjectPin && retiredSession.ProjectPin == retired &&
             retiredSession.SelectedModel is null && !retiredSession.IsConfigured;
+        var gatewayModel = CompatibleImageProvider.EditModel("studio/image-editor:latest");
+        var first = new GatewayConnection("gateway-" + Guid.NewGuid().ToString("N"), "Studio A", GatewayConnectionType.OpenAiCompatible,
+            new Uri("https://studio-a.example/v1/"), "fixture-key", gatewayModel.Id, [gatewayModel]);
+        var second = new GatewayConnection("gateway-" + Guid.NewGuid().ToString("N"), "Studio B", GatewayConnectionType.OpenAiCompatible,
+            new Uri("https://studio-b.example/v1/"), "fixture-key", gatewayModel.Id, [gatewayModel]);
+        var inventory = typeof(GatewayConnections).GetProperty(nameof(GatewayConnections.Available))!;
+        inventory.SetValue(null, new[] { first, second });
+        restored.ChooseModel(reopened, first.ProviderId + ":" + gatewayModel.Id);
+        var expectedGateway = new ProjectModelPin(first.ProviderId, gatewayModel.Id, gatewayModel.Version);
+        bool exactGatewayModel = restored.IsConfigured && restored.SelectedModel?.Identity == expectedGateway &&
+            ProjectModelPin.Parse(reopened.Strings.GetValue(ProjectModelPin.DocumentKey)) == expectedGateway;
+        string gatewayPath = Path.Combine(Path.GetDirectoryName(report)!, "gateway-pin.3dm");
+        if (!reopened.SaveAs(gatewayPath)) throw new IOException("Could not save the gateway fixture.");
+        using var gatewayDocument = RhinoDoc.OpenHeadless(gatewayPath) ?? throw new IOException("Could not reopen the gateway fixture.");
+        var gatewaySession = CaptureCoordinator.ForDocument(gatewayDocument.RuntimeSerialNumber);
+        bool gatewayRestoresExactConnection = gatewaySession.UsingProjectPin && gatewaySession.SelectedModel?.Identity == expectedGateway;
+        inventory.SetValue(null, new[] { second });
+        bool gatewayMissingDoesNotSubstitute = gatewaySession.SelectedModel is null && !gatewaySession.IsConfigured;
+        gatewaySession.ChooseModel(gatewayDocument, second.ProviderId + ":" + gatewayModel.Id);
+        bool gatewayExplicitSwitch = gatewaySession.IsConfigured && gatewaySession.SelectedModel?.Identity == expectedGateway with { ProviderId = second.ProviderId };
+        inventory.SetValue(null, Array.Empty<GatewayConnection>());
         File.WriteAllText(report, JsonSerializer.Serialize(new
         {
             startsWithCaptureTest, selectionStoresExactChoice, reopenedExactSelection,
-            sameChoiceDoesNotModify, changeStoresNewChoice, diagnosticsKeepsRememberedModel, unavailablePinDoesNotFallBack
+            sameChoiceDoesNotModify, changeStoresNewChoice, diagnosticsKeepsRememberedModel, unavailablePinDoesNotFallBack,
+            exactGatewayModel, gatewayRestoresExactConnection, gatewayMissingDoesNotSubstitute, gatewayExplicitSwitch
         }));
     }
 

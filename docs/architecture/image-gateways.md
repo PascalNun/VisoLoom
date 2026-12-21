@@ -1,50 +1,37 @@
 # Additional image connections
 
-For contributors integrating company-managed AI services and image model gateways. A designer should be able to use an existing organisational account directly from the Render panel.
+For designers and studio administrators connecting VisoLoom to a cloud gateway or an existing image service.
 
-## Provider routes
+Open **Settings → Cloud providers → Add connection…**. Choose a connection type, give it a recognisable name and enter the API key. For a custom endpoint, enter the HTTPS API base address, including any path prefix. Connect to discover the image models available to that key. The check reads the model list without sending a Rhino view or generating an image.
 
-A destination is the service that receives the prepared Rhino capture. A model is the image editor available through that destination. A connection can expose several editors, using their exact identifiers.
+Return to the Render panel and choose a model under the connection's name. VisoLoom keeps that connection and exact model identifier with the project, even when the same model is offered by another service. Use Settings to refresh the model list, replace the saved key or remove the connection. Keys are saved in the computer's credential store.
 
-| Candidate | Published image route | Implementation decision |
+## Connection types
+
+| Connection | Setup | Image editing API |
 | --- | --- | --- |
-| amber | Native chat tool `imageGeneration`, with uploaded files passed by ID. Tool support through the API is experimental. | [Verify the tenant](amber-image-editing.md) before choosing an adapter. |
-| Langdock | Regional OpenAI-style `POST /openai/{region}/v1/images/edits` accepts reference files and returns an encoded image. | Strong candidate for the configurable edit endpoint. Verify the workspace key, region and model profile. [Image Edits API](https://docs.langdock.com/en/developer/completion-api/openai-image-edits) |
-| MeinGPT | The workspace supports reference-guided generation. Its public API lists assistant and workflow execution. | Investigate availability of image-tool results through the assistant API. [Image generator](https://meingpt.com/docs/platform/image-generator) · [API overview](https://meingpt.com/en/docs/api) |
-| nele.ai | Workspace image generation with Gemini and GPT Image. | Verify a public reference-image edit route before considering an adapter. [Image generation documentation](https://www.nele.ai/de/funktionen/wissenswertes/ki-modelle/bildgenerierung-mit-ki-von-nele-ai-fuer-unternehmen) |
-| LiteLLM Proxy | OpenAI-shaped `POST /v1/images/edits` | First candidate for a configurable edit endpoint. Use a configured image-editing deployment and test its request constraints. [API reference](https://docs.litellm.ai/api-reference) |
-| OpenRouter | `POST /api/v1/images` with reference images in `input_references` | A dedicated JSON image request covers compatible models across several providers. Discover image endpoints and check reference-image support. [Image API guide](https://openrouter.ai/blog/tutorials/image-generation/) |
-| Open WebUI | `POST /api/v1/images/edit` | Relevant for studios operating their own AI infrastructure. Its image catalogue reports editing capability. [Image API reference](https://docs.openwebui.com/reference/api/audio-and-images/) |
-| VisoLoom server | Existing prepared-image job protocol | Use the current server connection for a studio GPU host or an administrator-managed adapter. [Your server](your-server.md) |
+| OpenRouter | OpenRouter API key | [Image API](https://openrouter.ai/blog/tutorials/image-generation/) using references and the image model catalogue |
+| Langdock | Personal Model Gateway API key and EU or US region | [OpenAI-style image edits](https://docs.langdock.com/en/developer/completion-api/openai-image-edits) |
+| OpenAI-compatible endpoint | HTTPS base address such as `https://studio.example/v1` and a key from the service administrator | `GET models` and `POST images/edits` relative to the base address |
 
-These are integration candidates. The public contracts and model listings are useful for choosing tests. Actual image editing, supported sizes, credentials and result retrieval need separate verification. Chat and image routes can have different capabilities and billing.
+An OpenAI-compatible image service must implement image editing, accept a PNG reference and prompt, and return an image using the OpenAI image-edit response format. Compatibility with the chat completions API alone is insufficient. VisoLoom gives discovered GPT Image models their compatible size profiles. For a deployment with a custom image model identifier, enter the exact identifier supplied by its administrator. The service must accept the image-edit request and supported frame sizes.
 
-## Settings and Render panel
+OpenRouter exposes models through a dedicated image catalogue; VisoLoom selects from image editors with reference input and supported frame sizes. The chosen model ID stays explicit in the request. Langdock uses its regional Model Gateway and allows selection from compatible image-edit deployments. Cloud usage is governed by the selected service's account, routes and terms.
 
-Add an **Add connection…** action under Cloud providers once the first additional adapter is working. It opens a small form.
+The adapters use the existing preview, output sizing, prompt inspection, progress, comparison and image saving workflow. The prepared image, prompt and Rhino scene summary go to the gateway. A gateway may route the request to an upstream model provider. Check the organisation's approved processing regions, retention terms and upstream services before sending confidential designs.
 
-| Field | Purpose |
+## Technical reference
+
+The adapter implements `IRenderProvider` and returns a validated result with exact connection and model identity. Discovery is separate from generation, and render submission checks that the selected model and size profile remain available. Requests use the selected HTTPS API base; adapter code preserves the path prefix and restricts redirects and external result handling. Model lists are cached independently of credentials.
+
+HTTP fixtures cover the supported request and result contracts. Live account tests require a configured account and an explicit render.
+
+## Further connections
+
+| Service | API and integration status |
 | --- | --- |
-| Name | Identifies the organisation or service, for example Studio AI. |
-| Connection type | Selects a supported API contract, such as OpenAI-compatible image editing. |
-| Base URL | The administrator-supplied HTTPS API address. Preserve required path prefixes for compatible gateways. |
-| API key | Stored with the existing credential store, scoped to this connection. |
-| Refresh models | Discovers the exact identifiers exposed to the account, then shows compatible image editors. |
-| Test image edit | An explicit small synthetic edit that verifies the connection and response format. Show the outcome and model used. |
-
-A connected destination appears with its name in the Render model picker. Models retain their exact connection identity and identifier in the project preference and render history. A disconnected destination stays out of the available models. Reuse the source preview, output sizing, prompt inspection, progress, comparison and image saving already in VisoLoom.
-
-## Implementation boundary
-
-The current `IRenderProvider` interface accepts the scene, prepared assets, instructions and frame plan, and returns a validated image. Keep the existing provider boundary. Add a configurable endpoint for the verified OpenAI-shaped edit contract first. Keep other request and response shapes in their respective adapters. A studio with an unusual backend can implement the existing VisoLoom server protocol in an external bridge.
-
-Discovery and preparation need a model-specific profile with confirmed reference input and image output, accepted image size and format, and supported parameters. Avoid inferring editing support from a text model's name or a generic image-input flag. A model with no verified size profile needs a limited acceptance fixture before it is offered for everyday rendering.
-
-Keep credentials within the selected connection's approved origin. Validate redirects and result locations, bound response sizes and decoded pixels, and handle cancellation and timeouts using the existing provider failure flow. Record the actual route and model, and the reported charge where available. Respect the firm's allowed processing regions, retention terms and upstream provider policy. Gateways may route to another host for inference. An organisation's gateway should only use routes its administrators have approved.
-
-## Development order
-
-1. Investigate amber with a small synthetic reference using the approved tenant account. If successful, pin the supported edit contract.
-2. Build the first reusable configurable image-edit connection against a documented compatible endpoint and an HTTP fixture. Test model discovery, actual reference delivery, output decoding, failure and cancellation.
-3. Add named connections to Settings and the existing model picker. Verify persistence, credential separation and switching destinations in Rhino.
-4. Add another gateway only when its verified editing contract and a useful target deployment justify it.
+| amber | Native chat tool `imageGeneration`, with uploaded files passed by ID. [Tenant validation](amber-image-editing.md) remains necessary before integration. |
+| MeinGPT | [Assistant and workflow API](https://meingpt.com/en/docs/api). Investigate availability of image-tool results. |
+| nele.ai | [Image generation](https://www.nele.ai/de/funktionen/wissenswertes/ki-modelle/bildgenerierung-mit-ki-von-nele-ai-fuer-unternehmen). Verify a public reference-image edit route. |
+| Open WebUI | [Image API](https://docs.openwebui.com/reference/api/audio-and-images/) with its own edit contract. |
+| VisoLoom server | [Your server](your-server.md) supports the existing prepared-image job protocol for a studio GPU host or an administrator-managed bridge. |

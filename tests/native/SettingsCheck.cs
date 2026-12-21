@@ -17,7 +17,7 @@ public static class SettingsCheck
         // Consent on connect: a stored key is the connection. No flags remain to stage.
         var connectionType = typeof(ConnectionSettings);
         connectionType.GetField("apiKey", stateFlags)!.SetValue(null, "fixture-key");
-        ConnectionSettings.SetAvailableOpenAiModels([OpenAiImageProvider.Model]);
+        connectionType.GetField("availableOpenAiModels", stateFlags)!.SetValue(null, new[] { OpenAiImageProvider.Model });
 
         bool savingChanged = false;
         using var settings = new ConnectionSettingsControl(imageSaving: ImageSavingSettings.CreateControl(null, _ => savingChanged = true));
@@ -78,43 +78,89 @@ public static class SettingsCheck
             Verify("providerRowsIndependent", googleDetails.Visible && Visible(googleKey) && !openAiDetails.Visible);
             ById<Button>("google-connection").PerformClick();
 
+            ById<Button>("gateway-add").PerformClick();
+            var gatewayEditor = ById<Panel>("gateway-editor");
+            var gatewayType = ById<DropDown>("gateway-type");
+            var gatewayEndpoint = ById<TextBox>("gateway-endpoint");
+            var gatewayRegion = ById<DropDown>("gateway-region");
+            var gatewayModelId = ById<TextBox>("gateway-model-id");
+            var gatewayKey = ById<PasswordBox>("gateway-key");
+            var gatewayConnect = Button("Connect", gatewayEditor);
+            Verify("gatewayOpenRouterForm", Visible(gatewayKey) && !Visible(gatewayEndpoint) && !Visible(gatewayRegion) && !Visible(gatewayModelId));
+            gatewayType.SelectedIndex = 1;
+            Verify("gatewayCompatibleForm", Visible(gatewayEndpoint) && Visible(gatewayModelId) && !Visible(gatewayRegion));
+            Verify("gatewayKeyRequired", !gatewayConnect.Enabled);
+            gatewayKey.Text = "fixture-entry-only";
+            Verify("gatewayKeyTyping", gatewayConnect.Enabled && ConnectionSettings.Revision == revision);
+            gatewayType.SelectedIndex = 2;
+            Verify("gatewaySwitchClearsKey", gatewayKey.Text.Length == 0 && !gatewayConnect.Enabled);
+            Verify("gatewayLangdockForm", Visible(gatewayRegion) && !Visible(gatewayEndpoint) && !Visible(gatewayModelId));
+            ById<Button>("gateway-add").PerformClick();
+            Verify("gatewayFormCollapses", !Descendants(settings).Any(control => control.ID == "gateway-editor"));
+
+            var gateway = GatewayConnections.Prepare(null, "Fixture studio", GatewayConnectionType.OpenAiCompatible,
+                new Uri("https://studio.example/proxy/v1"), "fixture-secret", "studio/image");
+            var another = GatewayConnections.Prepare(null, "Fixture studio two", GatewayConnectionType.OpenAiCompatible,
+                gateway.ApiBase, "fixture-secret-two", "studio/image");
+            var serialize = typeof(GatewayConnections).GetMethod("Serialize", stateFlags)!;
+            string saved = (string)serialize.Invoke(null, new object[] { new[] { gateway, another } })!;
+            Verify("gatewaySettingsOmitKeys", !saved.Contains("fixture-secret") && saved.Contains(gateway.ProviderId) && saved.Contains(another.ProviderId));
+            Verify("gatewayPreservesBasePrefix", gateway.ApiBase.AbsoluteUri == "https://studio.example/proxy/v1/");
+            Verify("gatewayIdentityIsDistinct", gateway.ProviderId != another.ProviderId);
+            var scope = typeof(GatewayConnections).GetMethod("CredentialId", stateFlags)!;
+            string credentialScope(GatewayConnection connection, Uri uri) => (string)scope.Invoke(null, [connection.ProviderId, uri])!;
+            Verify("gatewayCredentialScope", credentialScope(gateway, gateway.ApiBase) != credentialScope(another, another.ApiBase) &&
+                credentialScope(gateway, gateway.ApiBase) != credentialScope(gateway, new Uri("https://studio.example/other/v1/")));
+
             var browseModels = Button("Browse models…");
             var useExisting = Button("Use existing files…");
             if (Visible(Button("Change…"))) browseModels.PerformClick();
             if (Visible(Button("Choose folder…", settings))) useExisting.PerformClick();
             browseModels.PerformClick();
             Verify("catalogueAndDownloadFolder", HasVisibleLabel("Download folder") && Visible(Button("Change…")));
-            var token = ById<PasswordBox>("huggingface-token");
-            tokenWidth = (int)token.Width;
-            var saveToken = Button("Save token");
-            var forgetToken = Button("Forget");
-            var hasToken = HasVisibleLabel("Token saved");
-            // Painted width, not Visible: a collapsed field still reports
-            // Visible while painting nothing, which is exactly the
-            // one-pixel row bug this check exists to catch.
-            Verify("tokenRow", HasVisibleLabel("Hugging Face token") && token.Width >= 40 &&
-                (hasToken || HasVisibleLabel("No token saved")) && !saveToken.Enabled &&
-                hasToken == forgetToken.Visible &&
-                Visible(Descendants(settings).OfType<LinkButton>().First(button => button.Text == "Create a token on huggingface.co")));
-            // Typing alone must never touch the credential store, only the
-            // save button stores; the fixture never clicks it.
-            token.Text = "fixture-entry-only";
-            Verify("tokenTypingUnlocksSave", saveToken.Enabled);
-            token.Text = "";
-            Verify("tokenEntryClears", token.Text.Length == 0 && !saveToken.Enabled);
-            useExisting.PerformClick();
-            Verify("existingFilesInline", Visible(Button("Choose folder…")) && !HasVisibleLabel("Download folder"));
-            useExisting.PerformClick();
+            // The native layout pass follows the catalogue visibility change.
+            check.Enabled = false;
+            Application.Instance.AsyncInvoke(() =>
+            {
+                try { CheckExpandedCatalogue(); }
+                catch (Exception ex) { error = ex.ToString(); check.Text = "Check failed"; }
+                finally { check.Enabled = true; }
+            });
 
-            var options = Button("Options…");
-            if (HasVisibleLabel("Additional copy")) options.PerformClick();
-            options.PerformClick();
-            Verify("savingOptionsInline", HasVisibleLabel("Additional copy") && HasVisibleLabel("No additional folder"));
-            options.PerformClick();
-            Verify("savingOptionsCollapse", !HasVisibleLabel("Additional copy"));
-            Verify("serverEmptyState", HasVisibleLabel("No server added") && HasVisibleLabel("Use a model running on another machine") && Visible(Button("Add server…")));
-            openAi.PerformClick();
-            Record("checked");
+            void CheckExpandedCatalogue()
+            {
+                var token = ById<PasswordBox>("huggingface-token");
+                tokenWidth = (int)token.Width;
+                var saveToken = Button("Save token");
+                var forgetToken = Button("Forget");
+                var hasToken = HasVisibleLabel("Token saved");
+                // Painted width, not Visible: a collapsed field still reports
+                // Visible while painting nothing, which is exactly the
+                // one-pixel row bug this check exists to catch.
+                Verify("tokenRow", HasVisibleLabel("Hugging Face token") && token.Width >= 40 &&
+                    (hasToken || HasVisibleLabel("No token saved")) && !saveToken.Enabled &&
+                    hasToken == forgetToken.Visible &&
+                    Visible(Descendants(settings).OfType<LinkButton>().First(button => button.Text == "Create a token on huggingface.co")));
+                // Typing alone must never touch the credential store, only the
+                // save button stores; the fixture never clicks it.
+                token.Text = "fixture-entry-only";
+                Verify("tokenTypingUnlocksSave", saveToken.Enabled);
+                token.Text = "";
+                Verify("tokenEntryClears", token.Text.Length == 0 && !saveToken.Enabled);
+                useExisting.PerformClick();
+                Verify("existingFilesInline", Visible(Button("Choose folder…")) && !HasVisibleLabel("Download folder"));
+                useExisting.PerformClick();
+
+                var options = Button("Options…");
+                if (HasVisibleLabel("Project render folder")) options.PerformClick();
+                options.PerformClick();
+                Verify("savingOptionsInline", HasVisibleLabel("Project render folder") && HasVisibleLabel("Temporary renders"));
+                options.PerformClick();
+                Verify("savingOptionsCollapse", !HasVisibleLabel("Project render folder"));
+                Verify("serverEmptyState", HasVisibleLabel("No server added") && HasVisibleLabel("Use a model running on another machine") && Visible(Button("Add server…")));
+                openAi.PerformClick();
+                Record("checked");
+            }
         }
         try { dialog.ShowModal(Application.Instance.Windows.FirstOrDefault(window => window.Title.Contains("Rhino", StringComparison.OrdinalIgnoreCase))); }
         finally
