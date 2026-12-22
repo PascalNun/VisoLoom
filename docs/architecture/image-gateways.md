@@ -30,7 +30,7 @@ HTTP fixtures cover the supported request and result contracts. Live account tes
 
 | Service | API and integration status |
 | --- | --- |
-| amber | Native chat tool `imageGeneration`, with uploaded files passed by ID. [Tenant validation](amber-image-editing.md) remains necessary before integration. |
+| Amber | On hold. The workspace generated an image, but the [public API tests](amber-image-editing.md) returned no usable image. |
 | MeinGPT | [Assistant and workflow API](https://meingpt.com/en/docs/api). Investigate availability of image-tool results. |
 | nele.ai | [Image generation](https://www.nele.ai/de/funktionen/wissenswertes/ki-modelle/bildgenerierung-mit-ki-von-nele-ai-fuer-unternehmen). Verify a public reference-image edit route. |
 | Open WebUI | [Image API](https://docs.openwebui.com/reference/api/audio-and-images/) with its own edit contract. |

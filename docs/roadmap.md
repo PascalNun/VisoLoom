@@ -34,7 +34,7 @@ Test the same views locally and through each advertised provider. Keep model dis
 
 ### Additional image connections
 
-Evaluate [named image connections](architecture/image-gateways.md) for organisational AI gateways. Start with the [amber tenant check](architecture/amber-image-editing.md). Keep this alongside the fidelity work, using the existing render-provider interface and verified image-editing contracts.
+Validate [named image connections](architecture/image-gateways.md) with the same saved view and reference image. Record model discovery and successful editing separately. [Amber](architecture/amber-image-editing.md) is on hold pending public API support for reference edits.
 
 ## Rhino material collection
 

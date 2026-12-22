@@ -1,20 +1,40 @@
-# Image editing through amber
+# Image editing through Amber
 
-For developers evaluating an amber connection for VisoLoom.
+For developers evaluating Amber as a VisoLoom render destination.
 
-The amber workspace offers **Create → Image**. The public API documents model discovery, file upload and OpenAI-compatible chat completions. Chat can accept an image for analysis. Its schema accepts the tool name `imageGeneration` and lists it as unsupported for API use. The tool examples show chat and function calls. Amber documents [image downloads](https://developers.ambersearch.de/api-reference/openai/get-generated-image.md) from Markdown links in chat replies. Whether a given tenant can generate an image from a supplied reference still needs verification. [amber workspace tools](https://helpcenter.amber.de/help/articles/9983927-chat-with-amber) · [amber chat schema](https://developers.ambersearch.de/api-reference/openai/create-chat-completion) · [OpenAI-compatible chat examples](https://developers.ambersearch.de/api-reference/openai/create-chat-completion-openai-format)
+**On hold.** The web workspace produced an image from a supplied reference. None of seven public API requests on the same tenant returned a usable image. Amber stays out of Settings and the Render panel until the public API can complete a reference edit.
 
-A call that returns a function name and arguments leaves execution with the caller. VisoLoom needs amber to execute the image edit through the work tenant and return the resulting image. Image upload and model discovery can establish that a connection works. The image edit requires its own test. [amber file upload](https://developers.ambersearch.de/api-reference/endpoint/upload-file) · [amber model discovery](https://developers.ambersearch.de/api-reference/openai/list-models)
+## What the tests established
+
+Authentication, credit checks, chat model discovery and PNG upload worked. The tests used `POST /api/beta/amberai/chat/completions` with `azure/gpt-6.1-sol` as the requested chat model. A saved configuration can override that model. The image model that would perform the edit remains unknown.
+
+| Public API request | Calls | Observed result |
+| --- | ---: | --- |
+| Edit with explicit `imageGeneration` | 2 | Neither returned an image. The repeat reported that editing was unavailable. |
+| Edit with image generation enabled in a saved configuration | 1 | Editing reported unavailable. |
+| Generate from the reference with the same configuration | 1 | Generation reported unavailable. |
+| Generate from text alone with the same configuration | 1 | Same result without a file upload. |
+| Generate from the reference with default tools and no saved configuration | 2 | JSON and streaming both returned text reporting generation disabled. The stream completed in six events. Neither reply included an image link. |
+
+The seven requests used about 0.177 API credits in total. This measures unsuccessful requests only. Several replies identified the red square even though the instruction only named a red shape. This suggests the chat model could interpret the attachment. It does not show that an image editor received it.
+
+The browser used a different conversation route, streamed events and fetched a separate PNG preview. The outgoing tools list was empty. These observations describe the web client only. They do not establish which tools ran on the server or whether other tenants have the same limits. VisoLoom should use documented API credentials and routes without depending on browser sessions.
+
+## When to retest
+
+The [chat reference](https://developers.ambersearch.de/api-reference/openai/create-chat-completion) accepts the name `imageGeneration` but says it is not officially supported. The [image download reference](https://developers.ambersearch.de/api-reference/openai/get-generated-image.md) explains how to retrieve a generated image from a Markdown link. A download route alone cannot establish that a tenant can invoke the editor.
+
+Revisit when Amber documents a supported reference edit or a tenant explicitly enables image generation for API clients. Require a returned image that preserves the reference landmarks and changes the intended region. Confirm the image model, credit use and file retention before offering the connection.
 
 ## Tenant access and cost
 
-amber's public [model catalogue](https://amber.de/modelle/) lists GPT Image 2 and newer image models. Its [pricing information](https://amber.de/preise/) treats API consumption separately from the interactive workspace subscription. Check the tenant's model availability, API credits and administrator permissions before submitting an edit.
+Amber’s public [model catalogue](https://amber.de/modelle/) lists GPT Image 2 and newer image models. Its [pricing information](https://amber.de/preise/) treats API consumption separately from the interactive workspace subscription. Check the tenant's model availability, API credits and administrator permissions before submitting an edit.
 
-amber documents hosted access in Europe and data processing safeguards. A firm's use of VisoLoom should follow the firm's agreement with amber, including the permitted image model routes and the handling of uploaded and generated files. [Product and security overview](https://amber.de/produkt/)
+Amber documents hosted access in Europe and data processing safeguards. A firm's use of VisoLoom should follow the firm's agreement with Amber, including the permitted image model routes and the handling of uploaded and generated files. [Product and security overview](https://amber.de/produkt/)
 
 ## Verify an image edit
 
-Run [the test](../../examples/amber/check_edit.py) from the repository root with Python 3 and Pillow 9.1 or later. Replace the example address with your approved amber tenant. Enter the key at the hidden terminal prompt or use `AMBER_API_KEY`. Users with the Developer role can create a key in [technical settings](https://developers.ambersearch.de/mcp/introduction#authentication).
+Run [the test](../../examples/amber/check_edit.py) from the repository root with Python 3 and Pillow 9.1 or later. Replace the example address with your approved Amber tenant. Enter the key at the hidden terminal prompt or use `AMBER_API_KEY`. Users with the Developer role can create a key in [technical settings](https://developers.ambersearch.de/mcp/introduction#authentication).
 
 First check [API access and remaining credits](https://developers.ambersearch.de/api-reference/openai/get-credits) and list the available chat models. This step uploads nothing.
 
@@ -58,7 +78,7 @@ Check the actual response format. The streaming test assembles text fragments th
 
 ## Read the result
 
-The instruction asks for a red square to turn blue. It leaves the other shapes and their locations unspecified so that a model needs the reference to reproduce them.
+The instruction asks for the red shape to turn blue. It leaves the other shapes and their locations unspecified so that a model needs the reference to reproduce them.
 
 - **Exit 0 after an edit** means the returned image passed five colour samples. Compare `source.png` and `result.png` in the printed temporary folder. Check the edges, spacing and framing as well as the green circle, orange triangle and purple bar.
 - **Exit 2** means the samples failed or no supported image was found. The test reads static PNG, JPEG, GIF and WebP images. It ignores tool arguments. For a Markdown image on the exact tenant’s HTTPS image route, it requests one file with the same credentials. It rejects redirects and other links.
@@ -66,7 +86,7 @@ The instruction asks for a red square to turn blue. It leaves the other shapes a
 
 When no image is available, check the finish reason, text length, link indicator and media fields. A missing tool call in the reply does not establish whether amber ran a tool internally. To inspect the first 600 characters of a text reply in a private terminal, include `--show-text` on the edit request. Keep the excerpt private. Each new edit request can use credits.
 
-Before adding a provider, confirm with amber that the tenant can pass the actual reference to the editor, retrieve the result, identify the image model and manage retained files. Record only the response structure, status and credit use. Keep credentials, image data and private identifiers out of reports.
+Record only the response structure, status and credit use. Keep credentials, image data and private identifiers out of reports.
 
 Run the offline checks with `python3 -B -m unittest discover -s examples/amber -v`.
 
