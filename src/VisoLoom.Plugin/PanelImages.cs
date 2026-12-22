@@ -464,12 +464,49 @@ internal sealed class PanelImages : Panel
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => Open()) { Text = "Open full resolution…" });
         if (document?.Invoke() is RhinoDoc doc)
         {
+            if (SelectedRender is not null || SelectedFileRow is not null)
+                imageMenu.Items.Add(new ButtonMenuItem((_, _) => ExportLayers(doc)) { Text = "Export render layers…" });
             if (galleryEntries.Length > 0)
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => OpenRenderFolder(doc)) { Text = "Open render folder" });
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => ProjectRenderManagement.Show(this, doc)) { Text = "Manage renders…" });
         }
         if (setupToggle is not null)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => setupToggle.PerformClick()) { Text = setupToggle.Text });
+    }
+
+    private void ExportLayers(RhinoDoc doc)
+    {
+        try
+        {
+            var item = SelectedRender;
+            ComparisonSnapshot pair;
+            byte[] original;
+            var processor = new RhinoImageProcessor();
+            if (item is not null)
+            {
+                original = item.Capture.Png;
+                pair = ComparisonSnapshot.Create(item.Capture.Manifest, original, item.Output, processor);
+            }
+            else if (savedComparison is { } record && SelectedFileRow is { } row &&
+                selectedComparisonStore?.ReadSource(record) is { } sourceBytes && ReadProjectFile(row) is { } output)
+            {
+                original = sourceBytes;
+                pair = ComparisonSnapshot.Create(record, original, output, processor);
+            }
+            else
+                throw new InvalidOperationException("The original source is unavailable. Select a render with a working comparison.");
+
+            using var picker = new SelectFolderDialog { Title = "Choose where to create the render layers folder" };
+            if (picker.ShowDialog(this) != DialogResult.Ok) return;
+            var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
+            var surfaces = session.CaptureLayers(doc, pair.Frame, original, item?.Capture.Manifest);
+            using var dialog = new LayerExportDialog(surfaces, pair, picker.Directory);
+            dialog.ShowModal(this);
+            if (dialog.Folder is { } path)
+                SetNote($"Layers saved in {Path.GetFileName(path)}.", path);
+            else SetNote("No layers exported.");
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "VisoLoom · Export render layers", MessageBoxType.Error); }
     }
 
     private void OpenRenderFolder(RhinoDoc doc)

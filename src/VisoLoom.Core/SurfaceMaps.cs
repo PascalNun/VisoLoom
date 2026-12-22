@@ -10,7 +10,7 @@ public static class SurfaceMaps
 {
     public const int MaxPixels = 8_388_608;
 
-    public static SurfaceMap Depth(PixelSize size, ushort[] ids, double[] z, DepthMode mode)
+    public static SurfaceMap Depth(PixelSize size, ushort[] ids, double[] z, DepthMode mode, PixelSize? destination = null)
     {
         Validate(size, ids);
         if (z.Length != ids.Length) throw new ArgumentException("Depth and ID dimensions differ.");
@@ -46,7 +46,7 @@ public static class SurfaceMaps
             preview[i] = (byte)(40 + Math.Round(code * 215.0 / 65535));
         }
         return new(MapPng.Encode(size.Width, size.Height, 8, 1, preview),
-            MapPng.Encode(size.Width, size.Height, 16, 1, pixels), near, far, clipped);
+            MapPng.Encode(size.Width, size.Height, 16, 1, pixels, destination), near, far, clipped);
     }
 
     private static (double, double) Range(List<double> samples, double near, double far, DepthMode mode)
@@ -71,7 +71,7 @@ public static class SurfaceMaps
         return far - near <= 1.5 * (high - low) ? (near, far) : (low, high);
     }
 
-    public static SurfaceMap Materials(PixelSize size, ushort[] ids, IReadOnlySet<ushort>? selection = null)
+    public static SurfaceMap Materials(PixelSize size, ushort[] ids, IReadOnlySet<ushort>? selection = null, PixelSize? destination = null)
     {
         Validate(size, ids);
         int channels = selection is null ? 3 : 1;
@@ -89,7 +89,7 @@ public static class SurfaceMaps
             pixels[i * 3 + 1] = (byte)(rgb >> 8);
             pixels[i * 3 + 2] = (byte)rgb;
         }
-        var png = MapPng.Encode(size.Width, size.Height, 8, channels, pixels);
+        var png = MapPng.Encode(size.Width, size.Height, 8, channels, pixels, destination);
         return new(png, png);
     }
 

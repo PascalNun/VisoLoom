@@ -1,12 +1,31 @@
 using System.Text.Json;
 using Rhino;
 using VisoLoom.Core;
+using VisoLoom.Protocol;
+using VisoLoom.Providers;
 using VisoLoom.Plugin;
 
 namespace VisoLoom.NativeChecks;
 
 public static class SpatialCheck
 {
+    public static void ExportLayers(string directory)
+    {
+        var doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Open a model view first.");
+        var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
+        var capture = session.CaptureSurfaces(doc).Source;
+        var size = capture.Manifest.Frame;
+        var hash = ContentDigest.Sha256(capture.Png);
+        var record = new ComparisonRecord(capture.Manifest.SceneId, Guid.NewGuid(), capture.Manifest.CapturedAt,
+            size, size, size, hash, hash, true);
+        var pair = ComparisonSnapshot.Create(record, capture.Png, capture.Png);
+        var maps = session.CaptureLayers(doc, size, capture.Png, null);
+        using var dialog = new LayerExportDialog(maps, pair, directory);
+        dialog.ShowModal(Rhino.UI.RhinoEtoApp.MainWindow);
+        if (dialog.Folder is null || Directory.GetFiles(Path.Combine(dialog.Folder, "Masks")).Length != maps.Finishes.Count)
+            throw new InvalidOperationException("Incomplete layer export.");
+    }
+
     public static void Inspect()
     {
         var doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Open a model view first.");

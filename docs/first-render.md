@@ -42,6 +42,14 @@ Open **Scene guidance → View full prompt…** after previewing. Check the inst
 If a drawing contains sensitive labels, hide them in Rhino and update the preview. The cloud adapters do not upload the `.3dm` file.
 
 
+### Export a render and its layers
+
+Select the finished image, choose **More… → Export render layers…** above it and pick a destination. Each export creates a new folder. It contains **Render.png**, **Source.png** fitted to the render frame, **Depth.png** with automatic range, **Material IDs.png** and a **Masks** folder. Each visible material assignment has its own numbered black-and-white PNG, even when two materials share a name.
+
+Export while the original Rendered view is still open. VisoLoom keeps the paired images and reads the surfaces from the current model. If the view cannot be matched, restore the original view and viewport size or render again. Older renders need their saved source and an identical Rhino capture.
+
+All files share the render dimensions. Maps above 8,388,608 pixels are sampled at a lower resolution and enlarged with nearest-neighbour scaling. Check the edges before using a mask on the generated image.
+
 ### Save depth and material maps
 
 Set the view to **Rendered** and open **Scene guidance → Depth and material maps…**. This captures the selected Rhino view again, locally, without running a model. Move the slider to compare the map with the view. **Save PNG…** saves the entire selected map at viewport resolution, regardless of the slider position.

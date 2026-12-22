@@ -8,7 +8,7 @@ internal static class MapPng
     private static readonly byte[] Signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    public static byte[] Encode(int width, int height, int bits, int channels, byte[] pixels)
+    public static byte[] Encode(int width, int height, int bits, int channels, byte[] pixels, PixelSize? destination = null)
     {
         if (width <= 0 || height <= 0 || (long)width * height > SurfaceMaps.MaxPixels)
             throw new ArgumentOutOfRangeException(nameof(width), $"Dimensions must be positive with at most {SurfaceMaps.MaxPixels} pixels.");
@@ -23,12 +23,14 @@ internal static class MapPng
         if (pixels.Length != (long)width * height * bytesPerPixel)
             throw new ArgumentException("Pixel buffer length does not match width, height, bits and channels.", nameof(pixels));
 
+        PixelSize size = destination ?? new(width, height);
+        ResolutionPlanner.ValidateSize(size, ResolutionPlanner.ExportPixelLimit);
         using var output = new MemoryStream();
         output.Write(Signature);
 
         var header = new byte[13];
-        BinaryPrimitives.WriteInt32BigEndian(header, width);
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        BinaryPrimitives.WriteInt32BigEndian(header, size.Width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), size.Height);
         header[8] = (byte)bits;
         header[9] = (byte)(gray ? 0 : 2);
         WriteChunk(output, "IHDR"u8, header);
@@ -39,10 +41,29 @@ internal static class MapPng
         using var compressed = new MemoryStream();
         using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true))
         {
-            for (int y = 0; y < height; y++)
+            // Expand one row at a time for large exports. Nearest sampling preserves hard mask edges.
+            byte[] row = new byte[size.Width * bytesPerPixel];
+            int last = -1;
+            for (int y = 0; y < size.Height; y++)
             {
+                int source = (2 * y + 1) * height / (2 * size.Height);
                 zlib.WriteByte(0);
-                zlib.Write(pixels, y * stride, stride);
+                if (size.Width == width)
+                {
+                    zlib.Write(pixels, source * stride, stride);
+                    continue;
+                }
+                if (last != source)
+                {
+                    for (int x = 0; x < size.Width; x++)
+                    {
+                        int column = (2 * x + 1) * width / (2 * size.Width);
+                        pixels.AsSpan(source * stride + column * bytesPerPixel, bytesPerPixel)
+                            .CopyTo(row.AsSpan(x * bytesPerPixel));
+                    }
+                    last = source;
+                }
+                zlib.Write(row);
             }
         }
         WriteChunk(output, "IDAT"u8, compressed.GetBuffer().AsSpan(0, (int)compressed.Length));

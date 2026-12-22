@@ -11,6 +11,7 @@ internal sealed class SurfaceCapture
 {
     private readonly RhinoDoc doc;
     private readonly RhinoView view;
+    private readonly SamplingRectangle bounds;
     private readonly string signature;
     private readonly long revision;
     private readonly List<Finish> finishes = [];
@@ -21,20 +22,31 @@ internal sealed class SurfaceCapture
     public double[] Depths { get; }
     public string Units { get; }
 
-    public SurfaceCapture(RhinoDoc doc, RhinoView view, FrameOverlay? overlay = null)
+    public SurfaceCapture(RhinoDoc doc, RhinoView view, FrameOverlay? overlay = null,
+        PixelSize? final = null, PixelSize? savedSize = null)
     {
         this.doc = doc;
         this.view = view;
         if (!RhinoMaterialGuidance.ShowsAssignedMaterials(view.ActiveViewport.DisplayMode))
             throw new InvalidOperationException("Set the selected Rhino view to Rendered to inspect its materials.");
-        Size = SceneBuilder.ViewportSize(view);
+        var viewport = SceneBuilder.ViewportSize(view);
+        Size = viewport;
+        bounds = new(0, 0, viewport.Width, viewport.Height);
+        if (final is { } output)
+        {
+            ResolutionPlanner.ValidateSize(output, ResolutionPlanner.ExportPixelLimit);
+            if (!ResolutionPlanner.KeepsLinkedAspect(savedSize ?? viewport, output))
+                bounds = SafeFrame.LargestCentered(viewport, output);
+            double scale = Math.Min(1, Math.Sqrt((double)SurfaceMaps.MaxPixels / output.Pixels));
+            Size = new(Math.Max(1, (int)(output.Width * scale)), Math.Max(1, (int)(output.Height * scale)));
+        }
         if (Size.Pixels > SurfaceMaps.MaxPixels)
             throw new InvalidOperationException("Reduce the Rhino viewport to eight megapixels or less and try again.");
         signature = SceneBuilder.ViewSignature(view);
         revision = SceneBuilder.Revision;
         Units = doc.ModelUnitSystem.ToString().ToLowerInvariant();
         overlay?.Suspend();
-        try { Source = SceneBuilder.Capture(doc, view.ActiveViewportID, Size, "spatial"); }
+        try { Source = SceneBuilder.Capture(doc, view.ActiveViewportID, savedSize ?? viewport, "spatial"); }
         finally { overlay?.Resume(); }
         Ids = new ushort[Size.Pixels];
         Depths = new double[Size.Pixels];
@@ -53,6 +65,7 @@ internal sealed class SurfaceCapture
         var ids = new Dictionary<(int Material, bool Section), ushort>();
         var timer = Stopwatch.StartNew();
         long next = 20;
+        double dx = bounds.Width / Size.Width, dy = bounds.Height / Size.Height;
         for (int i = 0; i < Ids.Length; i++)
         {
             if (i % 256 == 0 && timer.ElapsedMilliseconds >= next)
@@ -63,7 +76,8 @@ internal sealed class SurfaceCapture
                 EnsureCurrent();
                 next = timer.ElapsedMilliseconds + 20;
             }
-            probe.Trace(viewport, i % Size.Width + .5, i / Size.Width + .5, out _, out var hit);
+            probe.Trace(viewport, bounds.X + (i % Size.Width + .5) * dx,
+                bounds.Y + (i / Size.Width + .5) * dy, out _, out var hit);
             if (hit is not { } surface) continue;
             var key = (Material: surface.Section ? -1 : surface.MaterialIndex, surface.Section);
             if (!ids.TryGetValue(key, out ushort id))

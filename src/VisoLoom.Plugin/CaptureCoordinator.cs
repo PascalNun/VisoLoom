@@ -654,6 +654,27 @@ internal sealed class CaptureCoordinator
 
     internal SurfaceCapture CaptureSurfaces(RhinoDoc doc) => new(doc, SourceView(doc), overlay);
 
+    internal SurfaceCapture CaptureLayers(RhinoDoc doc, PixelSize final, byte[] original, SceneManifest? scene)
+    {
+        if (IsBusy || closed) throw new InvalidOperationException("Wait for the render to finish.");
+        var view = SourceView(doc);
+        var size = PngHeader.Read(original);
+        var viewport = SceneBuilder.ViewportSize(view);
+        const string mismatch = "Restore the original Rhino view, size and display mode, or render again before exporting layers.";
+        if ((long)size.Width * viewport.Height != (long)size.Height * viewport.Width)
+            throw new InvalidOperationException(mismatch);
+        var maps = new SurfaceCapture(doc, view, overlay, final, size);
+        var current = maps.Source.Manifest;
+        // A redraw can change shading noise even when the camera and document are unchanged.
+        bool sameScene = scene is not null && scene.Snapshot.DocumentSessionId == sessionId &&
+            scene.Snapshot.ConsistencyToken == current.Snapshot.ConsistencyToken &&
+            scene.View.ViewportId == current.View.ViewportId && scene.View.DisplayModeId == current.View.DisplayModeId &&
+            CameraComparison.SameView(scene.Camera, current.Camera);
+        if (!sameScene && !original.AsSpan().SequenceEqual(maps.Source.Png))
+            throw new InvalidOperationException(mismatch);
+        return maps;
+    }
+
     internal bool FrameOverlaySuspended => overlay?.IsSuspended ?? false;
 
     private RenderChoice CurrentChoice()
