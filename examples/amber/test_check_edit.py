@@ -42,6 +42,18 @@ class AmberCheck(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'credits'):
                 probe.run('tenant', 'key', 'chat', call)
 
+    def test_reply_summary_keeps_text_and_links_private(self):
+        message = {'content': [{'text': 'private-message https://example.org/private-token'},
+                               {'file_id': 'private-id'}]}
+        with redirect_stdout(io.StringIO()) as log:
+            probe.describe_reply({'attachments': ['private-file']}, {'finish_reason': 'stop'}, message)
+        summary = log.getvalue()
+        self.assertIn('Finish reason: stop', summary)
+        self.assertIn('Link in text: True', summary)
+        self.assertIn('Media fields in reply attachments', summary)
+        self.assertIn('Media fields in content file_id', summary)
+        self.assertNotIn('private', summary)
+
     def test_edit(self):
         def encode(image):
             buffer = io.BytesIO()

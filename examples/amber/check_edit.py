@@ -116,7 +116,32 @@ def check_pixels(image):
     return True
 
 
-def run(host, key, model, call=request):
+def describe_reply(reply, choice, message):
+    # Report only known signals. A link can contain a signed token.
+    reason = choice.get('finish_reason')
+    if reason not in ('stop', 'length', 'content_filter', 'tool_calls', 'function_call'):
+        reason = 'unknown'
+    print('Finish reason:', reason)
+    print('Returned tool calls:', bool(message.get('tool_calls') or message.get('function_call')))
+    print('Refusal field:', bool(message.get('refusal')))
+    content = message.get('content')
+    parts = content if isinstance(content, list) else [content]
+    fields = ('files', 'attachments', 'images', 'file_id', 'image_url', 'image', 'url', 'b64_json')
+    for location, objects in [('reply', [reply]), ('choice', [choice]), ('message', [message]), ('content', parts)]:
+        found = [k for k in fields if any(isinstance(obj, dict) and obj.get(k) for obj in objects)]
+        if found:
+            print('Media fields in', location, ', '.join(found))
+    texts = []
+    for part in parts:
+        value = part.get('text') if isinstance(part, dict) else part
+        if isinstance(value, str) and value.strip():
+            texts.append(value)
+    print('Text characters:', sum(map(len, texts)))
+    print('Link in text:', any(re.search(r'https?://|sandbox:|\]\(', text, re.I) for text in texts))
+    return texts
+
+
+def run(host, key, model, call=request, *, show_text=False):
     credits = call(host, key, 'amberai/credits')
     if credits.get('api_access') is not True:
         raise ValueError('The tenant has not enabled API access.')
@@ -154,8 +179,12 @@ def run(host, key, model, call=request):
         raise ValueError('Missing assistant message.')
     result = result_image(message)
     if result is None:
-        print('No decodable inline image. Returned tool calls:', bool(message.get('tool_calls')))
-        print('Attachment or file fields:', any(k in message for k in ('files', 'attachments', 'images', 'file_id')))
+        print('No decodable inline image.')
+        texts = describe_reply(reply, choices[0], message)
+        if show_text and texts and sys.stderr.isatty():
+            preview = ' '.join(texts).replace(key, '[key]')
+            preview = re.sub(r'(?:https?://|sandbox:|data:)\S+|\S{48,}', '[omitted]', preview, flags=re.I)
+            print('Private reply excerpt (do not share):', ascii(preview[:600]), file=sys.stderr)
         return 2
     folder = Path(tempfile.mkdtemp(prefix='visoloom-amber-'))
     source.save(folder / 'source.png')
@@ -172,13 +201,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tenant')
     parser.add_argument('--edit', metavar='CHAT_MODEL_ID', help='Upload the synthetic PNG and request one potentially billable edit.')
+    parser.add_argument('--show-text', action='store_true', help='Show a private assistant reply excerpt in the terminal if no image is decoded.')
     args = parser.parse_args()
     try:
         host = tenant_host(args.tenant)
         token = os.environ.get('AMBER_API_KEY') or getpass.getpass('Amber API key: ')
         if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
             raise ValueError('Invalid key format.')
-        sys.exit(run(host, token, args.edit))
+        sys.exit(run(host, token, args.edit, show_text=args.show_text))
     except (OSError, EOFError, OverflowError, http.client.HTTPException, json.JSONDecodeError, UnicodeError, RecursionError):
         sys.exit('Connection, response or file error. Check tenant access and usage before retrying.')
     except ValueError as error:

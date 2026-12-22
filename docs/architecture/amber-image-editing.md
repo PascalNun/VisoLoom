@@ -38,6 +38,8 @@ The instruction asks for a red square to turn blue. It leaves the other shapes a
 - **Exit 2** means the samples failed or no supported inline image was found. The test reads PNG, JPEG and WebP. It ignores tool arguments and never follows returned links. A file ID or link needs a documented way to retrieve the image.
 - **Exit 1** indicates an access, request, response or local file error. An error after submission can still cost credits.
 
+When no inline image is available, check the finish reason, text length, link indicator and media fields. A missing tool call in the reply does not establish whether amber ran a tool internally. To inspect the first 600 characters of a text reply in a private terminal, include `--show-text` on the edit request. Keep the excerpt private. Each new edit request can use credits.
+
 Before adding a provider, confirm with amber that the tenant can pass the actual reference to the editor, retrieve the result, identify the image model and manage retained files. Record only the response structure, status and credit use. Keep credentials, image data and private identifiers out of reports.
 
 Run the offline checks with `python3 -B -m unittest discover -s examples/amber -v`.
