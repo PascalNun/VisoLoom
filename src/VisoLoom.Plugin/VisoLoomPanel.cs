@@ -23,6 +23,7 @@ public sealed class VisoLoomPanel : Panel
     private readonly Label guidanceSummary = new();
     private readonly CheckBox rhinoMaterials = new() { Text = "Use visible Rhino materials", Checked = false };
     private readonly WrappingLabel materialGuidanceStatus = SettingsLayout.Secondary("");
+    private readonly Button maps = new() { Text = "Depth and material maps…", ToolTip = "Inspect the current Rhino view and save local PNG files" };
     private readonly Button reviewPrompt = new() { Text = "View full prompt…", Enabled = false };
     private readonly Button refreshPreview = new() { Text = "Update source image", Visible = false };
     private readonly PanelImages images;
@@ -115,11 +116,12 @@ public sealed class VisoLoomPanel : Panel
         RenderButtonSurface browseSurface = new(browseViews);
         RenderButtonSurface editSurface = new(editPreset);
         RenderButtonSurface namedSurface = new(showNamedView);
+        RenderButtonSurface mapSurface = new(maps);
         RenderButtonSurface promptSurface = new(reviewPrompt);
         RenderButtonSurface refreshSurface = new(refreshPreview);
         RenderButtonSurface reconnectSurface = new(reconnect);
         RenderButtonSurface cancelSurface = new(cancel);
-        setupActions = [settingsSurface, browseSurface, editSurface, namedSurface, promptSurface, refreshSurface, reconnectSurface, cancelSurface];
+        setupActions = [settingsSurface, browseSurface, editSurface, namedSurface, mapSurface, promptSurface, refreshSurface, reconnectSurface, cancelSurface];
         header = new TableLayout
         {
             Padding = new Padding(RenderControlStyle.Gutter, 7),
@@ -178,6 +180,7 @@ public sealed class VisoLoomPanel : Panel
         advanced.AddRow(sceneContext);
         advanced.AddRow(rhinoMaterials);
         advanced.AddRow(materialGuidanceStatus);
+        advanced.AddRow(mapSurface);
         advanced.AddRow(promptSurface);
         advanced.AddRow(refreshSurface);
         guidance.Header = SettingsLayout.Actions(
@@ -399,6 +402,16 @@ public sealed class VisoLoomPanel : Panel
             RefreshView();
             if (refreshPreview.Enabled && RhinoDoc.FromRuntimeSerialNumber(serial) is { } document)
                 session.Preview(document);
+        };
+        maps.Click += (_, _) =>
+        {
+            if (session.IsBusy || RhinoDoc.FromRuntimeSerialNumber(serial) is not { } doc) return;
+            try
+            {
+                using var dialog = new SurfaceWindow(session.CaptureSurfaces(doc));
+                dialog.ShowModal(this);
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "VisoLoom · Surface maps", MessageBoxType.Error); }
         };
         reviewPrompt.Click += (_, _) =>
         {
@@ -902,7 +915,7 @@ public sealed class VisoLoomPanel : Panel
         cancel.Enabled = cancel.Visible = session.ActiveProvider is not null;
         bool previewCurrent = RhinoDoc.FromRuntimeSerialNumber(serial) is { } previewDoc && session.PreviewIsCurrent(previewDoc);
         reviewPrompt.Visible = previewCurrent && session.Intent is { EffectivePrompt.Length: > 0 };
-        reviewPrompt.Enabled = !session.IsBusy;
+        maps.Enabled = reviewPrompt.Enabled = !session.IsBusy;
         resolution.Enabled = sourceView.Enabled = showNamedView.Enabled = browseViews.Enabled = model.Enabled = !session.IsBusy;
         preset.Enabled = editPreset.Enabled = prompt.Enabled = generating && !session.IsBusy;
         representation.Visible = promptLabel.Visible = prompt.Visible = generating;

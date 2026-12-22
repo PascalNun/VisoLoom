@@ -780,9 +780,14 @@ internal sealed class PanelImages : Panel
         }
         else
             return;
+        SavePng(this, fileName, bytes, SetNote);
+    }
+
+    internal static void SavePng(Control owner, string fileName, byte[] bytes, Action<string, string?> report)
+    {
         using var dialog = new SaveFileDialog { Title = "Save VisoLoom image", FileName = fileName };
         dialog.Filters.Add(new FileFilter("PNG image", ".png"));
-        if (dialog.ShowDialog(this) != DialogResult.Ok) return;
+        if (dialog.ShowDialog(owner) != DialogResult.Ok) return;
         try
         {
             string target = Path.GetFullPath(dialog.FileName);
@@ -797,10 +802,10 @@ internal sealed class PanelImages : Panel
                 File.Move(temporary, target, overwrite: true);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
-            SetNote("PNG exported.", target);
+            report("PNG exported.", target);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        { SetNote("The image could not be saved. Check the destination and free disk space."); }
+        { report("The image could not be saved. Check the destination and free disk space.", null); }
     }
 
     protected override void Dispose(bool disposing)

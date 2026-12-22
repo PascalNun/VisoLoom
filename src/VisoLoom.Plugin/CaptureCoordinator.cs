@@ -652,6 +652,8 @@ internal sealed class CaptureCoordinator
             view.Redraw();
     }
 
+    internal SurfaceCapture CaptureSurfaces(RhinoDoc doc) => new(doc, SourceView(doc), overlay);
+
     internal bool FrameOverlaySuspended => overlay?.IsSuspended ?? false;
 
     private RenderChoice CurrentChoice()

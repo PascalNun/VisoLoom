@@ -25,7 +25,7 @@ internal sealed class MaterialRayProbe : IDisposable
     {
         public bool Contains(double x, double y) => x >= Left && x <= Right && y >= Top && y <= Bottom;
     }
-    public sealed record Sample(string? Glazing, string? Opaque, bool Section);
+    public readonly record struct Sample(string? Glazing, string? Opaque, bool Section);
 
     public MaterialRayProbe(RhinoDoc doc, RhinoViewport viewport, SceneManifest scene)
     {

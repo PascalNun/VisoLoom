@@ -46,7 +46,7 @@ No dedicated depth input was established on these routes. The mask capabilities 
 
 ## Inspect a Rhino view locally
 
-For contributors with Rhino 8, the .NET SDK, Python 3 and Pillow. This development check runs separately from the Render panel. It stores the image, material names and maps locally under `artifacts/native-inspection`. No provider receives them.
+For contributors with Rhino 8, the .NET SDK, Python 3 and Pillow. For individual PNG exports use [Scene guidance in the Render panel](../first-render.md#save-depth-and-material-maps). The native check below uses the same capture code and also saves raw samples for analysis. It stores the image, material names and maps locally under `artifacts/native-inspection`. No provider receives them.
 
 1. Build the [native checks](../../tests/native/ImageInspectionCheck.csproj) with the directory containing RhinoCommon, Rhino.UI and Eto.
 
@@ -54,7 +54,7 @@ For contributors with Rhino 8, the .NET SDK, Python 3 and Pillow. This developme
    dotnet build tests/native/ImageInspectionCheck.csproj -c Release -p:RhinoSdkDirectory="<SDK directory>" -p:AssemblyName=VisoLoom.SpatialCheck -o artifacts/native-inspection
    ```
 
-2. In Rhino, activate a Rendered model viewport under four megapixels. Run `RunPythonScript` with [check-spatial.py](../../tests/native/check-spatial.py). Leave the view unchanged during capture. Escape cancels the scan. Use a smaller view if the scan exceeds 45 seconds. Restart Rhino after rebuilding a loaded check assembly.
+2. In Rhino, activate a Rendered model viewport up to 8,388,608 pixels. Run `RunPythonScript` with [check-spatial.py](../../tests/native/check-spatial.py). Leave the view unchanged during capture. Escape cancels the scan. Use a smaller view if the scan exceeds 45 seconds. Restart Rhino after rebuilding a loaded check assembly.
 3. Run `python3 tests/native/spatial.py <capture-directory>` with the directory Rhino printed. Open the resulting `index.html` beside its PNGs. Compare depth or IDs against the viewport. Load a render with the same framing to check for shifted edges before applying masks.
 
 The probe traces each pixel centre against visible render meshes. The first surface supplies both camera-axis depth and material identity. A pane therefore gets one depth even where the wall behind it shows through. Section cuts have their own ID. Background and unresolved geometry share ID zero. Per-face finishes and non-solid geometry in clipped views can leave gaps. The probe supports one ordinary clipping plane, up to 1,024 parts and 100,000 mesh faces. These maps describe the original viewport before model resizing or padding.

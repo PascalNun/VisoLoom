@@ -42,6 +42,16 @@ Open **Scene guidance → View full prompt…** after previewing. Check the inst
 If a drawing contains sensitive labels, hide them in Rhino and update the preview. The cloud adapters do not upload the `.3dm` file.
 
 
+### Save depth and material maps
+
+Set the view to **Rendered** and open **Scene guidance → Depth and material maps…**. This captures the selected Rhino view again, locally, without running a model. Move the slider to compare the map with the view. **Save PNG…** saves the entire selected map at viewport resolution, regardless of the slider position.
+
+- **Depth** saves a 16-bit grayscale PNG. Near surfaces are white. Black marks background or unresolved areas. Start with **Automatic range**. If distant scenery makes the building look flat, try **Centre of view**. **Full scene** keeps the entire measured range. The preview brightens dark areas slightly.
+- **Material IDs** gives each visible material assignment a separate colour. Use a colour selection in your image editor.
+- **Material mask** saves the selected finish in white on black. Enable **Match by name** to include other assignments with the same name. Copy the mask into a layer mask in your editor to limit an adjustment to the white areas.
+
+Glass counts as the front surface. Check window frames, cut faces and other edges against the finished image. A custom crop, a resized export or a generated change in geometry can shift the boundaries. For the closest match, choose **Viewport** and keep the view unchanged. See [capture limits](providers/spatial-guidance.md#inspect-a-rhino-view-locally).
+
 ### Use visible Rhino materials
 
 For a local **FLUX.2 klein 4B native** render with **Material Study**, open **Scene guidance** and enable **Use visible Rhino materials**. Choose **Rendered** or a custom shaded display style that shows assigned Rhino render materials and update the preview. The capture shows your mapped finishes. The preview can add short notes about where visible finishes belong and their characteristic colour. Open **View full prompt…** to review them before rendering.
