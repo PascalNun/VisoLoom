@@ -48,18 +48,96 @@ def request(host, key, path, body=None, content_type='application/json'):
         client.request('GET' if body is None else 'POST', '/api/beta/' + path, body,
                        {'Authorization': 'Bearer ' + key, 'Content-Type': content_type})
         response = client.getresponse()
+        download = path.startswith('amberai/images/')
         if response.status not in (200, 201):
-            raise ValueError(f'{path} returned HTTP {response.status}.')
-        limit = MAX_BYTES if path.endswith('/completions') else 2 * 1024 * 1024
+            label = 'Generated image' if download else path
+            raise ValueError(f'{label} returned HTTP {response.status}.')
+        chat = path.endswith('/completions')
+        limit = MAX_BYTES if chat or download else 2 * 1024 * 1024
         raw = response.read(limit + 1)
-        if len(raw) > limit or response.headers.get_content_type() != 'application/json':
-            raise ValueError('Unexpected response type or size.')
+        if len(raw) > limit:
+            raise ValueError('Response too large.')
+        mime = response.headers.get_content_type()
+        if download and mime in ('image/png', 'image/jpeg', 'image/webp', 'image/gif'):
+            return raw
+        if chat and mime == 'text/event-stream':
+            return read_events(raw)
+        if download or mime != 'application/json':
+            raise ValueError('Unexpected response type.')
+        if chat:
+            print('Response format: JSON')
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError('Expected a JSON object.')
         return data
     finally:
         client.close()
+
+
+def read_events(raw):
+    # Amber ends with a finish reason and usage, without a required [DONE] marker.
+    parts = []
+    message = {}
+    finish = usage = None
+    count = other = 0
+    for block in raw.decode('utf-8-sig').replace('\r\n', '\n').split('\n\n'):
+        data = '\n'.join(line[5:].lstrip() for line in block.split('\n') if line.startswith('data:'))
+        if not data or data == '[DONE]':
+            continue
+        count += 1
+        if count > 20000:
+            raise ValueError('Too many stream events.')
+        event = json.loads(data)
+        if not isinstance(event, dict) or 'error' in event:
+            raise ValueError('Unexpected stream event or API error.')
+        if event.get('usage'):
+            usage = event['usage']
+        choices = event.get('choices')
+        if not choices:
+            other += 1
+            continue
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+            raise ValueError('Unexpected stream choices.')
+        choice = choices[0]
+        finish = choice.get('finish_reason') or finish
+        delta = choice.get('delta') or {}
+        if not isinstance(delta, dict) or choice.get('index', 0) != 0:
+            raise ValueError('Unexpected stream delta.')
+        content = delta.get('content')
+        if isinstance(content, str):
+            parts.append(content)
+        elif content is not None:
+            raise ValueError('Unexpected streamed content format.')
+        for field in ('tool_calls', 'function_call', 'refusal', 'images', 'image_url', 'files', 'attachments'):
+            if delta.get(field):
+                message[field] = delta[field]
+    print('Stream events:', count, 'Without choices:', other)
+    if not finish:
+        raise ValueError('Incomplete stream. Check usage before retrying.')
+    message['content'] = ''.join(parts)
+    return {'choices': [{'message': message, 'finish_reason': finish}], 'usage': usage}
+
+
+def generated_path(host, message):
+    # Rebuild the documented path only. Never send credentials to a supplied URL.
+    text = message.get('content')
+    if not isinstance(text, str):
+        return None
+    prefix = 'https://' + host + '/api/beta/amberai/images/'
+    match = re.search(r'!\[[^\]\n]{0,512}\]\(' + re.escape(prefix)
+                      + r'([a-zA-Z0-9_-]{1,128}\.(?:png|jpe?g|webp|gif))\)', text)
+    return 'amberai/images/' + match[1] if match else None
+
+
+def decode_image(raw):
+    try:
+        with Image.open(io.BytesIO(raw), formats=['PNG', 'JPEG', 'WEBP', 'GIF']) as image:
+            if image.width * image.height <= 16_777_216 and not getattr(image, 'is_animated', False):
+                image.load()
+                return image.convert('RGB')
+    except (OSError, Image.DecompressionBombError):
+        return None
+    return None
 
 
 def reference():
@@ -100,12 +178,10 @@ def result_image(message):
 
     for encoded in inline(message):
         try:
-            with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)), formats=['PNG', 'JPEG', 'WEBP']) as image:
-                if image.width * image.height > 16_777_216 or image.is_animated:
-                    continue
-                image.load()
-                return image.convert('RGB')
-        except (binascii.Error, OSError, Image.DecompressionBombError):
+            image = decode_image(base64.b64decode(encoded, validate=True))
+            if image is not None:
+                return image
+        except binascii.Error:
             continue
     return None
 
@@ -159,7 +235,10 @@ def agent_uuid(value):
     return str(parsed)
 
 
-def run(host, key, model, call=request, *, show_text=False, agent_id=None, mode='edit'):
+def run(host, key, model, call=request, *, show_text=False, agent_id=None, mode='edit',
+        omit_tools=False, stream=False):
+    if omit_tools and agent_id is not None:
+        raise ValueError('Omit the saved configuration when testing default tools.')
     prompt = PROMPTS[mode]
     if agent_id is not None:
         agent_id = agent_uuid(agent_id)
@@ -191,12 +270,12 @@ def run(host, key, model, call=request, *, show_text=False, agent_id=None, mode=
         if upload.get('type') != 'image' or not isinstance(upload.get('id'), str) or not upload['id']:
             raise ValueError('The upload did not return an image ID.')
         metadata['files'] = [upload['id']]
-    payload = {'model': model, 'stream': False, 'messages': [{'role': 'user', 'content': prompt}],
+    payload = {'model': model, 'stream': stream, 'messages': [{'role': 'user', 'content': prompt}],
                'metadata': metadata}
     # Amber validates the chat model ID, then uses the saved model and tools.
     if agent_id:
         metadata['agent_id'] = agent_id
-    else:
+    elif not omit_tools:
         payload['tools'] = [{'type': 'function', 'function': {'name': 'imageGeneration'}}]
     print('Submitting one image request. Check usage before repeating an interrupted request.', flush=True)
     reply = call(host, key, 'amberai/chat/completions', json.dumps(payload).encode())
@@ -211,7 +290,12 @@ def run(host, key, model, call=request, *, show_text=False, agent_id=None, mode=
         raise ValueError('Missing assistant message.')
     result = result_image(message)
     if result is None:
-        print('No decodable inline image.')
+        path = generated_path(host, message)
+        if path:
+            print('Downloading one generated image from the same tenant.')
+            result = decode_image(call(host, key, path))
+    if result is None:
+        print('No decodable image.')
         texts = describe_reply(reply, choices[0], message)
         if show_text and texts and sys.stderr.isatty():
             preview = ' '.join(texts).replace(key, '[key]')
@@ -241,6 +325,8 @@ if __name__ == '__main__':
     tests.add_argument('--edit', metavar='CHAT_MODEL_ID', help='Upload the synthetic PNG and request one potentially billable edit.')
     parser.add_argument('--show-text', action='store_true', help='Show a private assistant reply excerpt in the terminal if no image is decoded.')
     parser.add_argument('--agent', metavar='UUID', help='Use a saved Amber agent and its configured tools for this request.')
+    parser.add_argument('--omit-tools', action='store_true', help='Leave tool selection to Amber without a saved configuration.')
+    parser.add_argument('--stream', action='store_true', help='Request a server-sent event stream.')
     args = parser.parse_args()
     mode = next((name for name in PROMPTS if getattr(args, name) is not None), 'edit')
     model = getattr(args, mode)
@@ -251,7 +337,8 @@ if __name__ == '__main__':
         token = os.environ.get('AMBER_API_KEY') or getpass.getpass('Amber API key: ')
         if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
             raise ValueError('Invalid key format.')
-        sys.exit(run(host, token, model, show_text=args.show_text, agent_id=args.agent, mode=mode))
+        sys.exit(run(host, token, model, show_text=args.show_text, agent_id=args.agent,
+                     mode=mode, omit_tools=args.omit_tools, stream=args.stream))
     except (OSError, EOFError, OverflowError, http.client.HTTPException, json.JSONDecodeError, UnicodeError, RecursionError):
         sys.exit('Connection, response or file error. Check tenant access and usage before retrying.')
     except ValueError as error:

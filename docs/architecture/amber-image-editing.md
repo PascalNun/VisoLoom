@@ -2,7 +2,7 @@
 
 For developers evaluating an amber connection for VisoLoom.
 
-The amber workspace offers **Create → Image**. The public API documents model discovery, file upload and OpenAI-compatible chat completions. Chat can accept an image for analysis. Its schema accepts the tool name `imageGeneration` and lists it as unsupported for API use. The tool examples show chat and function calls. The published contract leaves the image edit and image result formats unverified. [amber workspace tools](https://helpcenter.amber.de/help/articles/9983927-chat-with-amber) · [amber chat schema](https://developers.ambersearch.de/api-reference/openai/create-chat-completion) · [OpenAI-compatible chat examples](https://developers.ambersearch.de/api-reference/openai/create-chat-completion-openai-format)
+The amber workspace offers **Create → Image**. The public API documents model discovery, file upload and OpenAI-compatible chat completions. Chat can accept an image for analysis. Its schema accepts the tool name `imageGeneration` and lists it as unsupported for API use. The tool examples show chat and function calls. Amber documents [image downloads](https://developers.ambersearch.de/api-reference/openai/get-generated-image.md) from Markdown links in chat replies. Whether a given tenant can generate an image from a supplied reference still needs verification. [amber workspace tools](https://helpcenter.amber.de/help/articles/9983927-chat-with-amber) · [amber chat schema](https://developers.ambersearch.de/api-reference/openai/create-chat-completion) · [OpenAI-compatible chat examples](https://developers.ambersearch.de/api-reference/openai/create-chat-completion-openai-format)
 
 A call that returns a function name and arguments leaves execution with the caller. VisoLoom needs amber to execute the image edit through the work tenant and return the resulting image. Image upload and model discovery can establish that a connection works. The image edit requires its own test. [amber file upload](https://developers.ambersearch.de/api-reference/endpoint/upload-file) · [amber model discovery](https://developers.ambersearch.de/api-reference/openai/list-models)
 
@@ -45,15 +45,26 @@ To distinguish basic generation from reference handling, keep the same saved con
 - `--generate` asks for a blue square on white without uploading anything. Exit 0 means an image decoded. Check the composition in `result.png`.
 - `--reference` asks for a new image based on the same synthetic PNG used for editing. Compare the returned image with the source and check the same landmarks as for an edit.
 
+## Compare default tool selection and streaming
+
+Run these separately with the same available chat model. Both omit the tools field and saved configuration. This tests Amber’s defaults without assuming it will enable image generation. Each request uploads a fresh copy of the same PNG and can consume credits.
+
+```sh
+python3 examples/amber/check_edit.py https://studio.ambersearch.de --reference 'CHAT_MODEL_ID' --omit-tools
+python3 examples/amber/check_edit.py https://studio.ambersearch.de --reference 'CHAT_MODEL_ID' --omit-tools --stream
+```
+
+Check the actual response format. The streaming test assembles text fragments through the final completion event. If the server returns JSON for both, the comparison cannot establish how streaming behaves.
+
 ## Read the result
 
 The instruction asks for a red square to turn blue. It leaves the other shapes and their locations unspecified so that a model needs the reference to reproduce them.
 
 - **Exit 0 after an edit** means the returned image passed five colour samples. Compare `source.png` and `result.png` in the printed temporary folder. Check the edges, spacing and framing as well as the green circle, orange triangle and purple bar.
-- **Exit 2** means the samples failed or no supported inline image was found. The test reads PNG, JPEG and WebP. It ignores tool arguments and never follows returned links. A file ID or link needs a documented way to retrieve the image.
+- **Exit 2** means the samples failed or no supported image was found. The test reads static PNG, JPEG, GIF and WebP images. It ignores tool arguments. For a Markdown image on the exact tenant’s HTTPS image route, it requests one file with the same credentials. It rejects redirects and other links.
 - **Exit 1** indicates an access, request, response or local file error. An error after submission can still cost credits.
 
-When no inline image is available, check the finish reason, text length, link indicator and media fields. A missing tool call in the reply does not establish whether amber ran a tool internally. To inspect the first 600 characters of a text reply in a private terminal, include `--show-text` on the edit request. Keep the excerpt private. Each new edit request can use credits.
+When no image is available, check the finish reason, text length, link indicator and media fields. A missing tool call in the reply does not establish whether amber ran a tool internally. To inspect the first 600 characters of a text reply in a private terminal, include `--show-text` on the edit request. Keep the excerpt private. Each new edit request can use credits.
 
 Before adding a provider, confirm with amber that the tenant can pass the actual reference to the editor, retrieve the result, identify the image model and manage retained files. Record only the response structure, status and credit use. Keep credentials, image data and private identifiers out of reports.
 
