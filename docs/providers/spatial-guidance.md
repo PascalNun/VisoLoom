@@ -44,10 +44,32 @@ No dedicated depth input was established on these routes. The mask capabilities 
 | [Langdock](https://docs.langdock.com/en/developer/completion-api/openai-image-edits) | Explicitly rejects masks, even for an upstream model that accepts them directly. |
 | [OpenAI-compatible connections](../architecture/image-gateways.md), Draw Things and [your server](../architecture/your-server.md) | No extra pass in our requests. Check each deployment and protocol separately. |
 
+## Inspect a Rhino view locally
+
+For contributors with Rhino 8, the .NET SDK, Python 3 and Pillow. This development check runs separately from the Render panel. It stores the image, material names and maps locally under `artifacts/native-inspection`. No provider receives them.
+
+1. Build the [native checks](../../tests/native/ImageInspectionCheck.csproj) with the directory containing RhinoCommon, Rhino.UI and Eto.
+
+   ```sh
+   dotnet build tests/native/ImageInspectionCheck.csproj -c Release -p:RhinoSdkDirectory="<SDK directory>" -p:AssemblyName=VisoLoom.SpatialCheck -o artifacts/native-inspection
+   ```
+
+2. In Rhino, activate a Rendered model viewport under four megapixels. Run `RunPythonScript` with [check-spatial.py](../../tests/native/check-spatial.py). Leave the view unchanged during capture. Escape cancels the scan. Use a smaller view if the scan exceeds 45 seconds. Restart Rhino after rebuilding a loaded check assembly.
+3. Run `python3 tests/native/spatial.py <capture-directory>` with the directory Rhino printed. Open the resulting `index.html` beside its PNGs. Compare depth or IDs against the viewport. Load a render with the same framing to check for shifted edges before applying masks.
+
+The probe traces each pixel centre against visible render meshes. The first surface supplies both camera-axis depth and material identity. A pane therefore gets one depth even where the wall behind it shows through. Section cuts have their own ID. Background and unresolved geometry share ID zero. Per-face finishes and non-solid geometry in clipped views can leave gaps. The probe supports one ordinary clipping plane, up to 1,024 parts and 100,000 mesh faces. These maps describe the original viewport before model resizing or padding.
+
+- **Depth**. The 16-bit PNG runs from 65535 at the near end to 1 at the far end. Zero means no measured surface. The preview lifts dark tones for readability. See `study.json` for the endpoints in document units and the number of saturated pixels. The full range and original samples always remain available in the capture folder. Each `surfaces.bin` pixel stores a little-endian unsigned 16-bit ID followed by a double-precision depth, in rows from top left.
+- **Automatic**. Sample visible depths, trim 2% at each end and add 5% padding. A gap larger than a quarter of the scene depth after at least 60% of the samples can separate distant scenery. Keep the full range unless it spans more than 1.5 times the candidate range. This heuristic can miss an off-centre building or include a large background.
+- **Focus rectangle**. Estimate the range from the central half of the width and height. For another area append four pixel coordinates to the export command, for example `300 200 850 650` for left, top, right and bottom. Right and bottom are exclusive. The whole image stays in frame.
+- **Material masks**. Select a swatch to save a white-on-black PNG. Combine matching names only when the assignments should share a mask. The numeric values in `ids16.png` are capture-local IDs. Look up their Rhino material indices in `study.json`. Use nearest-neighbour scaling for IDs.
+
+Run `python3 tests/native/test_spatial.py` to check the encoding and depth heuristics without Rhino.
+
 ## First experiment
 
 1. Save a textured façade with repeated bays, a thin mullion, glazing and two adjacent coplanar finishes. Add a clipped section. Freeze the prepared RGB image for each view. Include one real project locally.
-2. Capture depth with [Rhino ZBufferCapture](https://developer.rhino3d.com/api/rhinocommon/rhino.display.zbuffercapture) and inspect depth breaks over RGB at the final model size. Match the camera, clipping planes, crop, scaling and padding. Document near/far mapping, polarity and background for the chosen adapter. Check glass and cut faces by hand. Reject a misaligned pair before inference.
+2. Compare the mesh depths with [Rhino ZBufferCapture](https://developer.rhino3d.com/api/rhinocommon/rhino.display.zbuffercapture) and inspect depth breaks over RGB at the final model size. Match the camera, clipping planes, crop, scaling and padding. Document near/far mapping, polarity and background for the chosen adapter. Check glass and cut faces by hand. Reject a misaligned pair before inference.
 3. Annotate several visible material regions by hand for scoring first. Exclude ambiguous transparent pixels. Later verify a full-resolution ID pass against these regions, including repeated blocks, by-parent materials and window openings. Resample IDs with nearest neighbour.
 4. Start with one façade and Competition Sketch. Run three fixed seeds on the same checkpoint with and without depth. Keep RGB, sampling, instructions and framing fixed wherever supported. A depth-only pipeline answers a separate question about geometry. Record any checkpoint or input change. Keep the current native 4B result as a practical baseline.
 5. Count missing posts and openings. Measure corner drift relative to frame width, inspect finish spill and compare the drawing quality blind. Record runtime and peak memory. Repeat on the section and Photorealistic only if geometry improves consistently without losing the intended representation.

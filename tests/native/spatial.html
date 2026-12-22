@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisoLoom · Rhino surface study</title>
+<style>
+*{box-sizing:border-box}
+body{margin:3vw auto;padding:0 3vw;max-width:1800px;font:14px/1.5 system-ui;color:#192735;background:#f3f6f7}
+header,nav,footer,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:clamp(22px,2vw,32px);letter-spacing:-.04em;margin:0 auto 0 0}
+h2{font-size:16px;margin:0 auto 0 0}
+nav,footer{margin:20px 0}
+p,small,footer,output{color:#51616f}
+button,select,.file,a{font:inherit;color:#20496d;background:white;border:1px solid #cbd4db;border-radius:6px;padding:6px 11px;text-decoration:none;cursor:pointer}
+button:hover,a:hover,.file:hover,button[aria-pressed=true]{background:#dfedfc;border-color:#4275ac}
+#tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:14px}
+article{padding:14px;background:white;border-radius:10px;border:1px solid #d5dee3}
+img{display:block;width:100%;user-select:none}
+article img{margin:14px 0;cursor:zoom-in}
+#stage{position:relative;max-width:min(100%,var(--width));margin:auto;cursor:ew-resize;touch-action:none}
+#overlay{position:absolute;inset:0;clip-path:inset(0 0 0 var(--split))}
+#edge{position:absolute;top:0;bottom:0;left:var(--split);width:2px;background:white;box-shadow:0 0 3px #111}
+input[type=range]{width:100%;accent-color:#245e95}
+[hidden]{display:none!important}
+#legend{margin-top:16px;border-top:1px solid #ccd6dd;padding-top:16px}
+#chips button{display:flex;align-items:center;gap:8px}
+i{border-radius:3px;width:14px;height:14px}
+#save{background:#215c91;color:white}
+</style>
+<header><h1>Rhino surface study</h1><output id="size"></output><strong>VisoLoom</strong></header>
+<nav>
+<button id="all" aria-pressed="true">Overview</button>
+<button id="depth">Compare depth</button><button id="ids">Compare IDs</button>
+<label class="file">Load render… <input id="load" type="file" accept="image/png,image/jpeg,image/webp" hidden></label>
+<button hidden id="render">Compare render</button>
+</nav>
+<div id="tiles">
+<article><div class="row"><h2>Rhino view</h2><a href="reference.png" download>PNG ↓</a></div>
+<img id="source" src="reference.png" alt="Rendered Rhino viewport">
+The original capture. Select an image to compare its edges.</article>
+<article><div class="row"><h2>Camera depth</h2><a id="download" download>16-bit PNG ↓</a></div>
+<img id="map" alt="Depth map">
+White is near. Black marks background or unresolved geometry.</article>
+<article><div class="row"><h2>Material IDs</h2><a download href="materials.png">Colour ↓</a><a href="ids16.png" download>IDs ↓</a></div>
+<img id="colors" src="data:image/png;base64,__IDS__" alt="Material index colours">
+Each colour marks one assignment. Choose a finish below for a mask.</article>
+</div>
+<div hidden id="compare">
+<div id="stage"><img src="reference.png" alt="Source"><img id="overlay" alt="Comparison"><div id="edge"></div></div>
+<div class="row"><strong>Rhino</strong><input style="flex:1" type="range" id="split" aria-label="Comparison divider" value="50"><strong id="target"></strong></div>
+</div>
+<footer><strong>Depth range</strong>
+<select id="mode" aria-label="Depth range"><option value="auto">Automatic</option><option value="full">Full scene</option><option value="focus">Focus rectangle</option></select>
+<output id="stats"></output></footer>
+<section id="legend">
+<div class="row"><h2>Material masks</h2><label><input id="group" type="checkbox"> Combine identical names</label><a id="save" hidden>Save mask ↓</a></div>
+<p id="chips" class="row"></p>
+<p>The nearest surface wins, including glass. Check edges against your render before using a mask. Generated images can shift geometry.</p>
+</section>
+<script>
+const study = __STUDY__;
+const $ = id => document.getElementById(id);
+const {width,height,materials} = study;
+$('size').textContent = width+' × '+height+' px';
+$('stage').style.setProperty('--width', 68*width/height+'vh');
+let view='all', selected, renderUrl;
+function show(id, url, title) {
+  view=id;
+  $('tiles').hidden=id!=='all';
+  $('compare').hidden=id==='all';
+  if(url) $('overlay').src=url;
+  $('target').textContent=title;
+  $('save').hidden=id!=='mask';
+  document.querySelectorAll('nav button,#chips button').forEach(b =>
+    b.setAttribute('aria-pressed', b.id===id || (id==='mask' && b.id==='m'+selected.id)));
+}
+function range() {
+  const mode=$('mode').value, r=study.ranges[mode];
+  $('map').src='depth-'+mode+'.png';
+  $('download').href='depth-'+mode+'-16.png';
+  $('stats').textContent=r.near.toFixed(2)+' – '+r.far.toFixed(2)+' '+study.unit.toLowerCase()+
+    ' · '+r.clipped.toLocaleString()+' pixels clipped'+(mode==='focus'?' · bounds '+study.focus.join(', '):'');
+  if(view==='depth') $('depth').click();
+}
+$('all').onclick=()=>show('all');
+$('map').onclick=$('source').onclick=$('depth').onclick=()=>show('depth',$('map').src,'Depth');
+$('colors').onclick=$('ids').onclick=()=>show('ids',$('colors').src,'Material IDs');
+$('mode').onchange=range;
+range();
+$('split').oninput=()=>$('stage').style.setProperty('--split',$('split').value+'%');
+$('split').oninput();
+function move(e) {
+  const box=$('stage').getBoundingClientRect();
+  $('split').value=100*(e.clientX-box.left)/box.width;
+  $('split').oninput();
+}
+$('stage').onpointerdown=e=>{e.preventDefault();$('stage').setPointerCapture(e.pointerId);move(e)};
+$('stage').onpointermove=e=>{if($('stage').hasPointerCapture(e.pointerId)) move(e)};
+$('render').onclick=()=>show('render',renderUrl,'Render');
+$('load').onchange=async e=>{
+  const file=e.target.files[0];
+  if(!file) return;
+  const image=new Image();
+  image.src=URL.createObjectURL(file);
+  try {
+    await image.decode();
+    if(Math.abs(image.width*height/image.height-width)>1) throw Error();
+  } catch {
+    URL.revokeObjectURL(image.src);
+    alert('Choose a readable image with the same proportions as the Rhino view.');
+    return;
+  }
+  if(renderUrl) URL.revokeObjectURL(renderUrl);
+  renderUrl=image.src;
+  $('render').hidden=false;
+  $('render').click();
+};
+async function mask(m) {
+  await $('colors').decode();
+  selected=m;
+  const together=$('group').checked;
+  const colors=new Set(materials.filter(item=>item.id===m.id || (together && item.name===m.name))
+    .map(item=>parseInt(item.color.slice(1),16)));
+  const canvas=document.createElement('canvas');
+  canvas.width=width;
+  canvas.height=height;
+  const ctx=canvas.getContext('2d');
+  ctx.drawImage($('colors'),0,0);
+  const image=ctx.getImageData(0,0,width,height), p=image.data;
+  for(let i=0;i<p.length;i+=4) {
+    const color=(p[i]<<16)|(p[i+1]<<8)|p[i+2];
+    p[i]=p[i+1]=p[i+2]=colors.has(color)?255:0;
+  }
+  ctx.putImageData(image,0,0);
+  $('save').download='mask-'+m.id+(together?'-combined':'')+'.png';
+  $('save').href=canvas.toDataURL();
+  show('mask',$('save').href,m.name);
+}
+$('group').onchange=()=>{if(view==='mask') mask(selected)};
+for(const m of materials) {
+  const button=document.createElement('button'), chip=document.createElement('i');
+  chip.style.background=m.color;
+  button.id='m'+m.id;
+  button.append(chip,m.id+' · '+m.name);
+  button.onclick=()=>mask(m);
+  $('chips').append(button);
+}
+</script>
+</html>

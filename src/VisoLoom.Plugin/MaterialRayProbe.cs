@@ -20,7 +20,7 @@ internal sealed class MaterialRayProbe : IDisposable
     private const int PartLimit = 1024;
     private const int FaceLimit = 100_000;
     private const int MillisecondLimit = 450;
-    private sealed record Part(BoundingBox Bounds, ScreenBounds? Screen, string? Name, bool Glass, Brep? Solid, Mesh? Mesh);
+    private sealed record Part(BoundingBox Bounds, ScreenBounds? Screen, string? Name, bool Glass, Brep? Solid, Mesh? Mesh, int MaterialIndex = -1);
     private readonly record struct ScreenBounds(double Left, double Top, double Right, double Bottom)
     {
         public bool Contains(double x, double y) => x >= Left && x <= Right && y >= Top && y <= Bottom;
@@ -42,7 +42,7 @@ internal sealed class MaterialRayProbe : IDisposable
                 if (doc.Objects.FindId(row.Id) is not { } obj)
                     throw new InvalidOperationException("The view changed while checking materials.");
                 if (obj is not ClippingPlaneObject)
-                    Add(obj, Transform.Identity, null, 0);
+                    Add(obj, Transform.Identity, null, -1, 0);
             }
         }
         catch
@@ -51,7 +51,7 @@ internal sealed class MaterialRayProbe : IDisposable
             throw;
         }
 
-        void Add(RhinoObject obj, Transform transform, Material? parent, int depth)
+        void Add(RhinoObject obj, Transform transform, Material? parent, int parentIndex, int depth)
         {
             CheckTime();
             if (depth > 8)
@@ -61,10 +61,17 @@ internal sealed class MaterialRayProbe : IDisposable
                 return;
             var material = obj.Attributes.MaterialSource == ObjectMaterialSource.MaterialFromParent && parent is not null
                 ? parent : obj.GetMaterial(true);
+            // Matching names can refer to distinct document materials.
+            int materialIndex = obj.Attributes.MaterialSource switch
+            {
+                ObjectMaterialSource.MaterialFromParent when parent is not null => parentIndex,
+                ObjectMaterialSource.MaterialFromObject => obj.Attributes.MaterialIndex,
+                _ => layer.RenderMaterialIndex
+            };
             if (obj is InstanceObject instance && instance.InstanceDefinition is { } definition)
             {
                 foreach (var child in definition.GetObjects())
-                    Add(child, transform * instance.InstanceXform, material, depth + 1);
+                    Add(child, transform * instance.InstanceXform, material, materialIndex, depth + 1);
                 return;
             }
 
@@ -122,7 +129,7 @@ internal sealed class MaterialRayProbe : IDisposable
                 }
                 bool transparent = mesh is not null && (material.Transparency > 0 ||
                     material.IsPhysicallyBased && material.PhysicallyBased is { } pbr && pbr.Opacity < 1);
-                parts.Add(new(bounds, screen, mesh is null ? null : material.Name, transparent, solid, mesh));
+                parts.Add(new(bounds, screen, mesh is null ? null : material.Name, transparent, solid, mesh, materialIndex));
                 mesh = null;
                 solid = null;
             }
@@ -144,8 +151,15 @@ internal sealed class MaterialRayProbe : IDisposable
 
     public Sample Trace(RhinoViewport viewport, double x, double y) => Trace(viewport, x, y, out _);
 
-    public Sample Trace(RhinoViewport viewport, double x, double y, out int opaquePart)
+    public Sample Trace(RhinoViewport viewport, double x, double y, out int opaquePart) =>
+        Trace(viewport, x, y, out opaquePart, out _);
+
+    internal readonly record struct Surface(int MaterialIndex, string? Name, Point3d Point, bool Glass, bool Section);
+
+    internal Sample Trace(RhinoViewport viewport, double x, double y, out int opaquePart, out Surface? front)
     {
+        front = null;
+        int closest = -1;
         opaquePart = -1;
         if (!viewport.GetFrustumLine(x, y, out var line))
             throw new InvalidOperationException("Could not project the capture through the Rhino camera.");
@@ -188,6 +202,8 @@ internal sealed class MaterialRayProbe : IDisposable
                 continue;
 
             double depth = near + distanceOnMesh;
+            if (depth < Math.Min(glassDepth, opaqueDepth))
+                closest = index;
             if (part.Glass && !cut)
             {
                 if (depth < glassDepth)
@@ -207,6 +223,13 @@ internal sealed class MaterialRayProbe : IDisposable
                 // but never assign a named finish to a section face.
                 opaquePart = cut ? -1 : index;
             }
+        }
+        // An unresolved bounding box occludes the sample but is never a measured surface.
+        if (closest >= 0 && parts[closest] is { Mesh: not null } first)
+        {
+            bool pane = glassDepth < opaqueDepth;
+            var point = line.From + Math.Min(glassDepth, opaqueDepth) * direction;
+            front = new Surface(first.MaterialIndex, first.Name, point, pane, section && !pane);
         }
         return new(glassDepth < opaqueDepth ? glass : null, opaque, section);
     }

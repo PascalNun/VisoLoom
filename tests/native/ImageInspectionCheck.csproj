@@ -20,6 +20,7 @@
     <Compile Include="ConcretePattern.cs" />
     <Compile Include="PavilionCheck.cs" />
     <Compile Include="PavilionVisibility.cs" />
+    <Compile Include="SpatialCheck.cs" />
     <Compile Include="SettingsCheck.cs" />
     <Compile Include="SavingCheck.cs" />
     <Compile Include="../Fixtures/SceneFixture.cs" />
