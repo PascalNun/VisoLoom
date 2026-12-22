@@ -54,6 +54,33 @@ class AmberCheck(unittest.TestCase):
         self.assertIn('Media fields in content file_id', summary)
         self.assertNotIn('private', summary)
 
+    def test_saved_agent(self):
+        agent = '12345678-1234-4123-8123-123456789abc'
+        calls = []
+
+        def call(host, key, path, body=None, content_type=None):
+            calls.append(path)
+            if path == 'amberai/credits':
+                return {'api_access': True, 'remaining': 1}
+            if path == 'amberai/models':
+                return {'data': [{'id': 'chat'}]}
+            if path == 'files/upload?type=image':
+                return {'type': 'image', 'id': 'source'}
+            payload = json.loads(body)
+            self.assertEqual(payload['model'], 'chat')
+            self.assertEqual(payload['metadata'], {'agent_id': agent, 'files': ['source']})
+            self.assertNotIn('tools', payload)
+            return {'choices': [{'message': {'content': 'Unavailable'}}]}
+
+        for invalid in ('', 'VisoLoom', 'https://example.org/' + agent):
+            with self.assertRaises(ValueError):
+                probe.run('tenant', 'key', 'chat', call, agent_id=invalid)
+        self.assertEqual(calls, [])
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(probe.run('tenant', 'key', 'chat', call, agent_id=agent), 2)
+        self.assertEqual(calls.count('amberai/chat/completions'), 1)
+        self.assertNotIn(agent, log.getvalue())
+
     def test_edit(self):
         def encode(image):
             buffer = io.BytesIO()

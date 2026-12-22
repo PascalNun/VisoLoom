@@ -15,6 +15,7 @@ import secrets
 import sys
 import tempfile
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from PIL import Image, ImageDraw
 
@@ -141,7 +142,21 @@ def describe_reply(reply, choice, message):
     return texts
 
 
-def run(host, key, model, call=request, *, show_text=False):
+def agent_uuid(value):
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        raise ValueError('Enter the saved Amber agent UUID.') from None
+    if str(parsed) != value.lower() or not parsed.int:
+        raise ValueError('Enter the saved Amber agent UUID.')
+    return str(parsed)
+
+
+def run(host, key, model, call=request, *, show_text=False, agent_id=None):
+    if agent_id is not None:
+        agent_id = agent_uuid(agent_id)
+        if not model:
+            raise ValueError('An agent edit also requires a chat model ID.')
     credits = call(host, key, 'amberai/credits')
     if credits.get('api_access') is not True:
         raise ValueError('The tenant has not enabled API access.')
@@ -165,7 +180,12 @@ def run(host, key, model, call=request, *, show_text=False):
     if upload.get('type') != 'image' or not isinstance(upload.get('id'), str) or not upload['id']:
         raise ValueError('The upload did not return an image ID.')
     payload = {'model': model, 'stream': False, 'messages': [{'role': 'user', 'content': PROMPT}],
-               'metadata': {'files': [upload['id']]}, 'tools': [{'type': 'function', 'function': {'name': 'imageGeneration'}}]}
+               'metadata': {'files': [upload['id']]}}
+    # Amber validates the chat model ID, then uses the saved model and tools.
+    if agent_id:
+        payload['metadata']['agent_id'] = agent_id
+    else:
+        payload['tools'] = [{'type': 'function', 'function': {'name': 'imageGeneration'}}]
     print('Submitting one edit. Check usage before repeating an interrupted request.', flush=True)
     reply = call(host, key, 'amberai/chat/completions', json.dumps(payload).encode())
     usage = reply.get('usage')
@@ -202,13 +222,16 @@ if __name__ == '__main__':
     parser.add_argument('tenant')
     parser.add_argument('--edit', metavar='CHAT_MODEL_ID', help='Upload the synthetic PNG and request one potentially billable edit.')
     parser.add_argument('--show-text', action='store_true', help='Show a private assistant reply excerpt in the terminal if no image is decoded.')
+    parser.add_argument('--agent', metavar='UUID', help='Use a saved Amber agent and its configured tools for this edit.')
     args = parser.parse_args()
+    if args.agent is not None and not args.edit:
+        parser.error('--agent requires --edit')
     try:
         host = tenant_host(args.tenant)
         token = os.environ.get('AMBER_API_KEY') or getpass.getpass('Amber API key: ')
         if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
             raise ValueError('Invalid key format.')
-        sys.exit(run(host, token, args.edit, show_text=args.show_text))
+        sys.exit(run(host, token, args.edit, show_text=args.show_text, agent_id=args.agent))
     except (OSError, EOFError, OverflowError, http.client.HTTPException, json.JSONDecodeError, UnicodeError, RecursionError):
         sys.exit('Connection, response or file error. Check tenant access and usage before retrying.')
     except ValueError as error:

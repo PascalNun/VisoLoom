@@ -30,6 +30,16 @@ python3 examples/amber/check_edit.py https://studio.ambersearch.de --edit 'CHAT_
 
 The test uploads a synthetic PNG, passes its ID in `metadata.files` and requests one edit using `imageGeneration`. The upload may remain on the tenant. The script makes no retries. Check usage before repeating an interrupted request.
 
+## Test a saved Amber configuration
+
+In [Amber’s editor](https://helpcenter.amber.de/de/articles/3705205-agenten-erstellen), enable **KI Bildgenerierung** and leave Deep Research off. Keep the configuration private, with no company data sources. Use its UUID for a separate, potentially billable test.
+
+```sh
+python3 examples/amber/check_edit.py https://studio.ambersearch.de --edit 'CHAT_MODEL_ID' --agent 'UUID'
+```
+
+The [chat API](https://developers.ambersearch.de/api-reference/openai/create-chat-completion) validates the supplied chat model ID and then uses the saved model and tools. The test sends the same synthetic image and instruction through this route. Image editing through the API remains unverified.
+
 ## Read the result
 
 The instruction asks for a red square to turn blue. It leaves the other shapes and their locations unspecified so that a model needs the reference to reproduce them.
