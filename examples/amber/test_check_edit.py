@@ -68,7 +68,11 @@ class AmberCheck(unittest.TestCase):
                 return {'type': 'image', 'id': 'source'}
             payload = json.loads(body)
             self.assertEqual(payload['model'], 'chat')
-            self.assertEqual(payload['metadata'], {'agent_id': agent, 'files': ['source']})
+            expected = {'agent_id': agent}
+            if mode != 'generate':
+                expected['files'] = ['source']
+            self.assertEqual(payload['metadata'], expected)
+            self.assertEqual(payload['messages'], [{'role': 'user', 'content': probe.PROMPTS[mode]}])
             self.assertNotIn('tools', payload)
             return {'choices': [{'message': {'content': 'Unavailable'}}]}
 
@@ -76,10 +80,29 @@ class AmberCheck(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.run('tenant', 'key', 'chat', call, agent_id=invalid)
         self.assertEqual(calls, [])
-        with redirect_stdout(io.StringIO()) as log:
-            self.assertEqual(probe.run('tenant', 'key', 'chat', call, agent_id=agent), 2)
-        self.assertEqual(calls.count('amberai/chat/completions'), 1)
-        self.assertNotIn(agent, log.getvalue())
+        for mode in ('generate', 'reference', 'edit'):
+            calls.clear()
+            with redirect_stdout(io.StringIO()) as log:
+                code = probe.run('tenant', 'key', 'chat', call, agent_id=agent, mode=mode)
+            self.assertEqual(code, 2)
+            self.assertEqual(calls.count('files/upload?type=image'), int(mode != 'generate'))
+            self.assertEqual(calls.count('amberai/chat/completions'), 1)
+            self.assertNotIn(agent, log.getvalue())
+
+    def test_generation_without_source(self):
+        image = io.BytesIO()
+        probe.reference().save(image, 'PNG')
+        replies = {
+            'amberai/credits': {'api_access': True, 'remaining': 1},
+            'amberai/models': {'data': [{'id': 'chat'}]},
+            'amberai/chat/completions': {'choices': [{'message': {'images': [base64.b64encode(image.getvalue()).decode()]}}]},
+        }
+        with tempfile.TemporaryDirectory() as folder, patch.object(probe.tempfile, 'mkdtemp', return_value=folder):
+            with redirect_stdout(io.StringIO()):
+                code = probe.run('tenant', 'key', 'chat', lambda h, k, path, *args: replies[path], mode='generate')
+            self.assertEqual(code, 0)
+            self.assertTrue((Path(folder) / 'result.png').exists())
+            self.assertFalse((Path(folder) / 'source.png').exists())
 
     def test_edit(self):
         def encode(image):

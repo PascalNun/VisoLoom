@@ -1,4 +1,4 @@
-"""Test one synthetic reference edit on an amber tenant. See docs/architecture/amber-image-editing.md."""
+"""Test image generation or editing on an amber tenant. See docs/architecture/amber-image-editing.md."""
 
 import argparse
 import base64
@@ -23,6 +23,13 @@ MAX_BYTES = 32 * 1024 * 1024
 PROMPT = ("Edit the attached image. Change only the red shape to solid blue. "
           "Keep every other shape, colour, position, size, background and the original framing exactly as supplied. "
           "Return the edited image.")
+PROMPTS = {
+    'edit': PROMPT,
+    'generate': ('Generate a square image with a single solid blue square centred on a plain white background. '
+                 'Use the image generation tool to create the result.'),
+    'reference': ('Generate a new image based on the attached reference image. Reproduce the composition exactly, '
+                  'but replace the red shape with a blue one. Use the image generation tool to create the result.'),
+}
 LANDMARKS = [(186, 160, 'green'), (784, 244, 'orange'), (664, 832, 'purple')]
 
 
@@ -152,11 +159,12 @@ def agent_uuid(value):
     return str(parsed)
 
 
-def run(host, key, model, call=request, *, show_text=False, agent_id=None):
+def run(host, key, model, call=request, *, show_text=False, agent_id=None, mode='edit'):
+    prompt = PROMPTS[mode]
     if agent_id is not None:
         agent_id = agent_uuid(agent_id)
         if not model:
-            raise ValueError('An agent edit also requires a chat model ID.')
+            raise ValueError('An agent request also requires a chat model ID.')
     credits = call(host, key, 'amberai/credits')
     if credits.get('api_access') is not True:
         raise ValueError('The tenant has not enabled API access.')
@@ -175,18 +183,22 @@ def run(host, key, model, call=request, *, show_text=False, agent_id=None):
         raise ValueError('Choose an exact chat model ID from discovery.')
     if remaining <= 0:
         raise ValueError('No available API credits confirmed.')
-    source = reference()
-    upload = call(host, key, 'files/upload?type=image', *upload_body(source))
-    if upload.get('type') != 'image' or not isinstance(upload.get('id'), str) or not upload['id']:
-        raise ValueError('The upload did not return an image ID.')
-    payload = {'model': model, 'stream': False, 'messages': [{'role': 'user', 'content': PROMPT}],
-               'metadata': {'files': [upload['id']]}}
+    metadata = {}
+    source = None
+    if mode != 'generate':
+        source = reference()
+        upload = call(host, key, 'files/upload?type=image', *upload_body(source))
+        if upload.get('type') != 'image' or not isinstance(upload.get('id'), str) or not upload['id']:
+            raise ValueError('The upload did not return an image ID.')
+        metadata['files'] = [upload['id']]
+    payload = {'model': model, 'stream': False, 'messages': [{'role': 'user', 'content': prompt}],
+               'metadata': metadata}
     # Amber validates the chat model ID, then uses the saved model and tools.
     if agent_id:
-        payload['metadata']['agent_id'] = agent_id
+        metadata['agent_id'] = agent_id
     else:
         payload['tools'] = [{'type': 'function', 'function': {'name': 'imageGeneration'}}]
-    print('Submitting one edit. Check usage before repeating an interrupted request.', flush=True)
+    print('Submitting one image request. Check usage before repeating an interrupted request.', flush=True)
     reply = call(host, key, 'amberai/chat/completions', json.dumps(payload).encode())
     usage = reply.get('usage')
     if isinstance(usage, dict) and type(usage.get('credits')) in (float, int):
@@ -207,8 +219,11 @@ def run(host, key, model, call=request, *, show_text=False, agent_id=None):
             print('Private reply excerpt (do not share):', ascii(preview[:600]), file=sys.stderr)
         return 2
     folder = Path(tempfile.mkdtemp(prefix='visoloom-amber-'))
-    source.save(folder / 'source.png')
     result.save(folder / 'result.png')
+    if source is None:
+        print('Image received. Inspect result.png for a blue square on white in', folder)
+        return 0
+    source.save(folder / 'source.png')
     print('Compare source.png and result.png in', folder)
     if not check_pixels(result):
         print('Colour or landmark check failed. Inspect the pair.')
@@ -220,18 +235,23 @@ def run(host, key, model, call=request, *, show_text=False, agent_id=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tenant')
-    parser.add_argument('--edit', metavar='CHAT_MODEL_ID', help='Upload the synthetic PNG and request one potentially billable edit.')
+    tests = parser.add_mutually_exclusive_group()
+    tests.add_argument('--generate', metavar='CHAT_MODEL_ID', help='Request one potentially billable image without uploading a file.')
+    tests.add_argument('--reference', metavar='CHAT_MODEL_ID', help='Upload the synthetic PNG and request one potentially billable generation.')
+    tests.add_argument('--edit', metavar='CHAT_MODEL_ID', help='Upload the synthetic PNG and request one potentially billable edit.')
     parser.add_argument('--show-text', action='store_true', help='Show a private assistant reply excerpt in the terminal if no image is decoded.')
-    parser.add_argument('--agent', metavar='UUID', help='Use a saved Amber agent and its configured tools for this edit.')
+    parser.add_argument('--agent', metavar='UUID', help='Use a saved Amber agent and its configured tools for this request.')
     args = parser.parse_args()
-    if args.agent is not None and not args.edit:
-        parser.error('--agent requires --edit')
+    mode = next((name for name in PROMPTS if getattr(args, name) is not None), 'edit')
+    model = getattr(args, mode)
+    if args.agent is not None and not model:
+        parser.error('--agent requires --edit, --generate or --reference')
     try:
         host = tenant_host(args.tenant)
         token = os.environ.get('AMBER_API_KEY') or getpass.getpass('Amber API key: ')
         if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
             raise ValueError('Invalid key format.')
-        sys.exit(run(host, token, args.edit, show_text=args.show_text, agent_id=args.agent))
+        sys.exit(run(host, token, model, show_text=args.show_text, agent_id=args.agent, mode=mode))
     except (OSError, EOFError, OverflowError, http.client.HTTPException, json.JSONDecodeError, UnicodeError, RecursionError):
         sys.exit('Connection, response or file error. Check tenant access and usage before retrying.')
     except ValueError as error:

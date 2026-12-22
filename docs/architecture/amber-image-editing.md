@@ -40,6 +40,11 @@ python3 examples/amber/check_edit.py https://studio.ambersearch.de --edit 'CHAT_
 
 The [chat API](https://developers.ambersearch.de/api-reference/openai/create-chat-completion) validates the supplied chat model ID and then uses the saved model and tools. The test sends the same synthetic image and instruction through this route. Image editing through the API remains unverified.
 
+To distinguish basic generation from reference handling, keep the same saved configuration and replace `--edit` with one of these options. Each command makes a separate potentially billable request.
+
+- `--generate` asks for a blue square on white without uploading anything. Exit 0 means an image decoded. Check the composition in `result.png`.
+- `--reference` asks for a new image based on the same synthetic PNG used for editing. Compare the returned image with the source and check the same landmarks as for an edit.
+
 ## Read the result
 
 The instruction asks for a red square to turn blue. It leaves the other shapes and their locations unspecified so that a model needs the reference to reproduce them.
