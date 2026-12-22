@@ -22,6 +22,8 @@ Save the model, reopen it and use **Compare** on an earlier result after changin
 
 ## Proposed context review
 
+See the [depth and material region comparison](providers/spatial-guidance.md) for model support and the first matched Rhino experiment.
+
 The image is the primary reference. Cloud requests include a bounded summary of camera, frame, units, clipping and materials. OpenAI can also receive names and descriptions when enabled. The local FLUX path uses compact instructions. A field in the local scene record does not establish that the image model receives it.
 
 Start with the [pavilion](../examples/pavilion.md). Compare one capture at a fixed size, model and seed where supported. Test the current instructions first, then change one material cue at a time. Check whether timber stays on the back wall, whether the open bay remains clear and whether the two posts move. Repeat on a clipped section, an interior with glass and a small object with a visible joint. Record the prepared image, exact instructions, model version and sampling settings with each comparison outside Git.

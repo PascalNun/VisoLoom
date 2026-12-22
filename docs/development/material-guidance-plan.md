@@ -91,6 +91,8 @@ For A/B tests, keep the same prepared source image and freeze the guidance when 
 
 ## 5. Investigate spatial conditioning after the text-guidance baseline
 
+See the [depth and material region comparison](../providers/spatial-guidance.md) for model support and the first matched Rhino experiment.
+
 If improved material extraction and prompt wording still produce unacceptable boundary drift, test an aligned depth or edge pass on a compatible image model. RhinoCommon's [ZBufferCapture](https://developer.rhino3d.com/api/rhinocommon/type/rhino.display.zbuffercapture/) can provide viewport depth information for a feasibility check; it does not identify materials. Compare the sampled visibility result against it on opaque fixtures. The existing scene contract also has pass kinds for depth, normal and material ID. A material-ID image would need accurate face-to-material correspondence and overlay alignment, and a model that understands that input format. The [ControlNet research](https://arxiv.org/abs/2302.05543) demonstrates spatial conditioning with depth, edges and other inputs. Evaluate it as a separate matched experiment.
 
 Keep the original single-image render route. Additional passes become render inputs only when the selected model supports their intended role and the local or cloud data disclosure reflects them. Training a specialised editing LoRA remains an independent research route.
