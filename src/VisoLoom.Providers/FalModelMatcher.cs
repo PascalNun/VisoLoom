@@ -181,7 +181,7 @@ internal static class FalModelMatcher
         return true;
     }
 
-    private static bool TryMatchRequest(string endpointId, string displayName, JsonElement request,
+    internal static bool TryMatchRequest(string endpointId, string displayName, JsonElement request,
         JsonElement openapi, IReadOnlyDictionary<string, ResolutionConstraints> narrowedLimits,
         out FalBinding? binding, out string rejection)
     {
