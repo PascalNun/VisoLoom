@@ -434,7 +434,8 @@ public sealed class FalImageProviderTests
         var empty = new Dictionary<string, string>(StringComparer.Ordinal);
         var none = new Dictionary<string, ResolutionConstraints>();
         // A fictitious new compatible Seedream version qualifies without editing an ID list.
-        Assert.True(FalModelMatcher.TryMatch(Parse(Definition(SeedreamSixId, "Seedream 6 Edit")), empty, none, out var compatible, out rejection), "seedream: " + rejection);
+        bool seedreamMatched = FalModelMatcher.TryMatch(Parse(Definition(SeedreamSixId, "Seedream 6 Edit")), empty, none, out var compatible, out rejection);
+        Assert.True(seedreamMatched, "seedream: " + rejection);
         Assert.NotNull(compatible);
         Assert.Equal(FalAdapterKind.ReferenceList, compatible!.Kind);
         Assert.Equal(921600, compatible.Limits.MinPixels);
@@ -444,8 +445,9 @@ public sealed class FalImageProviderTests
         Assert.Equal(DerivedVersion, compatible.Version);
 
         // The reviewed single-reference FLUX contract matches its recorded definition.
-        Assert.True(FalModelMatcher.TryMatch(Parse(Definition(FalImageProvider.ModelId, "FLUX",
-            input: SingleReferenceInput(), tags: "\"controlnet\"")), empty, none, out var single, out rejection), "flux: " + rejection);
+        bool fluxMatched = FalModelMatcher.TryMatch(Parse(Definition(FalImageProvider.ModelId, "FLUX",
+            input: SingleReferenceInput(), tags: "\"controlnet\"")), empty, none, out var single, out rejection);
+        Assert.True(fluxMatched, "flux: " + rejection);
         Assert.NotNull(single);
         Assert.Equal(FalAdapterKind.SingleReference, single!.Kind);
 
