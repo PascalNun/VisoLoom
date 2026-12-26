@@ -428,6 +428,19 @@ public sealed class FalImageProviderTests
         Assert.Empty(handler.Requests);
     }
 
+
+    [Fact]
+    public void MatcherStepDiagnosis()
+    {
+        var entry = Parse(Definition(SeedreamSixId, "Seedream 6 Edit"));
+        Assert.True(entry.TryGetProperty("openapi", out var openapi));
+        Assert.True(FalModelMatcher.TryGetOperation(openapi, out var operationPath, out var operation, out var operationRejection), "operation: " + operationRejection);
+        Assert.True(FalModelMatcher.TryResolveRequest(operation, openapi, out var request, out var requestRejection), "request: " + requestRejection);
+        var narrowedLimits = new Dictionary<string, ResolutionConstraints>();
+        Assert.True(FalModelMatcher.TryMatchRequest(SeedreamSixId, "Seedream 6 Edit", request, openapi, narrowedLimits, out var binding, out var requestMatchRejection), "requestMatch: " + requestMatchRejection);
+        Assert.True(FalModelMatcher.TryReadResult(operation, operationPath, openapi, out var resultRejection), "result: " + resultRejection);
+    }
+
     [Fact]
     public void MatcherQualifiesCompatibleSchemasAndHoldsLookalikesForReview()
     {

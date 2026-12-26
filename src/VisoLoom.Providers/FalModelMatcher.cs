@@ -133,7 +133,7 @@ internal static class FalModelMatcher
             tag.GetString() is { } value && ReferenceListEvidence.Contains(value, StringComparer.Ordinal));
 
     // The single generation POST: exactly one is unambiguous, anything else is held for review.
-    private static bool TryGetOperation(JsonElement openapi, out string operationPath, out JsonElement operation, out string rejection)
+    internal static bool TryGetOperation(JsonElement openapi, out string operationPath, out JsonElement operation, out string rejection)
     {
         operationPath = "";
         operation = default;
@@ -158,7 +158,7 @@ internal static class FalModelMatcher
         return true;
     }
 
-    private static bool TryResolveRequest(JsonElement operation, JsonElement openapi, out JsonElement request, out string rejection)
+    internal static bool TryResolveRequest(JsonElement operation, JsonElement openapi, out JsonElement request, out string rejection)
     {
         request = default;
         rejection = "";
@@ -345,7 +345,7 @@ internal static class FalModelMatcher
 
     // Queue-shaped submissions describe only queue status; the generated
     // images live in the matching result GET at the operation's request path.
-    private static bool TryReadResult(JsonElement operation, string operationPath, JsonElement openapi, out string rejection)
+    internal static bool TryReadResult(JsonElement operation, string operationPath, JsonElement openapi, out string rejection)
     {
         rejection = "";
         if (!operation.TryGetProperty("responses", out var responses) || responses.ValueKind != JsonValueKind.Object ||
