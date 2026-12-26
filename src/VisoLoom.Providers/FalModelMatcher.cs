@@ -432,11 +432,16 @@ internal static class FalModelMatcher
             {
                 JsonElement current = openapi;
                 foreach (var segment in target["#/".Length..].Split('/', StringSplitOptions.RemoveEmptyEntries))
-                    if (!current.TryGetProperty(segment, out current))
+                {
+                    // Never alias the out argument with the receiver: TryGetProperty
+                    // clears its out parameter before reading the element it enumerates.
+                    if (!current.TryGetProperty(segment, out var next))
                     {
                         rejection = "invalidDefinition";
                         return false;
                     }
+                    current = next;
+                }
                 return TryResolve(current, openapi, chain, depth + 1, out resolved, out rejection);
             }
             finally
