@@ -353,7 +353,7 @@ internal static class FalModelMatcher
             !TryGetJsonSchema(ok, out var schema) ||
             !TryResolve(schema, openapi, [], 0, out var submission, out rejection))
         {
-            rejection = "invalidDefinition";
+            rejection = "invalidSubmission";
             return false;
         }
         JsonElement output = submission;
@@ -366,7 +366,7 @@ internal static class FalModelMatcher
                 !TryGetJsonSchema(getResult, out var resultSchema) ||
                 !TryResolve(resultSchema, openapi, [], 0, out output, out rejection))
             {
-                rejection = "invalidDefinition";
+                rejection = "invalidResultDefinition";
                 return false;
             }
         }
