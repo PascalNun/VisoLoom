@@ -11,11 +11,11 @@ Return to the Render panel and choose a model under the connection's name. VisoL
 | Connection | Setup | Image editing API |
 | --- | --- | --- |
 | OpenRouter | OpenRouter API key | [Image API](https://openrouter.ai/blog/tutorials/image-generation/) using references and the image model catalogue |
-| fal.ai | fal API key | [FLUX.1 dev image to image](https://fal.ai/models/fal-ai/flux-general/image-to-image/api) |
+| fal.ai | fal API key | [Seedream 5.5](https://fal.ai/models/bytedance/seedream/v5.5/edit/api), Seedream 5 Pro, Seedream 5 Flash and [FLUX.1 dev image to image](https://fal.ai/models/fal-ai/flux-general/image-to-image/api) |
 | Langdock | Personal Model Gateway API key and EU or US region | [OpenAI-style image edits](https://docs.langdock.com/en/developer/completion-api/openai-image-edits) |
 | OpenAI-compatible endpoint | HTTPS base address such as `https://studio.example/v1` and a key from the service administrator | `GET models` and `POST images/edits` relative to the base address |
 
-For **fal.ai**, click **Connect** and choose **FLUX.1 dev · Image to image** in the Render panel. This connection checks one supported model at `api.fal.ai`. It submits the prepared image and instructions to `fal.run`, with an 8 MiB input limit and a canvas of up to 1,048,576 pixels. Ordinary renders keep depth and material maps local.
+For **fal.ai**, click **Connect** or **Refresh models** on an existing connection. VisoLoom checks pricing at `api.fal.ai` for the editors above and lists those returned. This check runs no inference. Choose an editor in the Render panel. The prepared PNG (up to 8 MiB) and instructions go to `fal.run`. Depth and material maps stay local. Seedream 5.5 accepts a canvas of 921,600 to 8,294,400 pixels. The Pro and Flash profiles cap it at 4,624,220 pixels. FLUX uses up to 1,048,576 pixels.
 
 An OpenAI-compatible image service must implement image editing, accept a PNG reference and prompt, and return an image using the OpenAI image-edit response format. Compatibility with the chat completions API alone is insufficient. VisoLoom gives discovered GPT Image models their compatible size profiles. For a deployment with a custom image model identifier, enter the exact identifier supplied by its administrator. The service must accept the image-edit request and supported frame sizes.
 

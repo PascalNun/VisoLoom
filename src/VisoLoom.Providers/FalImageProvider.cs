@@ -12,7 +12,7 @@ public sealed class FalImageProvider : IRenderProvider
     private const long MaximumInputBytes = 8 * 1024 * 1024;
     private const string PngPrefix = "data:image/png;base64,";
     private readonly string providerId;
-    private readonly string? modelId;
+    private readonly ModelCapabilities? selected;
     private readonly HttpClient client;
     private readonly IImageProcessor images;
 
@@ -29,15 +29,37 @@ public sealed class FalImageProvider : IRenderProvider
         }
     };
 
+    // Only expose endpoints whose input fields, canvas limits and inline PNG response we handle.
+    private static readonly ModelCapabilities[] Editors =
+    [
+        Seedream("v5.5", "Seedream 5.5", 8294400),
+        Seedream("v5/pro", "Seedream 5 Pro", 4624220),
+        Seedream("v5/flash", "Seedream 5 Flash", 4624220),
+        Model
+    ];
+
+    private static ModelCapabilities Seedream(string version, string name, int maximumPixels)
+    {
+        var id = $"bytedance/seedream/{version}/edit";
+        return Model with
+        {
+            Id = id, Version = id, DisplayName = name, AcceptedPasses = [PassKind.Reference],
+            Resolution = Model.Resolution with
+            {
+                MinPixels = 921600, MaxPixels = maximumPixels, MaxEdge = 4096, MaximumAspectRatio = 16
+            }
+        };
+    }
+
     public FalImageProvider(string providerId, string apiKey, IImageProcessor images,
         string? modelId = null, HttpMessageHandler? handler = null)
     {
-        if (!ServerModelProfile.IsIdentifier(providerId) || modelId is not (null or ModelId))
+        selected = Editors.FirstOrDefault(editor => editor.Id == modelId);
+        if (!ServerModelProfile.IsIdentifier(providerId) || (modelId is not null && selected is null))
             throw new ArgumentException("Choose a supported fal.ai image model.");
         if (string.IsNullOrEmpty(apiKey) || apiKey.Length > 4096 || apiKey.Any(c => c < 33 || c > 126))
             throw new ArgumentException("Enter a valid fal API key.");
         this.providerId = providerId;
-        this.modelId = modelId;
         this.images = images;
         client = handler is null ? new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }) : new(handler);
         client.Timeout = TimeSpan.FromMinutes(5);
@@ -52,19 +74,23 @@ public sealed class FalImageProvider : IRenderProvider
         try
         {
             // The public model catalogue cannot verify credentials. Pricing requires a key and runs no inference.
-            using var response = await client.GetAsync("https://api.fal.ai/v1/models/pricing?endpoint_id=" + ModelId,
+            var query = string.Join("&", Editors.Select(editor => "endpoint_id=" + editor.Id));
+            using var response = await client.GetAsync("https://api.fal.ai/v1/models/pricing?" + query,
                 HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             GatewayImageEdit.RequireSuccess(response);
             var body = await GatewayImageEdit.ReadJson(response, 65536, deadline.Token).ConfigureAwait(false);
             if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("prices", out var prices) ||
-                prices.ValueKind != JsonValueKind.Array || !prices.EnumerateArray().Any(item =>
-                    item.ValueKind == JsonValueKind.Object && item.TryGetProperty("endpoint_id", out var id) &&
-                    id.ValueKind == JsonValueKind.String && id.ValueEquals(ModelId)))
-                throw new ProviderException("modelUnavailable", "fal.ai did not list pricing for the supported FLUX image editor.");
+                prices.ValueKind != JsonValueKind.Array)
+                throw new JsonException();
+            var available = Editors.Where(editor => prices.EnumerateArray().Any(item =>
+                item.ValueKind == JsonValueKind.Object && item.TryGetProperty("endpoint_id", out var id) &&
+                id.ValueKind == JsonValueKind.String && id.ValueEquals(editor.Id))).ToArray();
+            if (available.Length == 0)
+                throw new ProviderException("modelUnavailable", "fal.ai did not list any supported image editors.");
             return new()
             {
-                ProviderId = providerId, CapabilityRevision = "fal-flux-general-v1", Models = [Model],
-                MaximumImageBytes = MaximumInputBytes, MaximumDecodedPixels = Model.Resolution.MaxPixels
+                ProviderId = providerId, CapabilityRevision = "fal-editors-v2", Models = available,
+                MaximumImageBytes = MaximumInputBytes, MaximumDecodedPixels = available.Max(m => m.Resolution.MaxPixels)
             };
         }
         catch (JsonException)
@@ -82,16 +108,26 @@ public sealed class FalImageProvider : IRenderProvider
         CancellationToken cancellationToken = default, byte[]? preparedDepth = null, int? seed = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (modelId is null) throw new ArgumentException("Choose a fal.ai model first.");
+        if (selected is null) throw new ArgumentException("Choose a fal.ai model first.");
+        bool flux = selected.Id == ModelId;
+        if (!flux && (preparedDepth is not null || seed is not null))
+            throw new ArgumentException("This fal.ai model does not accept depth guidance or a fixed seed.");
         var prepared = GatewayImageEdit.Prepare(scene, assets, intent, plan, preparedReference,
-            Model.Resolution, MaximumInputBytes, images, progress);
+            selected.Resolution, MaximumInputBytes, images, progress);
         var payload = new Dictionary<string, object>
         {
             ["prompt"] = intent.EffectivePrompt,
-            ["image_url"] = PngPrefix + Convert.ToBase64String(prepared),
             ["image_size"] = new { width = plan.Native.Width, height = plan.Native.Height },
-            ["strength"] = 0.60, ["num_images"] = 1, ["output_format"] = "png", ["sync_mode"] = true
+            ["num_images"] = 1, ["output_format"] = "png", ["sync_mode"] = true
         };
+        var image = PngPrefix + Convert.ToBase64String(prepared);
+        if (flux)
+        {
+            payload["image_url"] = image;
+            payload["strength"] = 0.60;
+        }
+        else
+            payload["image_urls"] = new[] { image };
         if (seed is not null) payload["seed"] = seed.Value;
         // A depth test must supply a separately prepared, aligned RGB map. Saved Rhino layers stay local by default.
         if (preparedDepth is not null)
@@ -101,7 +137,7 @@ public sealed class FalImageProvider : IRenderProvider
             payload["easycontrols"] = new[] { new { control_method_url = "depth", image_control_type = "spatial",
                 image_url = PngPrefix + Convert.ToBase64String(preparedDepth) } };
         }
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, ModelId)) { Content = JsonContent.Create(payload) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, selected.Id)) { Content = JsonContent.Create(payload) };
         request.Headers.Add("X-Fal-Store-IO", "0");
         request.Headers.Add("X-App-Fal-Disable-Fallback", "true");
         cancellationToken.ThrowIfCancellationRequested();
@@ -119,8 +155,8 @@ public sealed class FalImageProvider : IRenderProvider
                 url.GetString() is not { } value || !value.StartsWith(PngPrefix, StringComparison.OrdinalIgnoreCase))
                 throw new ProviderException("invalidResult", "fal.ai did not return one inline PNG. Check usage before retrying.");
             var png = Convert.FromBase64String(value[PngPrefix.Length..]);
-            return GatewayImageEdit.Complete(scene, intent, plan, providerId, modelId, png, images, progress,
-                preparedDepth is null ? "fal.ai FLUX image edit" : "fal.ai FLUX image edit with depth", preparedDepth is not null);
+            return GatewayImageEdit.Complete(scene, intent, plan, providerId, selected.Id, png, images, progress,
+                preparedDepth is null ? $"fal.ai {selected.DisplayName} edit" : "fal.ai FLUX image edit with depth", preparedDepth is not null);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         { throw new ProviderException("generationUnconfirmed", "Stopped waiting for fal.ai. The request may still finish and be charged. No automatic retry was made."); }
