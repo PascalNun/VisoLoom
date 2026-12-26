@@ -33,7 +33,7 @@ public sealed class FalImageProviderTests
         Assert.Throws<ArgumentException>(() => new FalImageProvider(ProviderId, ApiKey, new Codec(), "a/../b"));
         Assert.Throws<ArgumentException>(() => new FalImageProvider(ProviderId, ApiKey, new Codec(), "https://example.invalid"));
         Assert.Throws<ArgumentException>(() => new FalImageProvider(ProviderId, ApiKey, new Codec(), ""));
-        Assert.Equal(0, handler.Requests.Count);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class FalImageProviderTests
         using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), handler: handler);
         var error = await Assert.ThrowsAsync<ProviderException>(() => provider.DiscoverAsync());
         Assert.Equal("invalidResponse", error.Code);
-        Assert.Equal(1, handler.Requests.Count(request => request.RequestUri!.AbsoluteUri == SearchFirstPage));
+        Assert.Single(handler.Requests.Where(request => request.RequestUri!.AbsoluteUri == SearchFirstPage));
     }
 
     [Fact]
@@ -244,7 +244,7 @@ public sealed class FalImageProviderTests
         using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), handler: handler);
         var discovered = await provider.DiscoverAsync();
         Assert.Equal(SeedreamEditId, discovered.Models.Single().Id);
-        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal(4, handler.Calls);
     }
 
     [Fact]
@@ -264,7 +264,7 @@ public sealed class FalImageProviderTests
         var model = Assert.Single(capabilities.Models);
         Assert.Equal(SeedreamSixId, model.Id);
         Assert.Equal(DerivedVersion, model.Version);
-        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(2, handler.Calls);
     }
 
     [Fact]
@@ -274,7 +274,7 @@ public sealed class FalImageProviderTests
         using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), SeedreamSixId, handler);
         var error = await Assert.ThrowsAsync<ProviderException>(() => provider.DiscoverAsync());
         Assert.Equal("modelUnavailable", error.Code);
-        Assert.Equal(1, handler.Requests.Count);
+        Assert.Single(handler.Requests);
     }
 
     [Theory]
@@ -308,7 +308,7 @@ public sealed class FalImageProviderTests
             plan, prepared, preparedDepth: prepared));
         var result = await provider.RenderPreparedAsync(scene, Assets(), Intent(scene.Frame), plan, prepared);
         Assert.Equal(endpoint, result.Metadata.ModelId);
-        Assert.Equal(1, handler.Requests.Count);
+        Assert.Single(handler.Requests);
     }
 
     [Theory]
@@ -354,7 +354,7 @@ public sealed class FalImageProviderTests
         Assert.Equal(final, result.PngBytes);
         Assert.Equal(prepared, result.NativePngBytes);
         Assert.Equal(depth, result.Metadata.ConsumedPasses.Contains(PassKind.Depth));
-        Assert.Equal(1, handler.Requests.Count);
+        Assert.Single(handler.Requests);
     }
 
     [Fact]
@@ -383,7 +383,7 @@ public sealed class FalImageProviderTests
         var prepared = SizedPng(plan.Native);
         var result = await provider.RenderPreparedAsync(scene, Assets(), Intent(scene.Frame), plan, prepared);
         Assert.Equal(SeedreamSixId, result.Metadata.ModelId);
-        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(3, handler.Calls);
     }
 
     [Fact]
@@ -396,7 +396,7 @@ public sealed class FalImageProviderTests
         var error = await Assert.ThrowsAsync<ProviderException>(() =>
             provider.RenderPreparedAsync(scene, Assets(), Intent(scene.Frame), plan, SizedPng(plan.Native)));
         Assert.Equal("modelUnavailable", error.Code);
-        Assert.Equal(0, handler.Requests.Count);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
@@ -413,7 +413,7 @@ public sealed class FalImageProviderTests
         var error = await Assert.ThrowsAsync<ProviderException>(() =>
             provider.RenderPreparedAsync(scene, Assets(), Intent(scene.Frame), plan, SizedPng(plan.Native)));
         Assert.Equal("invalidResult", error.Code);
-        Assert.Equal(1, handler.Requests.Count);
+        Assert.Single(handler.Requests);
     }
 
     [Fact]
@@ -425,7 +425,7 @@ public sealed class FalImageProviderTests
         using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), FalImageProvider.ModelId, handler);
         await Assert.ThrowsAsync<ArgumentException>(() => provider.RenderPreparedAsync(scene, Assets(), Intent(scene.Frame), plan,
             SizedPng(plan.Native), preparedDepth: SizedPng(new PixelSize(plan.Native.Width + 16, plan.Native.Height))));
-        Assert.Equal(0, handler.Requests.Count);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
@@ -593,6 +593,7 @@ public sealed class FalImageProviderTests
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> handle) : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
+        public int Calls => Requests.Count;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
