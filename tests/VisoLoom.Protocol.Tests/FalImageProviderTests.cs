@@ -177,7 +177,7 @@ public sealed class FalImageProviderTests
         using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), handler: handler);
         var error = await Assert.ThrowsAsync<ProviderException>(() => provider.DiscoverAsync());
         Assert.Equal("invalidResponse", error.Code);
-        Assert.Single(handler.Requests.Where(request => request.RequestUri!.AbsoluteUri == SearchFirstPage));
+        Assert.Single(handler.Requests, request => request.RequestUri!.AbsoluteUri == SearchFirstPage);
     }
 
     [Fact]
