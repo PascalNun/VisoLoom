@@ -434,7 +434,7 @@ public sealed class FalImageProviderTests
         var empty = new Dictionary<string, string>(StringComparer.Ordinal);
         var none = new Dictionary<string, ResolutionConstraints>();
         // A fictitious new compatible Seedream version qualifies without editing an ID list.
-        bool seedreamMatched = FalModelMatcher.TryMatch(Parse(Definition(SeedreamSixId, "Seedream 6 Edit")), empty, none, out var compatible, out rejection);
+        bool seedreamMatched = FalModelMatcher.TryMatch(Parse(Definition(SeedreamSixId, "Seedream 6 Edit")), empty, none, out var compatible, out var rejection);
         Assert.True(seedreamMatched, "seedream: " + rejection);
         Assert.NotNull(compatible);
         Assert.Equal(FalAdapterKind.ReferenceList, compatible!.Kind);
