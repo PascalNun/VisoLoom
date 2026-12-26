@@ -18,13 +18,23 @@ Start with a Linux package for a dedicated GPU workstation. Run the server as an
 
 A firm may maintain its own fine-tuned model or adapter weights. Offer import or linking when they match a supported inference profile. Keep the model revision, weight provenance and permitted usage visible in the host catalogue so a project can recover the same model later. The [studio visual language research](studio-visual-language.md) describes how an office can develop and evaluate its own representation adapters.
 
-### Future clients beyond Rhino
+### One connection for the firm
 
-The same host could serve staff who prepare presentations, design studies and marketing images. A small browser application would offer the approved model catalogue, a prompt, reference image upload, render status and downloads. It can later be packaged as a desktop client if there is a concrete need.
+Staff should sign in once at the firm's server address. The administrator chooses which models each team can use. A studio can start with a small cloud-only host, add a GPU workstation later, or keep every job on its own hardware.
 
-Rhino remains responsible for model capture and scene guidance. The future image client needs an explicit image-editing input independent of Rhino's Scene Manifest. Share the server's model discovery, job execution, access control, queue and result handling. Extend the protocol when this client is built, with task-specific input requirements and support for text-to-image only where the selected model offers it.
+- **On site.** Publish installed models and approved LoRAs (small sets of trained weights that adapt a base model). Give each combination a stable identity and revision.
+- **Cloud.** Configure provider accounts such as OpenRouter on the server. Keep their keys there. Publish only selected models and show the actual destination before staff submit an image. A cloud-only installation needs no inference GPU.
+- **Mixed.** Show both in one catalogue. Enforce access and project restrictions again at submission. Never send a local job to the cloud automatically. If a model is withdrawn, ask the user to choose another.
 
-The first office release should establish a reliable host and Rhino client with two independent users. The browser image client follows that release.
+Track cloud usage by user, project, model and provider request ID. Reserve estimated spend against team limits before submission and reconcile it with reported charges. Keep interrupted jobs with uncertain charges visible until resolved. Never bill a second attempt automatically. Separate users' images and job histories, with an explicit sharing action and a retention policy.
+
+### Browser workspace and desktop client
+
+A marketing colleague should be able to open the server in a browser, upload a photograph, select a studio preset, describe a change and compare the result with the original. Offer generation from text alone when the model supports it. Reuse Rhino's model choices, presets, job progress, cancellation, history and export controls. Filter models by the input the user provides.
+
+Keep browser image jobs independent of Rhino's Scene Manifest. A photograph has no Rhino camera, object names, depth or material IDs. Offer the source and result as PNGs, a PNG folder and layered PSD or OpenRaster when layers exist. Distinguish generated layers from measured Rhino passes. A flattened PDF for review is a separate export option to evaluate.
+
+Start with two users in Rhino and verify that one cannot retrieve the other's jobs. Then test the same permissions, spending limits and approved models in the browser, including an installation with no GPU. Consider a lightweight desktop client with a Rust shell for local folders, drag and drop or editor integration. It should use the same service and credentials as the browser.
 
 ## Run the VisoLoom server
 
