@@ -544,20 +544,22 @@ public sealed class FalImageProviderTests
         }
         """;
 
-    private static string ReferenceListInput(bool requiredMask = false, bool syncMode = true, string? extraRequired = null) =>
-        $$"""
-        { "type": "object", "required": [ "prompt", "image_urls"{{requiredMask ? ", \"mask_image_url\"" : ""}}{{extraRequired is null ? "" : ", \"" + extraRequired + "\""}} ],
-          "properties": {
-            "prompt": { "type": "string" },
-            "image_urls": { "type": "array", "items": { "type": "string" } },
-            {{(requiredMask ? "\"mask_image_url\": { \"type\": \"string\" }," : "")}}
-            {{(extraRequired is null ? "" : "\"" + extraRequired + "\": { \"type\": \"string\" },")}}
-            "image_size": { "anyOf": [ { "$ref": "#/components/schemas/ImageSize" }, { "enum": [ "square_hd", "auto_2K" ], "type": "string" } ],
-              "x-fal": { "min_area": 921600, "max_area": 8294400, "max_aspect_ratio": 16 } },
-            "num_images": { "type": "integer", "minimum": 1, "maximum": 6, "default": 1 },
-            "output_format": { "enum": [ "jpeg", "png" ], "type": "string", "default": "png" }{{(syncMode ? ",\n            \"sync_mode\": { \"type\": \"boolean\", \"default\": false }" : "")}}
-          } }
-        """;
+    private static string ReferenceListInput(bool requiredMask = false, bool syncMode = true, string? extraRequired = null)
+    {
+        string required = "[ \"prompt\", \"image_urls\"" +
+            (requiredMask ? ", \"mask_image_url\"" : "") +
+            (extraRequired is null ? "" : ", \"" + extraRequired + "\"") + " ]";
+        string properties = "\"prompt\": { \"type\": \"string\" }, " +
+            "\"image_urls\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }," +
+            (requiredMask ? " \"mask_image_url\": { \"type\": \"string\" }," : "") +
+            (extraRequired is null ? "" : " \"" + extraRequired + "\": { \"type\": \"string\" },") +
+            " \"image_size\": { \"anyOf\": [ { \"$ref\": \"#/components/schemas/ImageSize\" }, { \"enum\": [ \"square_hd\", \"auto_2K\" ], \"type\": \"string\" } ]," +
+            " \"x-fal\": { \"min_area\": 921600, \"max_area\": 8294400, \"max_aspect_ratio\": 16 } }," +
+            " \"num_images\": { \"type\": \"integer\", \"minimum\": 1, \"maximum\": 6, \"default\": 1 }," +
+            " \"output_format\": { \"enum\": [ \"jpeg\", \"png\" ], \"type\": \"string\", \"default\": \"png\" }" +
+            (syncMode ? ", \"sync_mode\": { \"type\": \"boolean\", \"default\": false }" : "");
+        return "{ \"type\": \"object\", \"required\": " + required + ", \"properties\": { " + properties + " } }";
+    }
 
     private static string SingleReferenceInput() =>
         """
