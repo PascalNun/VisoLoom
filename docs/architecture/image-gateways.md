@@ -29,6 +29,8 @@ The adapter implements `IRenderProvider` and returns a validated result with exa
 
 HTTP fixtures cover the supported request and result contracts. Live account tests require a configured account and an explicit render.
 
+The [fal.ai discovery plan](../development/fal-model-discovery.md) describes how future versions could recognise additional compatible editors. The current connection checks the four listed above.
+
 ## Further connections
 
 | Service | API and integration status |
