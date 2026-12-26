@@ -366,7 +366,7 @@ internal static class FalModelMatcher
                 !TryGetJsonSchema(getResult, out var resultSchema) ||
                 !TryResolve(resultSchema, openapi, [], 0, out output, out rejection))
             {
-                rejection = "invalidResultDefinition";
+                rejection = "invalidResultDefinition:" + operationPath;
                 return false;
             }
         }
@@ -407,7 +407,7 @@ internal static class FalModelMatcher
 
     // Follows only local component references with a bounded depth and cycle
     // detection. A union is accepted only when exactly one choice is supported.
-    private static bool TryResolve(JsonElement node, JsonElement openapi, HashSet<string> chain, int depth,
+    internal static bool TryResolve(JsonElement node, JsonElement openapi, HashSet<string> chain, int depth,
         out JsonElement resolved, out string rejection)
     {
         resolved = default;

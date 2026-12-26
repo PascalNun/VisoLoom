@@ -442,6 +442,29 @@ public sealed class FalImageProviderTests
     }
 
     [Fact]
+    public void MatcherQueueBranchDiagnosis()
+    {
+        var entry = Parse(Definition(SeedreamSixId, "Seedream 6 Edit"));
+        Assert.True(entry.TryGetProperty("openapi", out var openapi));
+        Assert.True(openapi.TryGetProperty("paths", out var paths), "openapi paths");
+        Assert.True(paths.TryGetProperty("/internal/edit/requests/{request_id}", out var byLiteral), "literal path");
+        Assert.True(openapi.TryGetProperty("components", out var components), "components");
+        Assert.True(components.TryGetProperty("schemas", out var schemas), "schemas");
+        Assert.True(schemas.TryGetProperty("EditOutput", out var editOutput), "EditOutput schema");
+        Assert.True(paths.TryGetProperty("/internal/edit", out var editPath), "edit path");
+        Assert.True(editPath.TryGetProperty("post", out var post), "post");
+        Assert.True(post.TryGetProperty("responses", out var responses), "responses");
+        Assert.True(responses.TryGetProperty("200", out var ok), "200");
+        Assert.True(ok.TryGetProperty("content", out var content), "content");
+        Assert.True(content.TryGetProperty("application/json", out var json), "application/json");
+        Assert.True(json.TryGetProperty("schema", out var schema), "schema");
+        Assert.True(FalModelMatcher.TryResolve(schema, openapi, [], 0, out var submission, out var submissionRejection), "resolve: " + submissionRejection);
+        Assert.Equal(new[] { "status", "request_id" }, submission.GetProperty("required").EnumerateArray().Select(item => item.GetString()).ToArray());
+        var resultRef = "{"$ref": "#/components/schemas/EditOutput"}";
+        Assert.True(FalModelMatcher.TryResolve(Parse(resultRef), openapi, [], 0, out var output, out var outputRejection), "resolve output: " + outputRejection);
+    }
+
+    [Fact]
     public void MatcherQualifiesCompatibleSchemasAndHoldsLookalikesForReview()
     {
         var empty = new Dictionary<string, string>(StringComparer.Ordinal);
