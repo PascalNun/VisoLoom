@@ -24,6 +24,9 @@ public static class SpatialCheck
         dialog.ShowModal(Rhino.UI.RhinoEtoApp.MainWindow);
         if (dialog.Folder is null || Directory.GetFiles(Path.Combine(dialog.Folder, "Masks")).Length != maps.Finishes.Count)
             throw new InvalidOperationException("Incomplete layer export.");
+        if (!dialog.PngOnly && (!File.Exists(Path.Combine(dialog.Folder, "Layers.psd")) ||
+            !File.Exists(Path.Combine(dialog.Folder, "Layers.ora"))))
+            throw new InvalidOperationException("Missing layered documents.");
     }
 
     public static void Inspect()

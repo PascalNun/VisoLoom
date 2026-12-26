@@ -37,6 +37,21 @@ public sealed class RenderLayersTests : IDisposable
         Assert.Equal(complete, Assert.Single(parent.GetFileSystemInfos()).FullName);
     }
 
+    [Fact]
+    public void DocumentFailureDoesNotPublishAPartialFolder()
+    {
+        using var render = new MemoryStream([1, 2]);
+        using var source = new MemoryStream([3, 4]);
+        Assert.Throws<IOException>(() => RenderLayers.Write(parent.FullName, render, source, new(2, 1),
+            frame, [1, 2], [1, 2], ["Steel", "Concrete"], default, writeDocuments: stage =>
+            {
+                Assert.True(File.Exists(Path.Combine(stage, "Depth.png")));
+                File.WriteAllBytes(Path.Combine(stage, "Layers.psd"), [0]);
+                throw new IOException("Disk full");
+            }));
+        Assert.Empty(parent.GetFileSystemInfos());
+    }
+
     private string Export(CancellationToken token = default, Action<int>? progress = null)
     {
         using var render = new MemoryStream([1, 2]);

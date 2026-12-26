@@ -3,7 +3,8 @@ namespace VisoLoom.Core;
 public static class RenderLayers
 {
     public static string Write(string parent, Stream render, Stream source, PixelSize size, PixelSize frame,
-        ushort[] ids, double[] depths, IReadOnlyList<string> names, CancellationToken token, Action<int>? progress = null)
+        ushort[] ids, double[] depths, IReadOnlyList<string> names, CancellationToken token, Action<int>? progress = null,
+        Action<string>? writeDocuments = null)
     {
         token.ThrowIfCancellationRequested();
         if (!Directory.Exists(parent)) throw new DirectoryNotFoundException("Choose an existing folder.");
@@ -32,6 +33,8 @@ public static class RenderLayers
                 var mask = SurfaceMaps.Materials(size, ids, new HashSet<ushort> { (ushort)(i + 1) }, frame);
                 File.WriteAllBytes(Path.Combine(masks.FullName, $"{i + 1:D3} - {label}.png"), mask.Export);
             }
+            token.ThrowIfCancellationRequested();
+            writeDocuments?.Invoke(stage);
             token.ThrowIfCancellationRequested();
             // Publish only complete sets. A repeated export never overwrites an edited mask.
             Directory.Move(stage, target);

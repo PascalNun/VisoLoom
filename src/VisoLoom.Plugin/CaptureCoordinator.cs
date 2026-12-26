@@ -1203,6 +1203,8 @@ internal sealed class CaptureCoordinator
                 ? await bfl.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : provider is OpenRouterImageProvider router
                 ? await router.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
+                : provider is FalImageProvider fal
+                ? await fal.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : provider is CompatibleImageProvider compatible
                 ? await compatible.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : choice.ProviderId is ("managed" or "server") && provider is LocalProviderClient local

@@ -95,6 +95,9 @@ public static class SettingsCheck
             gatewayType.SelectedIndex = 2;
             Verify("gatewaySwitchClearsKey", gatewayKey.Text.Length == 0 && !gatewayConnect.Enabled);
             Verify("gatewayLangdockForm", Visible(gatewayRegion) && !Visible(gatewayEndpoint) && !Visible(gatewayModelId));
+            gatewayType.SelectedIndex = 3;
+            Verify("gatewayFalForm", Visible(gatewayKey) && !Visible(gatewayEndpoint) && !Visible(gatewayRegion) &&
+                !Visible(gatewayModelId) && ById<TextBox>("gateway-name").Text == "fal.ai");
             ById<Button>("gateway-add").PerformClick();
             Verify("gatewayFormCollapses", !Descendants(settings).Any(control => control.ID == "gateway-editor"));
 

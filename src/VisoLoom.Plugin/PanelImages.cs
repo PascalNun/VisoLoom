@@ -465,13 +465,30 @@ internal sealed class PanelImages : Panel
         if (document?.Invoke() is RhinoDoc doc)
         {
             if (SelectedRender is not null || SelectedFileRow is not null)
+            {
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => ExportLayers(doc)) { Text = "Export render layers…" });
+                imageMenu.Items.Add(new ButtonMenuItem((_, _) => SeparateLayers()) { Text = "Separate image into layers…" });
+            }
             if (galleryEntries.Length > 0)
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => OpenRenderFolder(doc)) { Text = "Open render folder" });
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => ProjectRenderManagement.Show(this, doc)) { Text = "Manage renders…" });
         }
         if (setupToggle is not null)
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => setupToggle.PerformClick()) { Text = setupToggle.Text });
+    }
+
+    private void SeparateLayers()
+    {
+        var image = SelectedRender?.Output.PngBytes ?? ReadProjectFile(SelectedFileRow);
+        if (image is null)
+        {
+            SetNote("The selected render could not be read.");
+            return;
+        }
+        using var dialog = new SeparateLayersDialog(image);
+        dialog.ShowModal(this);
+        if (dialog.Folder is { } path)
+            SetNote($"Layers saved in {Path.GetFileName(path)}.", path);
     }
 
     private void ExportLayers(RhinoDoc doc)
@@ -509,7 +526,8 @@ internal sealed class PanelImages : Panel
                     .CaptureLayers(doc, pair.Frame, original, item?.Capture.Manifest), pair, picker.Directory);
             dialog.ShowModal(this);
             if (dialog.Folder is { } path)
-                SetNote($"Layers saved in {Path.GetFileName(path)}.", path);
+                SetNote(dialog.PngOnly ? "Saved PNGs only. Too many pixels or masks for one layered document."
+                    : $"Layers saved in {Path.GetFileName(path)}.", path);
             else SetNote("No layers exported.");
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "VisoLoom · Export render layers", MessageBoxType.Error); }

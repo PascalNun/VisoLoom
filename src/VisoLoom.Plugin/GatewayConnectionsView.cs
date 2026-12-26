@@ -62,7 +62,7 @@ internal sealed class GatewayConnectionsView : Panel
 
     private Control BuildEditor(GatewayConnection? connection)
     {
-        var types = new[] { GatewayConnectionType.OpenRouter, GatewayConnectionType.OpenAiCompatible, GatewayConnectionType.Langdock };
+        var types = Enum.GetValues<GatewayConnectionType>();
         var type = new DropDown { ID = "gateway-type", DataStore = types.Select(GatewayConnections.TypeName).ToArray(), SelectedIndex = connection is null ? 0 : Array.IndexOf(types, connection.Type) };
         var name = new TextBox { ID = "gateway-name", Width = 1, Text = connection?.Name ?? "OpenRouter" };
         var endpoint = new TextBox { ID = "gateway-endpoint", Width = 1, Text = connection?.ApiBase.AbsoluteUri ?? "" };
@@ -114,8 +114,12 @@ internal sealed class GatewayConnectionsView : Panel
             endpointSection.Visible = selected == GatewayConnectionType.OpenAiCompatible;
             regionSection.Visible = selected == GatewayConnectionType.Langdock;
             manualSection.Visible = selected == GatewayConnectionType.OpenAiCompatible;
-            keyHint.Text = selected == GatewayConnectionType.Langdock
-                ? "Use a personal Langdock Model Gateway key." : "The API key is saved in this computer's credential store.";
+            keyHint.Text = selected switch
+            {
+                GatewayConnectionType.Langdock => "Use a personal Langdock Model Gateway key.",
+                GatewayConnectionType.Fal => "Use a fal API key. Checking model pricing sends no image. Renders use fal.run.",
+                _ => "The API key is saved in this computer's credential store."
+            };
             if (connection?.IsReady == true) keyHint.Text += " Leave blank to keep the current key.";
             save.Enabled = !busy && (secret.Text.Trim().Length != 0 || connection?.IsReady == true);
             refresh.Enabled = !busy && connection?.IsReady == true && secret.Text.Trim().Length == 0 &&
@@ -172,6 +176,7 @@ internal sealed class GatewayConnectionsView : Panel
                     Uri apiBase = SelectedType() switch
                     {
                         GatewayConnectionType.OpenRouter => OpenRouterImageProvider.Origin,
+                        GatewayConnectionType.Fal => FalImageProvider.Origin,
                         GatewayConnectionType.Langdock => region.SelectedIndex == 1 ? CompatibleImageProvider.LangdockUsBase : CompatibleImageProvider.LangdockBase,
                         _ => Uri.TryCreate(endpoint.Text.Trim(), UriKind.Absolute, out var address) ? address : throw new ArgumentException("Enter an HTTPS API base URL.")
                     };

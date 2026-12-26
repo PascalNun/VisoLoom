@@ -2,7 +2,7 @@
 
 For designers and studio administrators connecting VisoLoom to a cloud gateway or an existing image service.
 
-Open **Settings → Cloud providers → Add connection…**. Choose a connection type, give it a recognisable name and enter the API key. For a custom endpoint, enter the HTTPS API base address, including any path prefix. Connect to discover the image models available to that key. The check reads the model list without sending a Rhino view or generating an image.
+Open **Settings → Cloud providers → Add connection…**. Choose a connection type, give it a recognisable name and enter the API key. For a custom endpoint, enter the HTTPS API base address, including any path prefix. Connect to discover the image models available to that key. The check reads the model list or, for fal.ai, model pricing. It sends no Rhino view and generates no image.
 
 Return to the Render panel and choose a model under the connection's name. VisoLoom keeps that connection and exact model identifier with the project, even when the same model is offered by another service. Use Settings to refresh the model list, replace the saved key or remove the connection. Keys are saved in the computer's credential store.
 
@@ -11,8 +11,11 @@ Return to the Render panel and choose a model under the connection's name. VisoL
 | Connection | Setup | Image editing API |
 | --- | --- | --- |
 | OpenRouter | OpenRouter API key | [Image API](https://openrouter.ai/blog/tutorials/image-generation/) using references and the image model catalogue |
+| fal.ai | fal API key | [FLUX.1 dev image to image](https://fal.ai/models/fal-ai/flux-general/image-to-image/api) |
 | Langdock | Personal Model Gateway API key and EU or US region | [OpenAI-style image edits](https://docs.langdock.com/en/developer/completion-api/openai-image-edits) |
 | OpenAI-compatible endpoint | HTTPS base address such as `https://studio.example/v1` and a key from the service administrator | `GET models` and `POST images/edits` relative to the base address |
+
+For **fal.ai**, click **Connect** and choose **FLUX.1 dev · Image to image** in the Render panel. This connection checks one supported model at `api.fal.ai`. It submits the prepared image and instructions to `fal.run`, with an 8 MiB input limit and a canvas of up to 1,048,576 pixels. Ordinary renders keep depth and material maps local.
 
 An OpenAI-compatible image service must implement image editing, accept a PNG reference and prompt, and return an image using the OpenAI image-edit response format. Compatibility with the chat completions API alone is insufficient. VisoLoom gives discovered GPT Image models their compatible size profiles. For a deployment with a custom image model identifier, enter the exact identifier supplied by its administrator. The service must accept the image-edit request and supported frame sizes.
 

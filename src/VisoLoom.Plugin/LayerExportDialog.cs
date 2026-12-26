@@ -15,6 +15,7 @@ internal sealed class LayerExportDialog : Dialog
     private readonly ComparisonSnapshot pair;
     private readonly string parent;
     private bool writing;
+    public bool PngOnly { get; private set; }
     public string? Folder { get; private set; }
 
     public LayerExportDialog(SurfaceCapture capture, ComparisonSnapshot pair, string parent)
@@ -74,6 +75,9 @@ internal sealed class LayerExportDialog : Dialog
             {
                 var capture = read();
                 var names = capture.Names;
+                int count = names.Length + 4;
+                PngOnly = count > LayerDocument.MaxLayers || pair.Frame.Pixels > LayerDocument.MaxLayerPixels ||
+                    count * pair.Frame.Pixels > LayerDocument.MaxTotalPixels;
                 using var render = pair.OpenResult();
                 using var source = pair.OpenSource();
                 return RenderLayers.Write(parent, render, source, capture.Size, pair.Frame, capture.Ids,
@@ -81,7 +85,7 @@ internal sealed class LayerExportDialog : Dialog
                     {
                         if (writing && !cancellation.IsCancellationRequested)
                             status.Text = $"Saving material mask {n} of {names.Length}…";
-                    }));
+                    }), PngOnly ? null : stage => LayerFiles.RenderDocuments(stage, pair.Frame, cancellation.Token));
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

@@ -252,12 +252,12 @@ public sealed class OpenRouterImageProvider : IRenderProvider
         { throw new ProviderException("connectionLost", "Could not check the OpenRouter image-edit route. No image was sent."); }
     }
 
-    private static PixelSize ReadNativeSize(ReadOnlySpan<byte> bytes, string? mime)
+    internal static PixelSize ReadNativeSize(ReadOnlySpan<byte> bytes, string? mime)
     {
         if (mime != "image/jpeg" && bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
             return PngHeader.Read(bytes);
         if (mime == "image/png" || bytes.Length < 4 || bytes[0] != 0xff || bytes[1] != 0xd8)
-            throw new ProviderException("invalidResult", "OpenRouter returned an unsupported image encoding.");
+            throw new ProviderException("invalidResult", "The provider returned an unsupported image encoding.");
         // Bound the decoded allocation before Rhino's codec sees a JPEG. The
         // frame dimensions are stored in the SOF segment, before scan data.
         int offset = 2;
@@ -279,7 +279,7 @@ public sealed class OpenRouterImageProvider : IRenderProvider
             }
             offset += length;
         }
-        throw new ProviderException("invalidResult", "OpenRouter returned an invalid JPEG image.");
+        throw new ProviderException("invalidResult", "The provider returned an invalid JPEG image.");
     }
 
     private static bool AcceptsReference(JsonElement p)

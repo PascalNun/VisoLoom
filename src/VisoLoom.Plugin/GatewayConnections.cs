@@ -6,7 +6,7 @@ using VisoLoom.Protocol;
 
 namespace VisoLoom.Plugin;
 
-internal enum GatewayConnectionType { OpenRouter, OpenAiCompatible, Langdock }
+internal enum GatewayConnectionType { OpenRouter, OpenAiCompatible, Langdock, Fal }
 
 internal sealed class GatewayConnection(string providerId, string name, GatewayConnectionType type, Uri apiBase,
     string apiKey, string? manualModelId, IReadOnlyList<ModelCapabilities> models,
@@ -46,6 +46,7 @@ internal static class GatewayConnections
         GatewayConnectionType.OpenRouter => "OpenRouter",
         GatewayConnectionType.OpenAiCompatible => "OpenAI-compatible endpoint",
         GatewayConnectionType.Langdock => "Langdock",
+        GatewayConnectionType.Fal => "fal.ai",
         _ => throw new ArgumentOutOfRangeException(nameof(type))
     };
 
@@ -53,6 +54,7 @@ internal static class GatewayConnections
     {
         Uri normalized = CompatibleImageProvider.NormalizeBase(apiBase);
         if (type == GatewayConnectionType.OpenRouter && normalized != OpenRouterImageProvider.Origin ||
+            type == GatewayConnectionType.Fal && normalized != FalImageProvider.Origin ||
             type == GatewayConnectionType.Langdock && normalized != CompatibleImageProvider.LangdockBase && normalized != CompatibleImageProvider.LangdockUsBase ||
             !Enum.IsDefined(type))
             throw new ArgumentException("Use an API address supported by this connection type.");
@@ -81,6 +83,7 @@ internal static class GatewayConnections
         connection.Type switch
         {
             GatewayConnectionType.OpenRouter => new OpenRouterImageProvider(connection.ProviderId, connection.ApiKey, images, modelId),
+            GatewayConnectionType.Fal => new FalImageProvider(connection.ProviderId, connection.ApiKey, images, modelId),
             GatewayConnectionType.OpenAiCompatible or GatewayConnectionType.Langdock => new CompatibleImageProvider(connection.ProviderId,
                 connection.ApiBase, connection.ApiKey, images, modelId, connection.ManualModelId),
             _ => throw new ArgumentOutOfRangeException(nameof(connection))

@@ -17,7 +17,7 @@ Run `VisoLoom` and choose **Current view**. For a saved composition, select a Na
 Open **Settings…** and choose one route.
 
 - **Cloud providers** — Click **Connect…** beside OpenAI, Google, xAI or Black Forest Labs. Enter your API key and click **Connect**. Look for **Connected · Key saved**. The connection check sends no scene. The key is kept in the operating system’s credential store. **Manage…** lets you refresh models or disconnect and forget the key.
-- **Additional cloud connections** — Under Cloud providers, choose **Add connection…** for OpenRouter, Langdock or an OpenAI-compatible image service. Give the connection a name, enter its API key and, for a custom service, its HTTPS API base address. [Connection details](architecture/image-gateways.md) explains the accepted models and endpoint formats.
+- **Additional cloud connections** — Under Cloud providers, choose **Add connection…** for OpenRouter, fal.ai, Langdock or an OpenAI-compatible image service. Give the connection a name, enter its API key and, for a custom service, its HTTPS API base address. [Connection details](architecture/image-gateways.md) explains the accepted models and endpoint formats.
 - **Local models** — On a computer with the [local runtime prepared](../engine/README.md), use **Browse models…** to see available packages and their requirements. Choose **Use existing files…** to link compatible files you already have. On a configured Mac the engine starts when you select an installed model. **Installed** means the files are present. **Ready** means the engine can offer the model.
 - **Your server** — Choose **Add server…**, enter the HTTPS address and access token supplied by the person running the VisoLoom service, then select **Check connection**. A general image server needs to support the [VisoLoom protocol](architecture/local-server-protocol.md).
 
@@ -46,11 +46,23 @@ If a drawing contains sensitive labels, hide them in Rhino and update the previe
 
 Select the finished image, choose **More… → Export render layers…** above it and pick a destination. Each export creates a new folder. It contains **Render.png**, **Source.png** fitted to the render frame, **Depth.png** with automatic range, **Material IDs.png** and a **Masks** folder. Each visible material assignment has its own numbered black-and-white PNG, even when two materials share a name.
 
+The folder also includes **Layers.psd** for Photoshop and **Layers.ora** for OpenRaster editors. The render is visible when you open either file. Turn off the render layer and show the Rhino view, depth, IDs or a mask underneath. Use **Depth.png** for the full 16-bit depth range. Both layered documents use 8 bits per channel.
+
+Large exports keep the PNG files only. A layered document can contain up to 128 layers, 16,777,216 pixels per layer and 67,108,864 pixels across all layers.
+
 VisoLoom saves depth, material IDs and material names in the render folder alongside the source and result. Keep the folder together. You can export the original layers after moving the camera or changing the model. The maps describe Rhino geometry, so edges can differ from the generated image.
 
 If the surface scan fails, VisoLoom reports it and keeps the image. For renders without saved maps, including older ones, export needs the original Rendered view, viewport size and matching source.
 
 All files share the render dimensions. Maps above 8,388,608 pixels are sampled at a lower resolution and enlarged with nearest-neighbour scaling. Check the edges before using a mask on the generated image.
+
+### Separate the finished image into layers
+
+Select a render and choose **More… → Separate image into layers…**. Use this for elements visible in the finished image, such as trees or people added during rendering. Choose Google Nano Banana 3 or Seedream 5.5 through OpenRouter, then **Separate and save…**. You can use either connection regardless of which model rendered the image.
+
+Choosing a folder sends the finished image to the selected service for a paid 1K request. The Rhino file and surface maps stay on your computer. Cancelling after submission may still incur a charge.
+
+The new folder contains the original render, aligned PNGs and layered PSD and OpenRaster files. The layers can have a different resolution from the original. Check edges, shadows and stacking order before editing. A model may group objects together or fill in hidden areas.
 
 ### Save depth and material maps
 

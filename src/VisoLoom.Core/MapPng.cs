@@ -8,15 +8,16 @@ internal static class MapPng
     private static readonly byte[] Signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    public static byte[] Encode(int width, int height, int bits, int channels, byte[] pixels, PixelSize? destination = null)
+    public static byte[] Encode(int width, int height, int bits, int channels, byte[] pixels, PixelSize? destination = null,
+        CancellationToken token = default)
     {
-        if (width <= 0 || height <= 0 || (long)width * height > SurfaceMaps.MaxPixels)
-            throw new ArgumentOutOfRangeException(nameof(width), $"Dimensions must be positive with at most {SurfaceMaps.MaxPixels} pixels.");
+        if (width <= 0 || height <= 0 || (long)width * height > (channels == 4 ? LayerDocument.MaxLayerPixels : SurfaceMaps.MaxPixels))
+            throw new ArgumentOutOfRangeException(nameof(width), "Invalid map dimensions.");
 
         bool gray = channels == 1 && (bits == 8 || bits == 16);
-        bool rgb = channels == 3 && bits == 8;
+        bool rgb = channels is 3 or 4 && bits == 8;
         if (!gray && !rgb)
-            throw new NotSupportedException("Supported formats are grayscale 8/16-bit and RGB 8-bit.");
+            throw new NotSupportedException("Supported formats are grayscale 8/16-bit and RGB/RGBA 8-bit.");
 
         int bytesPerPixel = channels * (bits / 8);
         ArgumentNullException.ThrowIfNull(pixels);
@@ -32,7 +33,7 @@ internal static class MapPng
         BinaryPrimitives.WriteInt32BigEndian(header, size.Width);
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), size.Height);
         header[8] = (byte)bits;
-        header[9] = (byte)(gray ? 0 : 2);
+        header[9] = (byte)(gray ? 0 : channels == 4 ? 6 : 2);
         WriteChunk(output, "IHDR"u8, header);
 
         // Input samples are big-endian like PNG stores them, so rows copy
@@ -46,6 +47,7 @@ internal static class MapPng
             int last = -1;
             for (int y = 0; y < size.Height; y++)
             {
+                token.ThrowIfCancellationRequested();
                 int source = (2 * y + 1) * height / (2 * size.Height);
                 zlib.WriteByte(0);
                 if (size.Width == width)
