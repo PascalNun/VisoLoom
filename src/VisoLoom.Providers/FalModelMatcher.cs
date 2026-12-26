@@ -259,8 +259,8 @@ internal static class FalModelMatcher
         }
         if (narrowedLimits.TryGetValue(endpointId, out var narrower))
             limits = narrower;
-        if (limits.MinEdge <= 0 || limits.MaxEdge is < limits.MinEdge or > MaximumEdge ||
-            limits.MinPixels <= 0 || limits.MaxPixels is < limits.MinPixels or > MaximumPixels ||
+        if (limits.MinEdge <= 0 || limits.MaxEdge < limits.MinEdge || limits.MaxEdge > MaximumEdge ||
+            limits.MinPixels <= 0 || limits.MaxPixels < limits.MinPixels || limits.MaxPixels > MaximumPixels ||
             limits.DimensionMultiple is <= 0 or > 1024 ||
             limits.MaximumAspectRatio is { } aspect && (!double.IsFinite(aspect) || aspect < 1))
         {
