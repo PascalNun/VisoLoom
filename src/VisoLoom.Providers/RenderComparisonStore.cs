@@ -9,6 +9,7 @@ public sealed class RenderComparisonStore(string folder)
 {
     public static RenderComparisonStore Default => new(Path.Combine(RenderImageStore.DefaultFolder, "sources"));
     public const string ResultName = "Render.png";
+    private const string MapsName = "surfaces.bin";
     private const string SourceName = "source.png";
     private const string RecordName = "comparison.json";
 
@@ -24,10 +25,11 @@ public sealed class RenderComparisonStore(string folder)
         return new RenderComparisonStore(parent) { bundleEntry = entry };
     }
 
-    public string SaveBundle(SceneManifest scene, byte[] source, ProviderResult output, bool temporary)
+    public string SaveBundle(SceneManifest scene, byte[] source, ProviderResult output, bool temporary, byte[]? maps = null)
     {
         var record = ComparisonSnapshot.Describe(scene, source, output);
-        return PublishBundle(record, source, output.PngBytes, output.Metadata.CompletedAt, temporary);
+        if (maps is not null) record = record with { MapsSha256 = ContentDigest.Sha256(maps) };
+        return PublishBundle(record, source, output.PngBytes, output.Metadata.CompletedAt, temporary, maps);
     }
 
     public string CopyBundle(string sourcePath, Guid id, DateTimeOffset completedAt)
@@ -36,16 +38,16 @@ public sealed class RenderComparisonStore(string folder)
         var record = origin?.Find(id) ?? throw new IOException("The original capture is missing.");
         var source = origin!.ReadSource(record) ?? throw new IOException("The original capture could not be read.");
         var output = ReadBounded(sourcePath, ComparisonSnapshot.MaximumBytes) ?? throw new IOException("The render could not be read.");
-        return PublishBundle(record, source, output, completedAt, temporary: false);
+        return PublishBundle(record, source, output, completedAt, temporary: false, origin.ReadMaps(record));
     }
 
-    private string PublishBundle(ComparisonRecord record, byte[] source, byte[] output, DateTimeOffset completedAt, bool temporary)
+    private string PublishBundle(ComparisonRecord record, byte[] source, byte[] output, DateTimeOffset completedAt, bool temporary, byte[]? maps)
     {
         string timestamp = completedAt.UtcDateTime.ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
         string name = $"{timestamp} - {record.ResultId:N}";
         string target = Path.Combine(folder, name);
         var bundle = new RenderComparisonStore(folder) { bundleEntry = target };
-        bundle.Publish(record, source, output, privateFiles: temporary);
+        bundle.Publish(record, source, output, privateFiles: temporary, maps);
         return Path.Combine(target, ResultName);
     }
 
@@ -61,7 +63,7 @@ public sealed class RenderComparisonStore(string folder)
         catch (Exception ex) when (StorageFailure(ex) || ex is InvalidOperationException) { return false; }
     }
 
-    private void Publish(ComparisonRecord record, byte[] source, byte[]? result, bool privateFiles)
+    private void Publish(ComparisonRecord record, byte[] source, byte[]? result, bool privateFiles, byte[]? maps = null)
     {
         ComparisonSnapshot.ValidateSource(record, source);
         if (result is not null) ComparisonSnapshot.ValidateOutput(record, result);
@@ -79,6 +81,7 @@ public sealed class RenderComparisonStore(string folder)
         try
         {
             Write(Path.Combine(staging, SourceName), source, privateFiles);
+            if (maps is not null) Write(Path.Combine(staging, MapsName), maps, privateFiles);
             Write(Path.Combine(staging, RecordName), JsonSerializer.SerializeToUtf8Bytes(record, WireJson.Options), privateFiles);
             if (result is not null) Write(Path.Combine(staging, ResultName), result, privateFiles);
             try { Directory.Move(staging, final); }
@@ -119,6 +122,16 @@ public sealed class RenderComparisonStore(string folder)
         catch (Exception ex) when (StorageFailure(ex)) { return null; }
     }
 
+    public byte[]? ReadMaps(ComparisonRecord record)
+    {
+        if (record.MapsSha256 is null) return null;
+        if (Find(record.ResultId) != record ||
+            ReadBounded(Path.Combine(Entry(record.ResultId), MapsName), SurfaceSnapshot.MaximumBytes) is not { } bytes ||
+            ContentDigest.Sha256(bytes) != record.MapsSha256)
+            throw new IOException("The saved surface maps are missing or damaged. Restore the original render folder.");
+        return bytes;
+    }
+
     // Legacy history matches by exact output ID and the scene and image digests.
     public bool TryRecover(string history, Guid? expectedResult = null)
     {
@@ -149,6 +162,7 @@ public sealed class RenderComparisonStore(string folder)
     private bool Matches(ComparisonRecord record, bool hasResult)
     {
         if (ReadSource(record) is null) return false;
+        if (record.MapsSha256 is not null) ReadMaps(record);
         if (!hasResult) return true;
         if (ReadBounded(Path.Combine(Entry(record.ResultId), ResultName), ComparisonSnapshot.MaximumBytes) is not { } output)
             return false;
@@ -162,10 +176,11 @@ public sealed class RenderComparisonStore(string folder)
         try
         {
             if (bundleEntry is not { } entry || Find(id) is not { } record ||
-                Directory.EnumerateFileSystemEntries(entry).Count() != 3 || !Matches(record, hasResult: true))
+                Directory.EnumerateFileSystemEntries(entry).Count() != (record.MapsSha256 is null ? 3 : 4) || !Matches(record, hasResult: true))
                 return false;
             string discarded = Path.Combine(folder, ".discarded-" + Guid.NewGuid().ToString("N"));
             Directory.Move(entry, discarded);
+            if (record.MapsSha256 is not null) File.Delete(Path.Combine(discarded, MapsName));
             foreach (string name in new[] { ResultName, SourceName, RecordName })
                 File.Delete(Path.Combine(discarded, name));
             Directory.Delete(discarded);
@@ -179,7 +194,7 @@ public sealed class RenderComparisonStore(string folder)
         try
         {
             if (!HasOrdinaryParents(Entry(id))) return 0;
-            return new[] { ResultName, SourceName, RecordName }.Sum(name =>
+            return new[] { ResultName, SourceName, RecordName, MapsName }.Sum(name =>
                 new FileInfo(Path.Combine(Entry(id), name)) is { Exists: true } file &&
                 (file.Attributes & FileAttributes.ReparsePoint) == 0 ? file.Length : 0);
         }

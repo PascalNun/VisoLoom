@@ -10,19 +10,21 @@ internal sealed class LayerExportDialog : Dialog
     private readonly CancellationTokenSource cancellation = new();
     private readonly Label status = new() { Text = "Reading visible surfaces…" };
     private readonly Button cancel = new() { Text = "Cancel" };
-    private readonly IEnumerator<int> scan;
-    private readonly SurfaceCapture capture;
+    private readonly IEnumerator<int>? scan;
+    private readonly Func<SurfaceSnapshot> read;
     private readonly ComparisonSnapshot pair;
     private readonly string parent;
     private bool writing;
     public string? Folder { get; private set; }
 
     public LayerExportDialog(SurfaceCapture capture, ComparisonSnapshot pair, string parent)
+        : this(capture.Snapshot, pair, parent) => scan = capture.Scan().GetEnumerator();
+
+    public LayerExportDialog(Func<SurfaceSnapshot> read, ComparisonSnapshot pair, string parent)
     {
-        this.capture = capture;
+        this.read = read;
         this.pair = pair;
         this.parent = parent;
-        scan = capture.Scan().GetEnumerator();
         Title = "VisoLoom · Export render layers";
         ClientSize = new Size(460, 92);
         var body = new DynamicLayout { Padding = 12, Spacing = new Size(6, 8) };
@@ -49,7 +51,7 @@ internal sealed class LayerExportDialog : Dialog
         if (cancellation.IsCancellationRequested) return;
         try
         {
-            if (scan.MoveNext())
+            if (scan is not null && scan.MoveNext())
             {
                 status.Text = $"Reading visible surfaces… {scan.Current}%";
                 Application.Instance.AsyncInvoke(Advance);
@@ -68,9 +70,10 @@ internal sealed class LayerExportDialog : Dialog
         Exception? error = null;
         try
         {
-            var names = capture.Finishes.Select(f => f.Name).ToArray();
             path = await Task.Run(() =>
             {
+                var capture = read();
+                var names = capture.Names;
                 using var render = pair.OpenResult();
                 using var source = pair.OpenSource();
                 return RenderLayers.Write(parent, render, source, capture.Size, pair.Frame, capture.Ids,
@@ -98,7 +101,7 @@ internal sealed class LayerExportDialog : Dialog
     {
         if (disposing)
         {
-            scan.Dispose();
+            scan?.Dispose();
             cancellation.Dispose();
         }
         base.Dispose(disposing);

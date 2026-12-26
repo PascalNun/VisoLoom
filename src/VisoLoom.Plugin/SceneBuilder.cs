@@ -10,6 +10,8 @@ namespace VisoLoom.Plugin;
 
 internal sealed record CapturedScene(SceneManifest Manifest, byte[] Png, string ViewName, string DisplayStyle)
 {
+    public byte[]? SavedMaps { get; init; }
+    public string? MapWarning { get; init; }
     public string ViewDescription => $"{ViewName} · {DisplayStyle}";
 }
 internal static class SceneBuilder

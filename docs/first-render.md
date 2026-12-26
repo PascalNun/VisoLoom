@@ -46,7 +46,9 @@ If a drawing contains sensitive labels, hide them in Rhino and update the previe
 
 Select the finished image, choose **More… → Export render layers…** above it and pick a destination. Each export creates a new folder. It contains **Render.png**, **Source.png** fitted to the render frame, **Depth.png** with automatic range, **Material IDs.png** and a **Masks** folder. Each visible material assignment has its own numbered black-and-white PNG, even when two materials share a name.
 
-Export while the original Rendered view is still open. VisoLoom keeps the paired images and reads the surfaces from the current model. If the view cannot be matched, restore the original view and viewport size or render again. Older renders need their saved source and an identical Rhino capture.
+VisoLoom saves depth, material IDs and material names in the render folder alongside the source and result. Keep the folder together. You can export the original layers after moving the camera or changing the model. The maps describe Rhino geometry, so edges can differ from the generated image.
+
+If the surface scan fails, VisoLoom reports it and keeps the image. For renders without saved maps, including older ones, export needs the original Rendered view, viewport size and matching source.
 
 All files share the render dimensions. Maps above 8,388,608 pixels are sampled at a lower resolution and enlarged with nearest-neighbour scaling. Check the edges before using a mask on the generated image.
 

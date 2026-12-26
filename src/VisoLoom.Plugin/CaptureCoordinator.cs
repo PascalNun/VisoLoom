@@ -8,7 +8,7 @@ namespace VisoLoom.Plugin;
 
 internal sealed record CompletedRender(CapturedScene Capture, ProviderResult Output, ImageSaveReport Saving)
 {
-    public long Bytes => Capture.Png.LongLength + Output.PngBytes.LongLength;
+    public long Bytes => Capture.Png.LongLength + Output.PngBytes.LongLength + (Capture.SavedMaps?.LongLength ?? 0);
 }
 
 internal sealed class CaptureCoordinator
@@ -750,6 +750,7 @@ internal sealed class CaptureCoordinator
             finally { overlay?.Resume(); }
             if (NamedView.Name is { } name)
                 captured = captured with { ViewName = name };
+            var localScene = captured;
             if (choice.ProviderId == "server")
                 captured = captured with { Manifest = ServerScene(captured.Manifest) };
             var intent = IsCloud(choice.ProviderId)
@@ -789,7 +790,7 @@ internal sealed class CaptureCoordinator
             }
             if (fingerprint != PreviewFingerprint(doc))
                 throw new InvalidOperationException("The scene or view changed during preview. Preview the capture again.");
-            preview = new(captured, prepared, plan, intent, choice, fingerprint, new(fingerprint), materialStatus);
+            preview = new(captured, prepared, plan, intent, choice, fingerprint, new(fingerprint), materialStatus, localScene);
             PanelTrace.SaveImages(captured.Png, prepared);
             PanelTrace.Write($"preview: captured {captured.Png.Length} bytes, prepared {prepared.Length} bytes, " +
                 $"native={plan.Native.Width}x{plan.Native.Height} final={plan.Final.Width}x{plan.Final.Height}");
@@ -1067,6 +1068,37 @@ internal sealed class CaptureCoordinator
         _ = RunAsync(prepared, key, cloudAllowed, outputDestination, cancellation.Token);
     }
 
+    // Scan only on submission. The full local manifest never replaces the filtered server request.
+    private async Task<byte[]> FreezeMapsAsync(PreparedCapture prepared, CancellationToken ct)
+    {
+        var capture = await OnUi(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var doc = RhinoDoc.FromRuntimeSerialNumber(documentSerial);
+            if (closed || doc is null || PreviewFingerprint(doc) != prepared.Fingerprint)
+                throw new InvalidOperationException("The view changed before the maps could be captured.");
+            SetStatus("Reading depth and materials…");
+            return new SurfaceCapture(doc, SourceView(doc), final: prepared.Plan.Final,
+                savedSize: prepared.Plan.Capture, source: prepared.LocalScene);
+        }).ConfigureAwait(false);
+        var scan = capture.Scan().GetEnumerator();
+        try
+        {
+            while (await OnUi(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (closed) throw new OperationCanceledException(ct);
+                if (!scan.MoveNext()) return false;
+                SetStatus($"Reading depth and materials… {scan.Current}%");
+                return true;
+            }).ConfigureAwait(false))
+                await Task.Delay(1, ct).ConfigureAwait(false);
+        }
+        finally { await OnUi(() => { scan.Dispose(); return true; }).ConfigureAwait(false); }
+        return await Task.Run(() => capture.Snapshot().Encode(prepared.Capture.Manifest.SceneId, prepared.Plan.Final), ct)
+            .ConfigureAwait(false);
+    }
+
     private async Task RunAsync(PreparedCapture prepared, string key, bool cloudAllowed, RenderDestination? destination, CancellationToken ct)
     {
         var choice = prepared.Choice;
@@ -1113,6 +1145,15 @@ internal sealed class CaptureCoordinator
                     throw new InvalidOperationException("The scene or settings changed while connecting. Preview again before rendering. No image was sent.");
                 return true;
             }).ConfigureAwait(false);
+            try
+            {
+                var maps = await FreezeMapsAsync(prepared, ct).ConfigureAwait(false);
+                captured = captured with { SavedMaps = maps };
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or InvalidDataException or IOException)
+            {
+                captured = captured with { MapWarning = "Depth and material maps unavailable. " + ex.Message };
+            }
             string uploadLabel = choice.ProviderId == "server" ? "Sending the prepared view to your server…" : "Uploading reference to this computer…";
             savedPlan = plan;
             string directory = await Task.Run(() => LocalHistory.SaveCapture(captured, intent, plan, choice.Model.Identity,
@@ -1353,6 +1394,8 @@ internal sealed class CaptureCoordinator
     private static ImageSaveReport SaveCompletedImage(string directory, CapturedScene capture, ProviderResult result, RenderDestination? destination)
     {
         var saved = ProjectImageStorage.Save(capture, result, destination);
+        if (capture.MapWarning is { } warning)
+            saved = saved with { Problems = [.. saved.Problems, warning] };
         try { LocalHistory.SaveResult(directory, result, saved.SavedPath is not null); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { saved = saved with { Problems = [.. saved.Problems, "Private result history could not be completed."] }; }
@@ -1461,7 +1504,7 @@ internal sealed class CaptureCoordinator
         public string ProviderId => Model.ProviderId;
     }
     private sealed record PreparedCapture(CapturedScene Capture, byte[] PreparedPng, ResolutionPlan Plan,
-        RenderIntent Intent, RenderChoice Choice, string Fingerprint, PreviewGuard Guard, string? MaterialGuidanceStatus);
+        RenderIntent Intent, RenderChoice Choice, string Fingerprint, PreviewGuard Guard, string? MaterialGuidanceStatus, CapturedScene LocalScene);
 
     private sealed class CallbackProgress(Action<ProviderProgress> action) : IProgress<ProviderProgress>
     {

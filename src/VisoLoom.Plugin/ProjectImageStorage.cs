@@ -47,7 +47,7 @@ internal static class ProjectImageStorage
             try
             {
                 RequireDestination(destination);
-                return new(null, new RenderComparisonStore(destination.Folder).SaveBundle(capture.Manifest, capture.Png, result, temporary: false), []);
+                return new(null, new RenderComparisonStore(destination.Folder).SaveBundle(capture.Manifest, capture.Png, result, temporary: false, capture.SavedMaps), []);
             }
             catch (Exception ex) when (StorageFailure(ex))
             { problems.Add("The project folder could not be written. Check its location and free space."); }
@@ -55,7 +55,7 @@ internal static class ProjectImageStorage
         try
         {
             TrimTemporary();
-            string path = new RenderComparisonStore(TemporaryFolder).SaveBundle(capture.Manifest, capture.Png, result, temporary: true);
+            string path = new RenderComparisonStore(TemporaryFolder).SaveBundle(capture.Manifest, capture.Png, result, temporary: true, capture.SavedMaps);
             return new(path, null, problems) { Temporary = true };
         }
         catch (Exception ex) when (StorageFailure(ex))

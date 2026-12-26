@@ -261,6 +261,47 @@ public sealed class RenderImageStoreTests : IDisposable
         Assert.True(Directory.Exists(unrelated));
     }
 
+    [Fact]
+    public void StoredMapsFollowTheRenderAndExportWithoutTheOriginalView()
+    {
+        var scene = SceneFixture.Create();
+        var output = Output(scene);
+        var id = output.Metadata.ResultId;
+        var maps = new SurfaceSnapshot(scene.Frame, [1, 2], [12.5, 8000], ["Steel", "Concrete"]);
+        var temporary = new RenderComparisonStore(Path.Combine(root, "temporary"));
+        var data = maps.Encode(scene.SceneId, scene.Frame);
+        var original = temporary.SaveBundle(scene, SceneFixture.Png, output, true, data);
+        maps.Ids[0] = 2;
+        maps.Depths[0] = 999;
+        var project = new RenderComparisonStore(Path.Combine(root, "project"));
+        var kept = project.CopyBundle(original, id, output.Metadata.CompletedAt);
+        Assert.True(RenderComparisonStore.ForBundle(original, id)!.RemoveBundle(id));
+        var store = RenderComparisonStore.ForBundle(kept, id)!;
+        var record = store.Find(id)!;
+        var bytes = store.ReadMaps(record)!;
+        var restored = SurfaceSnapshot.Decode(bytes, record.SceneId, record.Frame);
+        Assert.Equal(12.5, restored.Depths[0]);
+        Assert.Equal(1, restored.Ids[0]);
+        Assert.Equal("Steel", restored.Names[0]);
+        Assert.Throws<InvalidDataException>(() => SurfaceSnapshot.Decode(bytes, Guid.NewGuid(), record.Frame));
+        Assert.Throws<InvalidDataException>(() => SurfaceSnapshot.Decode(bytes, record.SceneId, new(1, 2)));
+        var pair = ComparisonSnapshot.Create(record, store.ReadSource(record)!, File.ReadAllBytes(kept));
+        using var render = pair.OpenResult();
+        using var source = pair.OpenSource();
+        var folder = RenderLayers.Write(root, render, source, restored.Size, pair.Frame, restored.Ids,
+            restored.Depths, restored.Names, CancellationToken.None);
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(folder, "Masks")).Length);
+        Assert.Equal(Directory.GetFiles(Path.GetDirectoryName(kept)!).Sum(file => new FileInfo(file).Length), store.BundleSize(id));
+        var path = Path.Combine(Path.GetDirectoryName(kept)!, "surfaces.bin");
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(path, bytes);
+        Assert.Throws<IOException>(() => store.ReadMaps(record));
+        Assert.False(store.RemoveBundle(id));
+        Assert.Equal(SceneFixture.Png, store.ReadSource(record));
+        File.WriteAllBytes(path, data);
+        Assert.True(store.RemoveBundle(id));
+    }
+
     private static ProviderResult Output(SceneManifest? scene = null)
     {
         scene ??= SceneFixture.Create();

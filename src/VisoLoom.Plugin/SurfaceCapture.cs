@@ -23,11 +23,11 @@ internal sealed class SurfaceCapture
     public string Units { get; }
 
     public SurfaceCapture(RhinoDoc doc, RhinoView view, FrameOverlay? overlay = null,
-        PixelSize? final = null, PixelSize? savedSize = null)
+        PixelSize? final = null, PixelSize? savedSize = null, CapturedScene? source = null)
     {
         this.doc = doc;
         this.view = view;
-        if (!RhinoMaterialGuidance.ShowsAssignedMaterials(view.ActiveViewport.DisplayMode))
+        if (source is null && !RhinoMaterialGuidance.ShowsAssignedMaterials(view.ActiveViewport.DisplayMode))
             throw new InvalidOperationException("Set the selected Rhino view to Rendered to inspect its materials.");
         var viewport = SceneBuilder.ViewportSize(view);
         Size = viewport;
@@ -45,12 +45,18 @@ internal sealed class SurfaceCapture
         signature = SceneBuilder.ViewSignature(view);
         revision = SceneBuilder.Revision;
         Units = doc.ModelUnitSystem.ToString().ToLowerInvariant();
-        overlay?.Suspend();
-        try { Source = SceneBuilder.Capture(doc, view.ActiveViewportID, savedSize ?? viewport, "spatial"); }
-        finally { overlay?.Resume(); }
+        if (source is not null) Source = source;
+        else
+        {
+            overlay?.Suspend();
+            try { Source = SceneBuilder.Capture(doc, view.ActiveViewportID, savedSize ?? viewport, "spatial"); }
+            finally { overlay?.Resume(); }
+        }
         Ids = new ushort[Size.Pixels];
         Depths = new double[Size.Pixels];
     }
+
+    public SurfaceSnapshot Snapshot() => new(Size, Ids, Depths, Finishes.Select(f => f.Name).ToArray());
 
     // Rhino viewport operations stay on the UI thread. Yield between short batches
     // so the dialog can repaint and cancel without a nested host event loop.

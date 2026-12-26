@@ -496,11 +496,17 @@ internal sealed class PanelImages : Panel
             else
                 throw new InvalidOperationException("The original source is unavailable. Select a render with a working comparison.");
 
+            Func<SurfaceSnapshot>? read = null;
+            if (item?.Capture.SavedMaps is { } memory)
+                read = () => SurfaceSnapshot.Decode(memory, pair.SceneId, pair.Frame);
+            else if (item is null && savedComparison is { MapsSha256: not null } stored && selectedComparisonStore is { } store)
+                read = () => SurfaceSnapshot.Decode(store.ReadMaps(stored)!, pair.SceneId, pair.Frame);
             using var picker = new SelectFolderDialog { Title = "Choose where to create the render layers folder" };
             if (picker.ShowDialog(this) != DialogResult.Ok) return;
-            var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
-            var surfaces = session.CaptureLayers(doc, pair.Frame, original, item?.Capture.Manifest);
-            using var dialog = new LayerExportDialog(surfaces, pair, picker.Directory);
+            using var dialog = read is not null
+                ? new LayerExportDialog(read, pair, picker.Directory)
+                : new LayerExportDialog(CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber)
+                    .CaptureLayers(doc, pair.Frame, original, item?.Capture.Manifest), pair, picker.Directory);
             dialog.ShowModal(this);
             if (dialog.Folder is { } path)
                 SetNote($"Layers saved in {Path.GetFileName(path)}.", path);

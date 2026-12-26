@@ -6,7 +6,7 @@ namespace VisoLoom.Providers;
 
 public sealed record ComparisonRecord(Guid SceneId, Guid ResultId, DateTimeOffset CapturedAt,
     PixelSize Capture, PixelSize Frame, PixelSize ModelCanvas, string SourceSha256, string OutputSha256,
-    bool IsUnchangedReference);
+    bool IsUnchangedReference, string? MapsSha256 = null);
 
 // Owns the captured pair. The viewer must never fetch a new viewport image or
 // borrow bitmaps that a refreshed panel could dispose or replace underneath it.
