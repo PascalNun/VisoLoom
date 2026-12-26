@@ -28,6 +28,9 @@ internal sealed class PanelChoicePicker : StackLayout
     private readonly Dictionary<string, ToggleButton> providerButtons = [];
     private readonly List<RenderButtonSurface> providerSurfaces = [];
     private string? shownProvider;
+    private IGrouping<string, PanelChoice>? shownGroup;
+    private readonly TextBox search = new() { PlaceholderText = "Search models…" };
+    private readonly StackLayout searchRow;
     private int dockWidth;
     private GridView? list;
     private Panel? variantFrame;
@@ -45,6 +48,15 @@ internal sealed class PanelChoicePicker : StackLayout
         grouped.VerticalContentAlignment = VerticalAlignment.Top;
         grouped.Items[0].Expand = false;
         grouped.Items[1].Expand = true;
+        search.Width = 1;
+        searchRow = SettingsLayout.Stack(search);
+        searchRow.Visible = false;
+        search.KeyDown += (_, e) => HandleEscape(e);
+        search.TextChanged += (_, _) =>
+        {
+            if (isOpen && shownGroup is not null)
+                ShowProvider(shownGroup);
+        };
         options = new Panel
         {
             Padding = new Padding(0, 7),
@@ -52,7 +64,8 @@ internal sealed class PanelChoicePicker : StackLayout
             Content = new TableLayout
             {
                 Spacing = new Size(10, 0),
-                Rows = { new TableRow(insetRule, new TableCell(groupProviders ? grouped : rows, true)) }
+                Rows = { new TableRow(insetRule, new TableCell(groupProviders
+                    ? (Control)SettingsLayout.Stack(searchRow, grouped) : rows, true)) }
             }
         };
         if (useMenu)
@@ -176,6 +189,8 @@ internal sealed class PanelChoicePicker : StackLayout
 
     private void Open()
     {
+        if (groupProviders)
+            search.Text = "";
         if (menu is not null)
         {
             if (choices.Count == 0) return;
@@ -326,17 +341,30 @@ internal sealed class PanelChoicePicker : StackLayout
     private void ShowProvider(IGrouping<string, PanelChoice>? group)
     {
         shownProvider = group?.Key;
+        shownGroup = group;
         Clear(variants);
         list = null;
         variantFrame = null;
-        if (group is null) return;
+        if (group is null)
+        {
+            searchRow.Visible = false;
+            return;
+        }
         foreach (var (name, button) in providerButtons)
             button.Checked = name == group.Key;
 
         int overhead = dockWidth < 280 ? 190 : dockWidth < 345 ? 153 : 48;
         int available = Math.Clamp((PickerHeight - overhead) / RowHeight, 2, VisibleRows);
-        var items = group.Select(Choice).ToArray();
-        list = ChoiceRows(items, available);
+        searchRow.Visible = group.Count() > available;
+        // Colliding display names show the exact model identifier next to the name.
+        var duplicated = group.GroupBy(choice => choice.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(name => name.Count() > 1).Select(name => name.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ChoiceRow Titled(PanelChoice entry) => duplicated.Contains(entry.Name) && entry.ModelId.Length > 0
+            ? new($"{(entry.Status.Length > 0 ? entry.Name + " · " + entry.Status : entry.Name)} · {entry.ModelId}", entry)
+            : Choice(entry);
+        var matched = Filter(group).Select(Titled).ToArray();
+        var items = matched.Length == 0 ? new[] { new ChoiceRow("No matching models") } : matched;
+        list = ChoiceRows(items, Math.Max(1, available));
         variantFrame = new Panel
         {
             Padding = 1, BackgroundColor = RenderControlStyle.Divider(RenderControlStyle.IsDark), Content = list
@@ -348,6 +376,15 @@ internal sealed class PanelChoicePicker : StackLayout
             variants.Items.Add(new Expander { Header = "Diagnostics", Content = ChoiceRows([Choice(diagnostic)], 1) });
         int marked = Array.FindIndex(items, IsCurrent);
         if (marked >= available) list.ScrollToRow(marked);
+    }
+
+    private IEnumerable<PanelChoice> Filter(IEnumerable<PanelChoice> group)
+    {
+        string query = search.Text.Trim();
+        return query.Length == 0 ? group : group.Where(choice =>
+            choice.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            choice.Subgroup.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            choice.ModelId.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
     private static void Clear(StackLayout layout)

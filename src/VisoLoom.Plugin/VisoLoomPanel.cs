@@ -693,9 +693,20 @@ public sealed class VisoLoomPanel : Panel
             ConnectionSettings.BflIsReady, ConnectionSettings.AvailableBflModels.Where(model => BflImageProvider.IsCuratedModel(model.Id)));
 
         foreach (var connection in GatewayConnections.Available.Where(connection => connection.IsReady))
+        {
+            GatewayConnections.ScheduleBackgroundRefresh(connection);
+            // fal.ai discovery lists recommended editors first; the remaining
+            // matches stay reachable under their own searchable group.
+            string more = connection.Type == GatewayConnectionType.Fal ? connection.Name + " · More models" : connection.Name;
             foreach (var capability in connection.Models)
+            {
+                bool recommended = connection.Type != GatewayConnectionType.Fal ||
+                    FalImageProvider.RecommendedIds.Contains(capability.Id);
                 choices.Add(new(connection.ProviderId + ":" + capability.Id, "Cloud", capability.DisplayName,
-                    "Cloud · " + connection.Name, Subgroup: connection.Name, ModelId: capability.Id, Version: capability.Version));
+                    "Cloud · " + connection.Name, Subgroup: recommended ? connection.Name : more,
+                    ModelId: capability.Id, Version: capability.Version));
+            }
+        }
 
         foreach (var server in ConnectionSettings.ServerCapabilities?.Models ?? [])
             choices.Add(new("server:" + server.Id, "Your server", ModelName(server.DisplayName),

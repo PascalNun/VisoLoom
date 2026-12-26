@@ -29,7 +29,7 @@ The adapter implements `IRenderProvider` and returns a validated result with exa
 
 HTTP fixtures cover the supported request and result contracts. Live account tests require a configured account and an explicit render.
 
-The [fal.ai discovery plan](../development/fal-model-discovery.md) describes how future versions could recognise additional compatible editors. The current connection checks the four listed above.
+The [fal.ai discovery plan](../development/fal-model-discovery.md) is implemented: **Connect** and **Refresh models** discover compatible editors automatically, and the four listed above remain the reviewed recommendation. A newly released editor that follows a supported contract appears after a refresh without updating VisoLoom.
 
 ## Further connections
 

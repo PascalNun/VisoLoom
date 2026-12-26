@@ -4,6 +4,8 @@ Implementation plan for contributors working on the cloud model picker. The [cur
 
 A designer should be able to refresh fal.ai, find a newly released editor and render the current Rhino view without updating VisoLoom when the editor follows a supported contract. Opening the picker must work from cache. Only an explicit render may send the design or incur inference costs.
 
+**Implementation status (2026-11-26):** the schema matcher (`FalModelMatcher`), catalogue reader (`FalCatalogue`), full discovery and single-endpoint render preflight are implemented with HTTP-fixture tests, including the reviewed-exception seam, contract-derived versions and the recommended-first ordering. The Render picker groups remaining matches under a searchable “More models” heading, connection caches carry a refresh timestamp, and a stale connection schedules one coalesced background refresh on its next use. Live account validation (delivery step 4: a read-only catalogue scan and deliberate renders) still requires a configured fal.ai key and remains open, as do native macOS/Windows UI checks of the picker.
+
 ## What qualifies for the picker
 
 Answer three questions separately.

@@ -184,7 +184,8 @@ internal sealed class GatewayConnectionsView : Panel
                     prepared = GatewayConnections.Prepare(connection, name.Text, SelectedType(), apiBase, key, manualSection.Visible ? manualModel.Text : null);
                 }
                 using var ct = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
-                ct.CancelAfter(TimeSpan.FromSeconds(30));
+                // A full fal.ai discovery may page through the catalogue; its own deadline is 90 seconds.
+                ct.CancelAfter(TimeSpan.FromSeconds(120));
                 var capabilities = await GatewayConnections.RefreshModelsAsync(prepared, ct.Token);
                 if (disposed || lifetime.IsCancellationRequested) return;
                 if (refreshOnly && connection is not null)

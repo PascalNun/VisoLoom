@@ -10,7 +10,7 @@ internal enum GatewayConnectionType { OpenRouter, OpenAiCompatible, Langdock, Fa
 
 internal sealed class GatewayConnection(string providerId, string name, GatewayConnectionType type, Uri apiBase,
     string apiKey, string? manualModelId, IReadOnlyList<ModelCapabilities> models,
-    long? maximumInputBytes = null, long? maximumInputPixels = null)
+    long? maximumInputBytes = null, long? maximumInputPixels = null, DateTimeOffset? refreshedAt = null)
 {
     public string ProviderId { get; } = providerId;
     public string Name { get; } = name;
@@ -21,7 +21,13 @@ internal sealed class GatewayConnection(string providerId, string name, GatewayC
     public IReadOnlyList<ModelCapabilities> Models { get; } = models;
     public long? MaximumInputBytes { get; } = maximumInputBytes;
     public long? MaximumInputPixels { get; } = maximumInputPixels;
+    public DateTimeOffset? RefreshedAt { get; } = refreshedAt;
     public bool IsReady => ApiKey.Length != 0;
+
+    // A discovered model list is usable for a day; the next use of the
+    // connection schedules one coalesced background refresh.
+    public bool IsStale => !IsReady || RefreshedAt is not { } refreshed ||
+        refreshed < DateTimeOffset.UtcNow - TimeSpan.FromHours(24);
 }
 
 internal static class GatewayConnections
@@ -34,7 +40,8 @@ internal static class GatewayConnections
     public static IReadOnlyList<GatewayConnection> Available { get; private set; } = [];
 
     private sealed record SavedConnection(string ProviderId, string Name, GatewayConnectionType Type, string ApiBase,
-        string? ManualModelId, IReadOnlyList<ModelCapabilities> Models, long? MaximumInputBytes, long? MaximumInputPixels);
+        string? ManualModelId, IReadOnlyList<ModelCapabilities> Models, long? MaximumInputBytes, long? MaximumInputPixels,
+        DateTimeOffset? RefreshedAt = null);
 
     public static bool IsGateway(string providerId) => providerId.StartsWith("gateway-", StringComparison.Ordinal) &&
         Guid.TryParseExact(providerId["gateway-".Length..], "N", out _);
@@ -95,6 +102,30 @@ internal static class GatewayConnections
         return await provider.DiscoverAsync(token).ConfigureAwait(false);
     }
 
+    private static int backgroundRefresh;
+
+    // One coalesced refresh per session at a time. On failure the previous
+    // list and its last refresh time stay; Settings shows the next check.
+    public static bool ScheduleBackgroundRefresh(GatewayConnection connection)
+    {
+        if (!connection.IsStale || Interlocked.Exchange(ref backgroundRefresh, 1) == 1)
+            return false;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var capabilities = await RefreshModelsAsync(connection, CancellationToken.None).ConfigureAwait(false);
+                PublishIfCurrent(connection, capabilities);
+            }
+            catch (Exception ex) when (ex is ProviderException or HttpRequestException or IOException or OperationCanceledException)
+            {
+                PanelTrace.Write("gateway refresh: " + ex.Message);
+            }
+            finally { Interlocked.Exchange(ref backgroundRefresh, 0); }
+        });
+        return true;
+    }
+
     public static bool PublishIfCurrent(GatewayConnection previous, ProviderCapabilities capabilities)
     {
         if (Find(previous.ProviderId) != previous) return false;
@@ -147,7 +178,8 @@ internal static class GatewayConnections
                     try { key = Credentials.Read(CredentialId(row.ProviderId, address)) ?? ""; }
                     catch (Exception ex) when (ConnectionSettings.StoreUnavailable(ex)) { }
                     loaded.Add(new(row.ProviderId, row.Name, row.Type, address, key, row.ManualModelId,
-                        CachedModels(row.Models), PositiveLimit(row.MaximumInputBytes), PositiveLimit(row.MaximumInputPixels)));
+                        CachedModels(row.Models), PositiveLimit(row.MaximumInputBytes), PositiveLimit(row.MaximumInputPixels),
+                        row.RefreshedAt));
                 }
                 catch (ArgumentException) { }
             }
@@ -206,7 +238,8 @@ internal static class GatewayConnections
     private static string Serialize(IReadOnlyList<GatewayConnection> connections)
     {
         string json = JsonSerializer.Serialize(connections.Select(item => new SavedConnection(item.ProviderId,
-            item.Name, item.Type, item.ApiBase.AbsoluteUri, item.ManualModelId, item.Models, item.MaximumInputBytes, item.MaximumInputPixels)), WireJson.Options);
+            item.Name, item.Type, item.ApiBase.AbsoluteUri, item.ManualModelId, item.Models, item.MaximumInputBytes,
+            item.MaximumInputPixels, item.RefreshedAt)), WireJson.Options);
         if (json.Length > MaximumCacheLength) throw new ArgumentException("The combined connection model lists are too large.");
         return json;
     }
@@ -216,7 +249,8 @@ internal static class GatewayConnections
         if (capabilities.ProviderId != connection.ProviderId || capabilities.Models.Count > MaximumModels)
             throw new ArgumentException("The service returned an unsupported model list.");
         return new(connection.ProviderId, connection.Name, connection.Type, connection.ApiBase, connection.ApiKey,
-            connection.ManualModelId, CachedModels(capabilities.Models), PositiveLimit(capabilities.MaximumImageBytes), PositiveLimit(capabilities.MaximumDecodedPixels));
+            connection.ManualModelId, CachedModels(capabilities.Models), PositiveLimit(capabilities.MaximumImageBytes),
+            PositiveLimit(capabilities.MaximumDecodedPixels), DateTimeOffset.UtcNow);
     }
 
     private static long? PositiveLimit(long? limit) => limit is > 0 ? limit : null;

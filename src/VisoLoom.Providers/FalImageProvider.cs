@@ -9,12 +9,16 @@ public sealed class FalImageProvider : IRenderProvider
 {
     public const string ModelId = "fal-ai/flux-general/image-to-image";
     public static Uri Origin { get; } = new("https://fal.run/");
-    private const long MaximumInputBytes = 8 * 1024 * 1024;
+    public const string CapabilityRevision = "fal-discovery-v1";
+    internal const long MaximumInputBytes = 8 * 1024 * 1024;
     private const string PngPrefix = "data:image/png;base64,";
+    private const int MaximumTrackedRejections = 64;
     private readonly string providerId;
-    private readonly ModelCapabilities? selected;
+    private readonly string? selected;
     private readonly HttpClient client;
+    private readonly HttpClient publicClient;
     private readonly IImageProcessor images;
+    private FalBinding? binding;
 
     // Keep FLUX near its native megapixel scale. Larger exports use Rhino's normal frame restoration.
     public static ModelCapabilities Model { get; } = new()
@@ -29,14 +33,17 @@ public sealed class FalImageProvider : IRenderProvider
         }
     };
 
-    // Only expose endpoints whose input fields, canvas limits and inline PNG response we handle.
-    private static readonly ModelCapabilities[] Editors =
+    // Reviewed profiles keep their exact limits and ID-based versions; the
+    // discovery matcher derives every other endpoint's contract from its schema.
+    internal static readonly IReadOnlyList<ModelCapabilities> ReviewedProfiles =
     [
         Seedream("v5.5", "Seedream 5.5", 8294400),
         Seedream("v5/pro", "Seedream 5 Pro", 4624220),
         Seedream("v5/flash", "Seedream 5 Flash", 4624220),
         Model
     ];
+
+    public static IReadOnlyList<string> RecommendedIds => ReviewedProfiles.Select(profile => profile.Id).ToArray();
 
     private static ModelCapabilities Seedream(string version, string name, int maximumPixels)
     {
@@ -51,52 +58,96 @@ public sealed class FalImageProvider : IRenderProvider
         };
     }
 
+    public static ModelCapabilities? ReviewedProfile(string? modelId) =>
+        ReviewedProfiles.FirstOrDefault(profile => profile.Id == modelId);
+
+    // Endpoint IDs travel as path segments to fal.run, so every segment must be
+    // a plain identifier: no dot segments, escaped separators, queries or fragments.
+    public static bool IsEndpointId(string? value) => value is { Length: > 0 and <= 256 } &&
+        value.Split('/').All(segment => segment is not "." and not ".." && ServerModelProfile.IsIdentifier(segment));
+
+    internal static ModelCapabilities Capabilities(FalBinding binding)
+    {
+        if (ReviewedProfile(binding.EndpointId) is { } reviewed)
+            return reviewed;
+        return new()
+        {
+            Id = binding.EndpointId,
+            Version = binding.Version,
+            DisplayName = binding.DisplayName,
+            SupportsPrompt = true,
+            SupportsPadding = true,
+            SupportsResampling = true,
+            AcceptedPasses = [PassKind.Reference],
+            Resolution = binding.Limits
+        };
+    }
+
+    // Bounded diagnostics from the last full discovery: endpoint IDs with their rejection reasons.
+    internal IReadOnlyList<FalRejection> LastRejections { get; private set; } = [];
+
     public FalImageProvider(string providerId, string apiKey, IImageProcessor images,
         string? modelId = null, HttpMessageHandler? handler = null)
     {
-        selected = Editors.FirstOrDefault(editor => editor.Id == modelId);
-        if (!ServerModelProfile.IsIdentifier(providerId) || (modelId is not null && selected is null))
+        if (!ServerModelProfile.IsIdentifier(providerId) || (modelId is not null && !IsEndpointId(modelId)))
             throw new ArgumentException("Choose a supported fal.ai image model.");
         if (string.IsNullOrEmpty(apiKey) || apiKey.Length > 4096 || apiKey.Any(c => c < 33 || c > 126))
             throw new ArgumentException("Enter a valid fal API key.");
         this.providerId = providerId;
+        selected = modelId;
         this.images = images;
         client = handler is null ? new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }) : new(handler);
         client.Timeout = TimeSpan.FromMinutes(5);
         // fal keys contain a colon. AuthenticationHeaderValue's parameter parser expects a token.
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Key " + apiKey);
+        // The public catalogue is queried without credentials.
+        publicClient = handler is null ? new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }) : new(handler);
+        publicClient.Timeout = TimeSpan.FromMinutes(5);
     }
 
     public async Task<ProviderCapabilities> DiscoverAsync(CancellationToken cancellationToken = default)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            // The public model catalogue cannot verify credentials. Pricing requires a key and runs no inference.
-            var query = string.Join("&", Editors.Select(editor => "endpoint_id=" + editor.Id));
-            using var response = await client.GetAsync("https://api.fal.ai/v1/models/pricing?" + query,
-                HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
-            GatewayImageEdit.RequireSuccess(response);
-            var body = await GatewayImageEdit.ReadJson(response, 65536, deadline.Token).ConfigureAwait(false);
-            if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("prices", out var prices) ||
-                prices.ValueKind != JsonValueKind.Array)
-                throw new JsonException();
-            var available = Editors.Where(editor => prices.EnumerateArray().Any(item =>
-                item.ValueKind == JsonValueKind.Object && item.TryGetProperty("endpoint_id", out var id) &&
-                id.ValueKind == JsonValueKind.String && id.ValueEquals(editor.Id))).ToArray();
-            if (available.Length == 0)
+            if (selected is { } endpointId)
+            {
+                // A selected endpoint resolves just that ID for a render
+                // preflight; the connection's full list comes from Settings' refresh.
+                binding = await FalCatalogue.ResolveAsync(publicClient, client, endpointId, cancellationToken).ConfigureAwait(false);
+                return SingleModelCapabilities(binding);
+            }
+            var discovery = await FalCatalogue.DiscoverAsync(publicClient, client, cancellationToken).ConfigureAwait(false);
+            LastRejections = discovery.Rejections.Take(MaximumTrackedRejections).ToArray();
+            if (discovery.Models.Count == 0)
                 throw new ProviderException("modelUnavailable", "fal.ai did not list any supported image editors.");
             return new()
             {
-                ProviderId = providerId, CapabilityRevision = "fal-editors-v2", Models = available,
-                MaximumImageBytes = MaximumInputBytes, MaximumDecodedPixels = available.Max(m => m.Resolution.MaxPixels)
+                ProviderId = providerId, CapabilityRevision = CapabilityRevision, Models = discovery.Models,
+                MaximumImageBytes = MaximumInputBytes, MaximumDecodedPixels = discovery.Models.Max(model => model.Resolution.MaxPixels)
             };
         }
+        catch (ProviderException)
+        {
+            throw;
+        }
         catch (JsonException)
-        { throw new ProviderException("invalidResponse", "fal.ai returned an invalid pricing response."); }
+        {
+            throw new ProviderException("invalidResponse", "fal.ai returned an invalid response.");
+        }
         catch (Exception ex) when (ex is HttpRequestException or IOException || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
-        { throw new ProviderException("connectionLost", "Could not check the fal.ai connection. Check your network and API key."); }
+        {
+            throw new ProviderException("connectionLost", "Could not check the fal.ai connection. Check your network and API key.");
+        }
+    }
+
+    private ProviderCapabilities SingleModelCapabilities(FalBinding resolved)
+    {
+        var model = Capabilities(resolved);
+        return new()
+        {
+            ProviderId = providerId, CapabilityRevision = CapabilityRevision, Models = [model],
+            MaximumImageBytes = MaximumInputBytes, MaximumDecodedPixels = model.Resolution.MaxPixels
+        };
     }
 
     public Task<ProviderResult> RenderAsync(SceneManifest scene, IReadOnlyDictionary<string, byte[]> assets,
@@ -109,22 +160,28 @@ public sealed class FalImageProvider : IRenderProvider
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (selected is null) throw new ArgumentException("Choose a fal.ai model first.");
-        bool flux = selected.Id == ModelId;
-        if (!flux && (preparedDepth is not null || seed is not null))
+        var active = binding ?? LegacyBinding(selected);
+        if (active is null)
+            throw new ProviderException("modelUnavailable", "The selected fal.ai image model was not verified for this connection. Preview again before rendering.");
+        if (!active.UseDepth && (preparedDepth is not null || seed is not null))
             throw new ArgumentException("This fal.ai model does not accept depth guidance or a fixed seed.");
         var prepared = GatewayImageEdit.Prepare(scene, assets, intent, plan, preparedReference,
-            selected.Resolution, MaximumInputBytes, images, progress);
-        var payload = new Dictionary<string, object>
+            active.Limits, MaximumInputBytes, images, progress);
+        var payload = new Dictionary<string, object> { ["prompt"] = intent.EffectivePrompt };
+        if (active.SendImageSize)
+            payload["image_size"] = new { width = plan.Native.Width, height = plan.Native.Height };
+        if (active.SendNumImages)
         {
-            ["prompt"] = intent.EffectivePrompt,
-            ["image_size"] = new { width = plan.Native.Width, height = plan.Native.Height },
-            ["num_images"] = 1, ["output_format"] = "png", ["sync_mode"] = true
-        };
+            payload["num_images"] = 1;
+            payload["output_format"] = "png";
+            payload["sync_mode"] = true;
+        }
         var image = PngPrefix + Convert.ToBase64String(prepared);
-        if (flux)
+        if (active.Kind == FalAdapterKind.SingleReference)
         {
             payload["image_url"] = image;
-            payload["strength"] = 0.60;
+            if (active.UseStrength)
+                payload["strength"] = 0.60;
         }
         else
             payload["image_urls"] = new[] { image };
@@ -137,7 +194,7 @@ public sealed class FalImageProvider : IRenderProvider
             payload["easycontrols"] = new[] { new { control_method_url = "depth", image_control_type = "spatial",
                 image_url = PngPrefix + Convert.ToBase64String(preparedDepth) } };
         }
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, selected.Id)) { Content = JsonContent.Create(payload) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Origin, active.EndpointId)) { Content = JsonContent.Create(payload) };
         request.Headers.Add("X-Fal-Store-IO", "0");
         request.Headers.Add("X-App-Fal-Disable-Fallback", "true");
         cancellationToken.ThrowIfCancellationRequested();
@@ -155,8 +212,8 @@ public sealed class FalImageProvider : IRenderProvider
                 url.GetString() is not { } value || !value.StartsWith(PngPrefix, StringComparison.OrdinalIgnoreCase))
                 throw new ProviderException("invalidResult", "fal.ai did not return one inline PNG. Check usage before retrying.");
             var png = Convert.FromBase64String(value[PngPrefix.Length..]);
-            return GatewayImageEdit.Complete(scene, intent, plan, providerId, selected.Id, png, images, progress,
-                preparedDepth is null ? $"fal.ai {selected.DisplayName} edit" : "fal.ai FLUX image edit with depth", preparedDepth is not null);
+            return GatewayImageEdit.Complete(scene, intent, plan, providerId, active.EndpointId, png, images, progress,
+                preparedDepth is null ? $"fal.ai {active.DisplayName} edit" : "fal.ai FLUX image edit with depth", preparedDepth is not null);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         { throw new ProviderException("generationUnconfirmed", "Stopped waiting for fal.ai. The request may still finish and be charged. No automatic retry was made."); }
@@ -164,5 +221,21 @@ public sealed class FalImageProvider : IRenderProvider
         { throw new ProviderException("invalidResult", "fal.ai returned an invalid image. Check usage before retrying."); }
     }
 
-    public void Dispose() => client.Dispose();
+    // Reviewed profiles render from their compiled capabilities without a
+    // discovery request; every other endpoint must resolve through discovery first.
+    private static FalBinding? LegacyBinding(string endpointId)
+    {
+        if (ReviewedProfile(endpointId) is not { } profile)
+            return null;
+        bool flux = endpointId == ModelId;
+        return new(endpointId, profile.DisplayName,
+            flux ? FalAdapterKind.SingleReference : FalAdapterKind.ReferenceList,
+            profile.Resolution, UseStrength: flux, UseDepth: flux, SendImageSize: true, SendNumImages: true, Version: profile.Version);
+    }
+
+    public void Dispose()
+    {
+        client.Dispose();
+        publicClient.Dispose();
+    }
 }
