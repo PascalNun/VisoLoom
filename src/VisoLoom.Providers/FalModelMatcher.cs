@@ -162,7 +162,9 @@ internal static class FalModelMatcher
     {
         request = default;
         rejection = "";
-        if (!TryGetJsonSchema(operation, out var schema))
+        if (!operation.TryGetProperty("requestBody", out var body) || body.ValueKind != JsonValueKind.Object ||
+            !body.TryGetProperty("required", out var required) || required.ValueKind != JsonValueKind.True ||
+            !TryGetJsonSchema(body, out var schema))
         {
             rejection = "invalidDefinition";
             return false;
