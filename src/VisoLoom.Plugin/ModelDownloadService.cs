@@ -91,11 +91,27 @@ internal sealed class ModelDownloadService
         string message;
         try
         {
-            var result = await installer.InstallAsync(package.Id, destination, installer.ReceiptPath(package.Id),
+            string receipt = installer.ReceiptPath(package.Id);
+            var result = await installer.InstallAsync(package.Id, destination, receipt,
                 progress => UpdateProgress(progress), token, package.RequiresToken ? ConnectionSettings.HuggingFaceToken : null).ConfigureAwait(false);
             await library.AddAsync(result.Destination, CancellationToken.None).ConfigureAwait(false);
-            verified = true;
-            message = "Downloaded and verified. Check the local engine to make the model available in Render.";
+            // Register the verified installation with the running engine so
+            // the new model becomes selectable without editing JSON or
+            // restarting Rhino (expansion plan A2). A registration failure
+            // keeps the verified bytes on disk; the user can retry from
+            // Settings without another transfer.
+            try
+            {
+                await installer.RegisterAsync(receipt, result.Destination, CancellationToken.None).ConfigureAwait(false);
+                verified = true;
+                message = "Downloaded, verified and registered. The model is available in Render.";
+            }
+            catch (ProviderException registrationFailure)
+            {
+                verified = true;
+                message = "Downloaded and verified, but registration failed: " + registrationFailure.Message +
+                    " Retry from Settings; the files are kept.";
+            }
         }
         catch (ProviderException failure)
         {

@@ -20,6 +20,7 @@ public sealed record RegisteredInstallation(string Id, string Profile, string De
 }
 public sealed record ReviewedInstallResult(string[] Installed, string Destination, string Digest);
 public sealed record ReviewedUninstall(string Removed, string Destination);
+public sealed record EngineRegistrationResult(bool Registered, string Profile, string ModelId, bool Unchanged);
 
 // Reviewed downloads run through the engine's pinned installer: pinned HTTPS
 // sources, streamed SHA-256 verification, register-only-complete packages. The
@@ -55,6 +56,36 @@ public sealed class LocalModelInstaller
     public Task<ReviewedUninstall> UninstallAsync(string destination, CancellationToken ct = default)
         => RunBoundedAsync<ReviewedUninstall>("uninstall",
             ["--destination", EngineRuntime.HostPath(destination), "--state-directory", StateDirectory], ct);
+
+    // Registration adds a verified receipt and its model directory to the
+    // desktop-owned engine configuration, making the installation visible to
+    // the running service without editing JSON by hand (expansion plan A2).
+    // The same operation serves both the download path and Use existing
+    // files…; the engine validates the receipt, preserves unrelated entries
+    // and refuses a second copy of an already-registered profile. These
+    // commands live on engine.py, not model_install.py.
+    public Task<EngineRegistrationResult> RegisterAsync(string receipt, string modelDirectory, CancellationToken ct = default)
+        => RunEngineBoundedAsync<EngineRegistrationResult>("register",
+            ["--configuration", EngineRuntime.HostPath(connection),
+             "--installation", EngineRuntime.HostPath(receipt),
+             "--model-directory", EngineRuntime.HostPath(modelDirectory)], ct);
+
+    public async Task UnregisterAsync(string receipt, CancellationToken ct = default)
+    {
+        await RunEngineBoundedAsync<JsonElement>("unregister",
+            ["--configuration", EngineRuntime.HostPath(connection),
+             "--installation", EngineRuntime.HostPath(receipt)], ct).ConfigureAwait(false);
+    }
+
+    private async Task<T> RunEngineBoundedAsync<T>(string command, string[] arguments, CancellationToken ct)
+    {
+        var runtime = await EngineRuntime.ResolveAsync(connection, "engine.py", ct).ConfigureAwait(false);
+        var run = await runtime.RunAsync(command, arguments, BoundedSeconds, MaximumReportedBytes, ct).ConfigureAwait(false);
+        if (run.ExitCode != 0 || string.IsNullOrWhiteSpace(run.Output))
+            throw FailureFromReport(run.Error, "installerUnavailable", "Could not update the engine registration.");
+        using var result = JsonDocument.Parse(run.Output);
+        return result.RootElement.Deserialize<T>(WireJson.Options) ?? throw new IOException("Invalid engine response.");
+    }
 
     // The engine owns staging cleanup. Both launch paths pass a gated
     // download token exactly once through standard input (ADR 0032).
