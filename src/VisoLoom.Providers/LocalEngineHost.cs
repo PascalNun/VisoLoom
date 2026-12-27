@@ -25,10 +25,40 @@ public static class LocalEngineHost
     public static bool IsRunning(LocalDevelopmentCredentials connection) =>
         Volatile.Read(ref current) is { } session && ReferenceEquals(session.Credentials, connection) && IsRunning(session.Process);
 
-    public static Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken ct) =>
-        Volatile.Read(ref current) is { } session && IsRunning(session.Process)
-            ? Task.FromResult<LocalDevelopmentCredentials?>(session.Credentials)
-            : LocalDevelopmentConnection.FindAsync(ct);
+    // When a refresh is pending, FindAsync coordinates through the same
+    // startup lock as the poller and StartAsync. Without this, a render
+    // submission could pick up the old credentials after the poller's busy
+    // check but before the service stops, and be interrupted mid-flight.
+    // Under the lock: if the service is still running and no render is in
+    // flight, perform the deferred restart now and return null so the caller
+    // starts a fresh service with the updated configuration. If a render is
+    // in flight, return the existing credentials and let the poller finish
+    // the restart when the engine becomes idle.
+    public static async Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken ct)
+    {
+        if (refreshPending)
+        {
+            await Startup.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref current) is { } session && IsRunning(session.Process))
+                {
+                    if (refreshBusyCheck?.Invoke() == true)
+                        return session.Credentials; // Render in flight; poller defers.
+                    refreshPending = false;
+                    refreshPoller?.Cancel();
+                    await StopOwnedSessionAsync(session).ConfigureAwait(false);
+                    return null; // Caller starts a fresh service via StartAsync.
+                }
+                refreshPending = false;
+                refreshPoller?.Cancel();
+            }
+            finally { Startup.Release(); }
+        }
+        return Volatile.Read(ref current) is { } s && IsRunning(s.Process)
+            ? s.Credentials
+            : await LocalDevelopmentConnection.FindAsync(ct).ConfigureAwait(false);
+    }
 
     public static async Task<IReadOnlyList<ManagedModelDefinition>> InstalledModelsAsync()
     {
