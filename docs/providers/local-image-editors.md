@@ -50,6 +50,8 @@ BFL lists FLUX 3 Image Klein as the open-weight member of the FLUX 3 Image famil
 
 ## Choosing models for Browse models
 
+For the implementation sequence, package identities and acceptance checks, see [Expand the local model catalogue](../development/local-model-expansion.md).
+
 Candidate review dated 2026-12-26. For maintainers, check the [native runner releases](https://github.com/leejet/stable-diffusion.cpp/releases) and publisher model cards weekly and before a runtime update. Compare against the packaged runner and the managed profiles. A new upstream release alone does not change installed capabilities.
 
 1. Establish what the image controls. A style reference can transfer the appearance while losing the camera. Require a working whole-view edit for the ordinary Render panel.
