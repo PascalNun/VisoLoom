@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using VisoLoom.Core;
+using VisoLoom.Protocol;
 
 namespace VisoLoom.Providers;
 
@@ -19,7 +20,7 @@ internal static class FalCatalogue
     private const int DefinitionBatchSize = 10;
     private const long MaximumResponseBytes = 8L * 1024 * 1024;
     private const long MaximumTotalBytes = 64L * 1024 * 1024;
-    private static readonly TimeSpan RefreshDeadline = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan RefreshDeadline = TimeSpan.FromMinutes(10);
 
     public static async Task<FalDiscovery> DiscoverAsync(HttpClient publicClient, HttpClient pricedClient, CancellationToken cancellationToken)
     {
@@ -104,7 +105,7 @@ internal static class FalCatalogue
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (int page = 0; page < MaximumPages; page++)
         {
-            string url = SearchFirstPage + (cursor is null ? "" : "&next_cursor=" + Uri.EscapeDataString(cursor));
+            string url = SearchFirstPage + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
             var body = await GetJsonAsync(client, url, budget, ct).ConfigureAwait(false);
             if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array)
                 throw new ProviderException("invalidResponse", "fal.ai returned an invalid model catalogue. No connection change was made.");
@@ -228,8 +229,21 @@ internal static class FalCatalogue
     private static async Task<JsonElement> ReadAsync(HttpResponseMessage response, ByteBudget budget, CancellationToken ct)
     {
         GatewayImageEdit.RequireSuccess(response);
-        budget.Spend(response.Content.Headers.ContentLength ?? MaximumResponseBytes);
-        return await GatewayImageEdit.ReadJson(response, MaximumResponseBytes, ct).ConfigureAwait(false);
+        if (response.Content.Headers.ContentType?.MediaType != "application/json" ||
+            response.Content.Headers.ContentLength > MaximumResponseBytes)
+            throw new ProviderException("invalidResponse", "The service returned an unsupported or oversized response.");
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var bytes = new MemoryStream();
+        byte[] buffer = new byte[81920];
+        int count;
+        while ((count = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) != 0)
+        {
+            if (bytes.Length + count > MaximumResponseBytes)
+                throw new ProviderException("invalidResponse", "The service returned an unsupported or oversized response.");
+            budget.Spend(count);
+            bytes.Write(buffer, 0, count);
+        }
+        return SubmissionValidator.Deserialize<JsonElement>(bytes.ToArray());
     }
 
     private sealed class ByteBudget(long maximum)

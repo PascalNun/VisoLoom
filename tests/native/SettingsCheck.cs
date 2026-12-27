@@ -110,6 +110,17 @@ public static class SettingsCheck
             Verify("gatewaySettingsOmitKeys", !saved.Contains("fixture-secret") && saved.Contains(gateway.ProviderId) && saved.Contains(another.ProviderId));
             Verify("gatewayPreservesBasePrefix", gateway.ApiBase.AbsoluteUri == "https://studio.example/proxy/v1/");
             Verify("gatewayIdentityIsDistinct", gateway.ProviderId != another.ProviderId);
+            var staleOpenRouter = new GatewayConnection("gateway-" + Guid.NewGuid().ToString("N"), "Fixture OpenRouter",
+                GatewayConnectionType.OpenRouter, OpenRouterImageProvider.Origin, "fixture-secret", null, [],
+                refreshedAt: DateTimeOffset.UtcNow - TimeSpan.FromHours(25));
+            var staleFal = new GatewayConnection("gateway-" + Guid.NewGuid().ToString("N"), "Fixture fal",
+                GatewayConnectionType.Fal, FalImageProvider.Origin, "fixture-secret", null, [],
+                refreshedAt: DateTimeOffset.UtcNow - TimeSpan.FromHours(25));
+            var freshFal = new GatewayConnection("gateway-" + Guid.NewGuid().ToString("N"), "Fixture fresh fal",
+                GatewayConnectionType.Fal, FalImageProvider.Origin, "fixture-secret", null, [],
+                refreshedAt: DateTimeOffset.UtcNow);
+            Verify("gatewayBackgroundDiscoveryFalOnly",
+                !staleOpenRouter.ShouldRefreshInBackground && staleFal.ShouldRefreshInBackground && !freshFal.ShouldRefreshInBackground);
             var scope = typeof(GatewayConnections).GetMethod("CredentialId", stateFlags)!;
             string credentialScope(GatewayConnection connection, Uri uri) => (string)scope.Invoke(null, [connection.ProviderId, uri])!;
             Verify("gatewayCredentialScope", credentialScope(gateway, gateway.ApiBase) != credentialScope(another, another.ApiBase) &&

@@ -31,13 +31,13 @@ The matcher returns either a rejection reason or a binding containing the public
 
 ## Connect and refresh
 
-1. Query [fal model search](https://fal.ai/docs/platform-apis/v1/models) at `https://api.fal.ai/v1/models?category=image-to-image&status=active&limit=50&sort=recent`. Use public requests without credentials. Keep filters, order and limit fixed while following the encoded `next_cursor`. Deduplicate exact case-sensitive endpoint IDs. A cursor can span a changing catalogue. Reject repeated cursors, contradictory pagination and conflicting duplicates.
+1. Query [fal model search](https://fal.ai/docs/platform-apis/v1/models) at `https://api.fal.ai/v1/models?category=image-to-image&status=active&limit=50&sort=recent`. Use public requests without credentials. Keep filters, order and limit fixed while passing each encoded `next_cursor` value as the `cursor` query parameter. Deduplicate exact case-sensitive endpoint IDs. A cursor can span a changing catalogue. Reject repeated cursors, contradictory pagination and conflicting duplicates.
 2. Also look up the four existing IDs and any reviewed category exceptions directly. This handles categorisation changes. Require active status and the same checks as search results. A missing saved selection remains visible as unavailable.
 3. Fetch candidate definitions using repeated URL-encoded `endpoint_id` parameters and `expand=openapi-3.0`. Use batches of ten within fal's 50-ID find limit. Associate results by ID, never array position. Ignore unrequested IDs. Reject missing or ambiguous definitions for that model. A failed batch transport invalidates the refresh.
 4. Match each definition locally. Query [authenticated pricing](https://fal.ai/docs/platform-apis/v1/models/pricing) at `https://api.fal.ai/v1/models/pricing` for matching IDs in small batches using the existing Key header. Retain the current policy of requiring an exact entry in `prices`. Record missing pricing separately from an unsupported schema. Do not rank unlike billing units by price.
 5. Build a deterministic snapshot off the UI thread. Save only after successful validation and a final connection identity check. Key replacement invalidates pending work. Never retain the previous key's catalogue under a new key after a failed connection check.
 
-Start with two concurrent metadata requests, 20 pages, 8 MiB per decoded response, 64 MiB total and 90 seconds per full refresh. These are proposed application limits. Measure them against a complete catalogue before release. Propagate cancellation from Settings. For metadata only, retry once on 429 or transient 5xx within the deadline, respecting Retry-After. If the delay exceeds the deadline, defer the refresh. Never retry an inference POST automatically.
+Bound a full refresh to 20 pages, 8 MiB per decoded response, 64 MiB total and 10 minutes, including metadata rate-limit waits. Propagate cancellation from Settings. For metadata only, retry once on 429 or transient 5xx within the deadline, respecting Retry-After. If the delay exceeds the deadline, defer the refresh. Never retry an inference POST automatically.
 
 ## Match the actual image operation
 

@@ -24,10 +24,11 @@ internal sealed class GatewayConnection(string providerId, string name, GatewayC
     public DateTimeOffset? RefreshedAt { get; } = refreshedAt;
     public bool IsReady => ApiKey.Length != 0;
 
-    // A discovered model list is usable for a day; the next use of the
-    // connection schedules one coalesced background refresh.
-    public bool IsStale => !IsReady || RefreshedAt is not { } refreshed ||
+    // A discovered fal.ai model list is usable for a day. Other gateways
+    // keep their existing explicit refresh behavior.
+    public bool IsStale => RefreshedAt is not { } refreshed ||
         refreshed < DateTimeOffset.UtcNow - TimeSpan.FromHours(24);
+    public bool ShouldRefreshInBackground => Type == GatewayConnectionType.Fal && IsReady && IsStale;
 }
 
 internal static class GatewayConnections
@@ -108,7 +109,7 @@ internal static class GatewayConnections
     // list and its last refresh time stay; Settings shows the next check.
     public static bool ScheduleBackgroundRefresh(GatewayConnection connection)
     {
-        if (!connection.IsStale || Interlocked.Exchange(ref backgroundRefresh, 1) == 1)
+        if (!connection.ShouldRefreshInBackground || Interlocked.Exchange(ref backgroundRefresh, 1) == 1)
             return false;
         _ = Task.Run(async () =>
         {

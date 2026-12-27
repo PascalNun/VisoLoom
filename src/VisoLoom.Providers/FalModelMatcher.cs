@@ -29,8 +29,10 @@ internal static class FalExceptions
     internal static readonly IReadOnlyDictionary<string, string> Exclusions =
         new Dictionary<string, string>(StringComparer.Ordinal);
 
+    // Published capabilities use these reviewed limits, so the resolved
+    // binding must narrow the schema to the same canvas during submission.
     internal static readonly IReadOnlyDictionary<string, ResolutionConstraints> NarrowedLimits =
-        new Dictionary<string, ResolutionConstraints>();
+        FalImageProvider.ReviewedProfiles.ToDictionary(profile => profile.Id, profile => profile.Resolution, StringComparer.Ordinal);
 
     internal static IReadOnlyList<string> Ids =>
         Exclusions.Keys.Concat(NarrowedLimits.Keys).Distinct(StringComparer.Ordinal).ToArray();
@@ -54,7 +56,7 @@ internal static class FalModelMatcher
     // Required fields a supported request can satisfy from the prepared
     // reference, the reviewed prompt and the fixed canvas options.
     private static readonly string[] SatisfiableRequired =
-        ["prompt", "image_url", "image_urls", "image_size", "num_images", "output_format", "sync_mode", "seed"];
+        ["prompt", "image_url", "image_urls", "image_size", "num_images", "output_format", "sync_mode"];
 
     public static bool TryMatch(JsonElement entry, IReadOnlyDictionary<string, string> exclusions,
         IReadOnlyDictionary<string, ResolutionConstraints> narrowedLimits, out FalBinding? binding, out string rejection)

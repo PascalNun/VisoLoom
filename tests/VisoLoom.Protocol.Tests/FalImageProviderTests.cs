@@ -128,7 +128,7 @@ public sealed class FalImageProviderTests
     {
         using var provider = BuildPagedProvider(out var handler, lastPageHasMore: false, cursor: null);
         _ = await provider.DiscoverAsync();
-        Assert.Equal(new[] { SearchFirstPage, SearchFirstPage + "&next_cursor=next%20page" },
+        Assert.Equal(new[] { SearchFirstPage, SearchFirstPage + "&cursor=next%20page" },
             handler.Requests.Select(request => request.RequestUri!.AbsoluteUri).Where(url =>
                 url.StartsWith(SearchFirstPage, StringComparison.Ordinal)).ToArray());
 
@@ -204,6 +204,39 @@ public sealed class FalImageProviderTests
     }
 
     [Fact]
+    public async Task DiscoveryBudgetsActualBytesWhenContentLengthIsMissing()
+    {
+        string[] ids = Enumerable.Range(1, 79).Select(index => $"acme/budget-{index:00}")
+            .Concat([SeedreamSixId]).ToArray();
+        static HttpResponseMessage WithoutLength(HttpResponseMessage response)
+        {
+            response.Content.Headers.ContentLength = null;
+            return response;
+        }
+        using var handler = new Handler(request =>
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            if (url == SearchFirstPage)
+                return WithoutLength(Json(new
+                {
+                    models = ids.Select(id => SearchEntry(id, id, "2026-11-01T10:00:00Z")).ToArray(),
+                    has_more = false
+                }));
+            if (url.StartsWith("https://api.fal.ai/v1/models?endpoint_id=", StringComparison.Ordinal))
+                return WithoutLength(url.Contains(Uri.EscapeDataString(SeedreamSixId), StringComparison.Ordinal)
+                    ? Definitions(Definition(SeedreamSixId, "Seedream 6 Edit"))
+                    : Definitions());
+            if (url.StartsWith("https://api.fal.ai/v1/models/pricing", StringComparison.Ordinal))
+                return WithoutLength(Json(new { prices = new[] { new { endpoint_id = SeedreamSixId } } }));
+            throw new InvalidOperationException("Unexpected request: " + url);
+        });
+        using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), handler: handler);
+        var discovered = await provider.DiscoverAsync();
+        Assert.Equal(SeedreamSixId, Assert.Single(discovered.Models).Id);
+        Assert.Equal(11, handler.Calls);
+    }
+
+    [Fact]
     public async Task MissingPricingIsRecordedSeparatelyFromAnUnsupportedSchema()
     {
         using var handler = new Handler(request =>
@@ -275,6 +308,47 @@ public sealed class FalImageProviderTests
         var error = await Assert.ThrowsAsync<ProviderException>(() => provider.DiscoverAsync());
         Assert.Equal("modelUnavailable", error.Code);
         Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task DiscoveredFluxUsesTheSameReviewedPlanForPreviewAndSubmission()
+    {
+        var frame = new PixelSize(2048, 1536);
+        byte[] source = SizedPng(frame);
+        var fixture = SceneFixture.Create();
+        var scene = fixture with
+        {
+            Frame = frame,
+            Camera = fixture.Camera with { ViewportPixels = frame },
+            Passes = [fixture.Passes[0] with { Size = frame, ByteCount = source.LongLength, Sha256 = ContentDigest.Sha256(source) }]
+        };
+        PixelSize submitted = default;
+        using var handler = new Handler(request =>
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            if (url.StartsWith("https://api.fal.ai/v1/models?endpoint_id=", StringComparison.Ordinal))
+                return Definitions(Definition(FalImageProvider.ModelId, "FLUX",
+                    input: SingleReferenceInput(), tags: "\"controlnet\""));
+            if (url.StartsWith("https://api.fal.ai/v1/models/pricing", StringComparison.Ordinal))
+                return Json(new { prices = new[] { new { endpoint_id = FalImageProvider.ModelId } } });
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://fal.run/" + FalImageProvider.ModelId, url);
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            submitted = new(
+                body.RootElement.GetProperty("image_size").GetProperty("width").GetInt32(),
+                body.RootElement.GetProperty("image_size").GetProperty("height").GetInt32());
+            return Json(new { images = new[] { new { url = PngPrefix + Convert.ToBase64String(source) } } });
+        });
+        using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(source), FalImageProvider.ModelId, handler);
+        var capabilities = await provider.DiscoverAsync();
+        var model = Assert.Single(capabilities.Models);
+        Assert.Equal(FalImageProvider.Model.Resolution, model.Resolution);
+        var plan = ResolutionPlanner.Plan(frame, frame, model.Resolution);
+        Assert.NotEqual(frame, plan.Native);
+        var result = await provider.RenderPreparedAsync(scene, new Dictionary<string, byte[]> { ["reference.png"] = source },
+            Intent(frame), plan, SizedPng(plan.Native));
+        Assert.Equal(plan.Native, submitted);
+        Assert.Equal(source, result.PngBytes);
     }
 
     [Theory]
@@ -463,6 +537,9 @@ public sealed class FalImageProviderTests
         Assert.Equal("urlOnlyResult", rejection);
         Assert.False(FalModelMatcher.TryMatch(Parse(Definition(SeedreamSixId, "M",
             input: ReferenceListInput(extraRequired: "controlnets"))), empty, none, out _, out rejection));
+        Assert.Equal("unknownMandatoryField", rejection);
+        Assert.False(FalModelMatcher.TryMatch(Parse(Definition(SeedreamSixId, "M",
+            input: ReferenceListInput(extraRequired: "seed"))), empty, none, out _, out rejection));
         Assert.Equal("unknownMandatoryField", rejection);
 
         // An unfamiliar task without editing evidence is held for review.

@@ -694,7 +694,8 @@ public sealed class VisoLoomPanel : Panel
 
         foreach (var connection in GatewayConnections.Available.Where(connection => connection.IsReady))
         {
-            GatewayConnections.ScheduleBackgroundRefresh(connection);
+            if (connection.ShouldRefreshInBackground)
+                GatewayConnections.ScheduleBackgroundRefresh(connection);
             // fal.ai discovery lists recommended editors first; the remaining
             // matches stay reachable under their own searchable group.
             string more = connection.Type == GatewayConnectionType.Fal ? connection.Name + " · More models" : connection.Name;
