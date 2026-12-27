@@ -61,7 +61,7 @@ Candidate review dated 2026-12-26. For maintainers, check the [native runner rel
 
 ### Integrating a local editor
 
-Start with Qwen-Image-2.1 using existing files. Reuse the native command builder's reference and vision inputs. Give 2.1 its own component checks and sampling defaults. Verify the matched Qwen3-VL encoder and vision projection before loading the transformer. Keep the 2511 package and saved project IDs intact.
+**Qwen-Image-2.1 status (2026-12-26).** The package definition, backend profile, managed model definition and catalogue entry are implemented as local-files-only under the Qwen Research License. The pinned 80c4707 runner accepts `--llm_vision` (underscore) and rejects `--llm-vision` (hyphen); the shared command builder now uses the underscore spelling, which also fixes the existing Qwen-Image-Edit-2511 and LongCat profiles. The frozen recipe is 20 steps, CFG 6.0, euler, seed 1, with no flow-shift or zero-cond-t flags. A real reference edit remains unproven: the development machine has 16 GB unified memory and 17 GiB free disk, which cannot hold the 11.06 GB package plus prefix-cache working space. The memory budget (20 GiB) is provisional pending measurement on capable hardware. Fixture tests cover package recognition, role mapping, command construction and local-only download refusal.
 
 For Ideogram 4.6 Dev, compare a newer runner with the packaged build on the existing FLUX profiles first. Check Metal and Windows separately. A runner upgrade must preserve saved model selections and the ability to cancel a job and release memory.
 
