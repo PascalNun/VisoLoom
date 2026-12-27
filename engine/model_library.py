@@ -134,7 +134,8 @@ def _layout_display(backend):
     from sdcpp_backend import (SdcppBackend, SdcppFlux2Backend, SdcppFlux3KleinNative,
                                SdcppFlux3KleinBaseNative, SdcppFlux2Klein9bNative,
                                SdcppQwenEditNative, SdcppLongcatEditNative,
-                               SdcppFlux2DevNative, SdcppLladaEditNative)
+                               SdcppFlux2DevNative, SdcppLladaEditNative,
+                               SdcppQwenImage21Native)
     names = {
         SdcppBackend: "stable-diffusion.cpp FLUX.3 klein Q4_K package",
         SdcppFlux2Backend: "stable-diffusion.cpp FLUX.2 klein 4B package",
@@ -145,6 +146,7 @@ def _layout_display(backend):
         SdcppLongcatEditNative: "stable-diffusion.cpp LongCat-Image-Edit package",
         SdcppFlux2DevNative: "stable-diffusion.cpp FLUX.2 dev package",
         SdcppLladaEditNative: "stable-diffusion.cpp LLaDA-Image-Turbo package",
+        SdcppQwenImage21Native: "stable-diffusion.cpp Qwen-Image-2.1 package",
     }
     return names.get(backend, "stable-diffusion.cpp package")
 

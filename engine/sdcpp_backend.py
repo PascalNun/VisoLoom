@@ -114,7 +114,10 @@ def sampling_runner_command(runner, diffusion, llm, vae, job, width, height, par
     provenance lives only in the private job record."""
     command = [str(runner), "--diffusion-model", diffusion, "--llm", llm]
     if llm_vision is not None:
-        command += ["--llm-vision", llm_vision]
+        # The pinned runner spells this flag with an underscore; the hyphen
+        # form is rejected as an unknown argument (verified against the
+        # staged 80c4707 binary's own help and error output).
+        command += ["--llm_vision", llm_vision]
     if tokenizer is not None:
         command += ["--tokenizer", tokenizer]
     if connectors is not None:
@@ -544,6 +547,32 @@ class SdcppFlux2DevNative(SdcppPackageBackend):
     PLATFORM_MISSING_MESSAGE = "The FLUX.2 dev native profile needs a reviewed runner for this computer: Apple Silicon Mac (Metal), Windows with NVIDIA CUDA, or the x86_64 Linux build. None is staged here."
     PACKAGE_MISSING_MESSAGE = "Choose the installed FLUX.2 dev package: the quantised transformer and its Mistral 3.2 encoder and the autoencoder. Nothing was downloaded."
 
+class SdcppQwenImage21Native(SdcppPackageBackend):
+    """Qwen-Image-2.1: the runner's documented reference-editing recipe with
+    the Qwen3-VL-8B encoder, its F16 vision projector and the 2.1-specific
+    VAE. Euler sampler at CFG 6.0 with the runner's default 20-step
+    resolution-dependent schedule; seed 1 for repeatability. Unlike 2511,
+    this recipe carries no zero-cond-t or flow-shift flags. The package is
+    local-files-only under the Qwen Research License; the memory budget is
+    provisional pending measurement on capable hardware (expansion plan B2).
+    """
+    PACKAGE_ID = "qwen-image-2-1-gguf"
+    model_id = "qwen-image-2-1-native"
+    profile = "sdcpp-80c4707-qwen-image-2-1"
+    identifier = "sdcpp-80c4707-qwen-image-2-1-native-1"
+    ROLES = {"llm": 1, "llm_vision": 2, "vae": 3}
+    RECIPE = {"seed": 1, "steps": 20, "cfgScale": 6.0, "samplingMethod": "euler", "referencePreset": "qwen_image_2_1"}
+    STEP_BOUNDS = (4, 60)
+    # Provisional: the 11.06 GB package plus prefix-cache working space needs
+    # measurement beside Rhino before this budget is fixed (plan B2.5).
+    MAXIMUM_RESIDENT_BYTES = 20 * 1024**3
+    PACKAGE_FILES = _package_files(PACKAGE_ID)
+    parameters = _native_parameters(RECIPE, MAXIMUM_RESIDENT_BYTES)
+    maximum_resident_bytes = MAXIMUM_RESIDENT_BYTES
+    PLATFORM_MISSING_MESSAGE = "The Qwen-Image-2.1 native profile needs a reviewed runner for this computer: Apple Silicon Mac (Metal), Windows with NVIDIA CUDA, or the x86_64 Linux build. None is staged here."
+    PACKAGE_MISSING_MESSAGE = "Choose the Qwen-Image-2.1 package: the quantised transformer, the Qwen3-VL-8B encoder with its vision projector, and the 2.1 VAE. Nothing was downloaded."
+
+
 class SdcppLladaEditNative(SdcppPackageBackend):
     """LLaDA-Image-Turbo: the publisher's Apache-2.0 distilled editing model.
     The runner's documented edit recipe is 4 steps at cfg 1.0; the family
@@ -569,7 +598,7 @@ class SdcppLladaEditNative(SdcppPackageBackend):
 # registration order; every member claims a disjoint package layout.
 PACKAGE_BACKENDS = (SdcppFlux2Backend, SdcppFlux3KleinNative, SdcppFlux3KleinBaseNative,
                     SdcppFlux2Klein9bNative, SdcppQwenEditNative, SdcppLongcatEditNative,
-                    SdcppFlux2DevNative, SdcppLladaEditNative)
+                    SdcppFlux2DevNative, SdcppLladaEditNative, SdcppQwenImage21Native)
 
 
 def _role_names(backend):

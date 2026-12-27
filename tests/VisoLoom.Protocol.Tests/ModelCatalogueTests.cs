@@ -11,9 +11,9 @@ public sealed class ModelCatalogueTests
     public void LocalChoicesEachBackOneReviewedAndDistinctEngineProfile()
     {
         var profiles = ModelCatalogue.Choices.Where(entry => entry.EngineProfileId is not null).ToArray();
-        Assert.Equal(10, profiles.Length);
+        Assert.Equal(11, profiles.Length);
         Assert.All(profiles, entry => Assert.NotNull(ManagedModels.Find(entry.EngineProfileId)));
-        Assert.Equal(10, profiles.DistinctBy(entry => entry.EngineProfileId).Count());
+        Assert.Equal(11, profiles.DistinctBy(entry => entry.EngineProfileId).Count());
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.KleinFourBit.Id);
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.KleinFourKLocal.Id);
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.KleinFourBNative.Id);
@@ -25,6 +25,9 @@ public sealed class ModelCatalogueTests
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.LongcatImageEdit.Id);
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.Flux2Dev.Id);
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.LladaImageTurbo.Id);
+        // Qwen-Image-2.1 is local-files-only: it backs a catalogue row with
+        // no download package.
+        Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.QwenImage21.Id);
     }
 
     [Fact]
@@ -40,6 +43,7 @@ public sealed class ModelCatalogueTests
         Assert.Equal((20, 4, 60), (ManagedModels.QwenImageEdit2511.RecipeSteps, ManagedModels.QwenImageEdit2511.MinSteps, ManagedModels.QwenImageEdit2511.MaxSteps));
         Assert.Equal((8, 1, 24), (ManagedModels.LongcatImageEdit.RecipeSteps, ManagedModels.LongcatImageEdit.MinSteps, ManagedModels.LongcatImageEdit.MaxSteps));
         Assert.Equal((20, 4, 60), (ManagedModels.Flux2Dev.RecipeSteps, ManagedModels.Flux2Dev.MinSteps, ManagedModels.Flux2Dev.MaxSteps));
+        Assert.Equal((20, 4, 60), (ManagedModels.QwenImage21.RecipeSteps, ManagedModels.QwenImage21.MinSteps, ManagedModels.QwenImage21.MaxSteps));
     }
 
     [Fact]
@@ -64,13 +68,17 @@ public sealed class ModelCatalogueTests
         // or the publisher, licence and weights record — LLaDA stays the one
         // publisher-link row until a quantised package is reviewed.
         var localCatalog = ModelCatalogue.Choices.Where(entry => entry.Location == "This computer").ToArray();
-        Assert.Equal(10, localCatalog.Length);
-        // Eight cards download their reviewed packages — LLaDA's quantised
-        // review removed the last publisher-only row; the two prepared
-        // installation rows state their sources without a package.
+        Assert.Equal(11, localCatalog.Length);
+        // Eight cards download their reviewed packages; the two prepared
+        // installation rows and the local-files-only Qwen-Image-2.1 row state
+        // their sources without a package.
         Assert.Equal(8, localCatalog.Count(entry => entry.DownloadPackageId is not null));
         Assert.Contains(localCatalog, entry => entry.DownloadPackageId == "llada-image-turbo-gguf");
-        Assert.Equal(2, localCatalog.Count(entry => entry.DownloadPackageId is null && entry.EngineProfileId is not null));
+        Assert.Equal(3, localCatalog.Count(entry => entry.DownloadPackageId is null && entry.EngineProfileId is not null));
+        // Qwen-Image-2.1 is local-files-only: no download package is offered.
+        var qwen21 = Assert.Single(localCatalog, entry => entry.Id == "qwen-image-2-1");
+        Assert.Null(qwen21.DownloadPackageId);
+        Assert.Equal(ManagedModels.QwenImage21.Id, qwen21.EngineProfileId);
         Assert.All(localCatalog, entry => Assert.True(
             entry.PublisherUrl is not null && entry.LicenceUrl is not null && entry.WeightsNote is not null,
             "A local catalog row records where its weights come from."));

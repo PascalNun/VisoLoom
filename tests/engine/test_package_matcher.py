@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from common import EngineError
 from sdcpp_backend import (PACKAGE_BACKENDS, SdcppBackend, SdcppFlux2Backend,
                            SdcppQwenEditNative, SdcppLladaEditNative,
+                           SdcppQwenImage21Native,
                            match_native_layout, backend_for_profile,
                            verify_package_manifest)
 import model_install
@@ -354,6 +355,100 @@ class EngineMatcherIntegrationTests(unittest.TestCase):
         with self.assertRaises(EngineError) as thrown:
             backend_for_directory(folder)
         self.assertEqual("unknownModel", thrown.exception.code)
+
+
+class QwenImage21Tests(unittest.TestCase):
+    """B1/B3: the Qwen-Image-2.1 identity is consistent across package,
+    backend, matcher and recipe. The package is local-files-only."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_package_definition_matches_plan(self):
+        record = model_install.PACKAGES["qwen-image-2-1-gguf"]
+        self.assertTrue(record.get("localOnly"))
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1", record["profile"])
+        self.assertEqual(4, len(record["files"]))
+        self.assertEqual(11059819128, sum(f["bytes"] for f in record["files"]))
+        names = [f["name"] for f in record["files"]]
+        self.assertEqual("qwen_image_2.1-Q4_K.gguf", names[0])
+        self.assertEqual("Qwen3VL-8B-Instruct-Q4_K_M.gguf", names[1])
+        self.assertEqual("mmproj-Qwen3VL-8B-Instruct-F16.gguf", names[2])
+        self.assertEqual("qwen_image_2.1_vae_bf16.safetensors", names[3])
+
+    def test_backend_identity_matches_plan(self):
+        self.assertEqual("qwen-image-2-1-gguf", SdcppQwenImage21Native.PACKAGE_ID)
+        self.assertEqual("qwen-image-2-1-native", SdcppQwenImage21Native.model_id)
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1", SdcppQwenImage21Native.profile)
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1-native-1", SdcppQwenImage21Native.identifier)
+        self.assertEqual({"llm": 1, "llm_vision": 2, "vae": 3}, SdcppQwenImage21Native.ROLES)
+
+    def test_recipe_is_the_pinned_runner_guide(self):
+        p = SdcppQwenImage21Native.parameters
+        self.assertEqual(20, p["steps"])
+        self.assertEqual(6.0, p["cfgScale"])
+        self.assertEqual("euler", p["samplingMethod"])
+        self.assertEqual(1, p["seed"])
+        self.assertEqual("qwen_image_2_1", p["referencePreset"])
+        self.assertEqual((4, 60), SdcppQwenImage21Native.STEP_BOUNDS)
+        # Unlike 2511: no zero-cond-t or flow-shift flags.
+        self.assertEqual((), SdcppQwenImage21Native.EXTRA_RUNNER_FLAGS)
+
+    def test_command_uses_underscore_vision_flag(self):
+        runner = self.root / "sd-cli"
+        runner.write_text("#!/bin/sh\nexit 0\n")
+        runner.chmod(0o700)
+        package = self.root / "pkg"
+        package.mkdir()
+        for name in SdcppQwenImage21Native.PACKAGE_FILES:
+            (package / name).write_bytes(b"fixture")
+        flags = [str(item) for item in SdcppQwenImage21Native.runner_command(
+            runner, package, Path("/job"), 512, 448, dict(SdcppQwenImage21Native.parameters))]
+        self.assertIn("--llm_vision", flags)
+        self.assertNotIn("--llm-vision", flags)
+        self.assertEqual(str(package / SdcppQwenImage21Native.PACKAGE_FILES[2]),
+                         flags[flags.index("--llm_vision") + 1])
+        self.assertEqual("6.0", flags[flags.index("--cfg-scale") + 1])
+        self.assertEqual("20", flags[flags.index("--steps") + 1])
+        self.assertNotIn("--flow-shift", flags)
+        self.assertNotIn("--model-args", flags)
+
+    def test_matcher_resolves_qwen21_layout(self):
+        folder = _write_package(self.root, SdcppQwenImage21Native)
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("exact", result["status"])
+        self.assertEqual(SdcppQwenImage21Native.profile, result["profile"])
+        self.assertIs(SdcppQwenImage21Native, result["backend"])
+
+    def test_missing_projector_reports_llm_vision_role(self):
+        folder = _write_package(self.root, SdcppQwenImage21Native)
+        projector = SdcppQwenImage21Native.PACKAGE_FILES[2]
+        (folder / projector).unlink()
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("incomplete", result["status"])
+        self.assertIn("llm_vision", result["candidates"][SdcppQwenImage21Native.profile])
+
+    def test_vae_is_distinct_from_2511_vae(self):
+        # The 2.1 VAE is not interchangeable with the 2511 VAE.
+        vae_21 = SdcppQwenImage21Native.PACKAGE_FILES[3]
+        vae_2511 = SdcppQwenEditNative.PACKAGE_FILES[3]
+        self.assertNotEqual(vae_21, vae_2511)
+        self.assertEqual("qwen_image_2.1_vae_bf16.safetensors", vae_21)
+
+    def test_backend_for_profile_resolves(self):
+        self.assertIs(SdcppQwenImage21Native,
+                      backend_for_profile("sdcpp-80c4707-qwen-image-2-1"))
+
+    def test_2511_and_21_coexist_as_distinct_profiles(self):
+        self.assertNotEqual(SdcppQwenEditNative.profile, SdcppQwenImage21Native.profile)
+        self.assertNotEqual(SdcppQwenEditNative.model_id, SdcppQwenImage21Native.model_id)
+        self.assertNotEqual(SdcppQwenEditNative.identifier, SdcppQwenImage21Native.identifier)
+        self.assertNotEqual(SdcppQwenEditNative.PACKAGE_FILES[0],
+                            SdcppQwenImage21Native.PACKAGE_FILES[0])
 
 
 if __name__ == "__main__":

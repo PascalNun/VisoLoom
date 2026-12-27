@@ -28,7 +28,7 @@ internal sealed class LocalModelsControl : Panel
         ["local-klein-native", "flux3-image-klein", "flux3-image-klein-base", "flux2-klein-9b",
          "qwen-image-edit-2511", "longcat-image-edit", "flux2-dev"];
     private static readonly string[] MoreCatalogueIds =
-        ["llada-image-turbo"];
+        ["llada-image-turbo", "qwen-image-2-1"];
     private readonly Button browseModels = new() { Text = "Browse models…" };
     private readonly Button useExisting = new() { Text = "Use existing files…" };
     private readonly Panel catalogue = new() { Visible = false };    // The Hugging Face token row (ADR 0032): entered once, stored in the OS

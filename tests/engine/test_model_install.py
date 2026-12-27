@@ -256,7 +256,8 @@ class ModelInstallTests(unittest.TestCase):
     def test_shipped_pins_are_commit_pinned_https_huggingface_and_hashed(self):
         shipped = ["flux2-klein-4b-gguf", "qwen-image-edit-2511-gguf",
                    "flux3-image-klein-gguf", "flux3-image-klein-base-gguf",
-                   "flux2-klein-9b-gguf", "longcat-image-edit-gguf", "flux2-dev-gguf"]
+                   "flux2-klein-9b-gguf", "longcat-image-edit-gguf", "flux2-dev-gguf",
+                   "llada-image-turbo-gguf", "qwen-image-2-1-gguf"]
         for package_id in shipped:
             entry = model_install.PACKAGES[package_id]
             self.assertTrue(entry["profile"], package_id)
@@ -284,11 +285,27 @@ class ModelInstallTests(unittest.TestCase):
         self.assertEqual(10980203836, totals["flux2-klein-9b-gguf"])
         self.assertEqual(9738649348, totals["longcat-image-edit-gguf"])
         self.assertEqual(33969262428, totals["flux2-dev-gguf"])
+        self.assertEqual(11059819128, totals["qwen-image-2-1-gguf"])
         self.assertEqual("sdcpp-80c4707-flux2-klein-4b", model_install.PACKAGES["flux2-klein-4b-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-flux3-image-klein", model_install.PACKAGES["flux3-image-klein-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-flux2-klein-9b", model_install.PACKAGES["flux2-klein-9b-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-longcat-image-edit", model_install.PACKAGES["longcat-image-edit-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-flux2-dev", model_install.PACKAGES["flux2-dev-gguf"]["profile"])
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1", model_install.PACKAGES["qwen-image-2-1-gguf"]["profile"])
+
+    def test_local_only_package_is_not_in_downloadable_summary(self):
+        summary = {row["id"] for row in model_install.packages()}
+        self.assertNotIn("qwen-image-2-1-gguf", summary)
+        self.assertTrue(model_install.PACKAGES["qwen-image-2-1-gguf"].get("localOnly"))
+
+    def test_local_only_package_refuses_plan_and_install(self):
+        with self.assertRaises(EngineError) as thrown:
+            model_install.plan("qwen-image-2-1-gguf", "/tmp/should-not-exist")
+        self.assertEqual("packageLocalOnly", thrown.exception.code)
+        with self.assertRaises(EngineError) as thrown:
+            model_install.install("qwen-image-2-1-gguf", "/tmp/should-not-exist",
+                                  "/tmp/should-not-exist.json")
+        self.assertEqual("packageLocalOnly", thrown.exception.code)
 
     def test_the_install_ledger_stays_bounded(self):
         for index in range(model_install.MAX_LEDGER_INSTALLS + 1):

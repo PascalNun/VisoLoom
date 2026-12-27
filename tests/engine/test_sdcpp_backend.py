@@ -19,7 +19,8 @@ from common import EngineError
 from sdcpp_backend import (PACKAGE_BACKENDS, PACKAGE_FILES, RUNNER_SHA256, NATIVE_RUNNER_SHA256,
                            SdcppBackend, SdcppFlux2Backend, SdcppFlux3KleinNative,
                            SdcppFlux3KleinBaseNative, SdcppFlux2Klein9bNative, SdcppQwenEditNative,
-                           SdcppLongcatEditNative, SdcppFlux2DevNative, SdcppLladaEditNative, native_device,
+                           SdcppLongcatEditNative, SdcppFlux2DevNative, SdcppLladaEditNative,
+                           SdcppQwenImage21Native, native_device,
                            parse_step_progress, progress, recipe_for_request, replay_runner_output)
 from mflux_backend import MfluxBackend
 import model_install
@@ -521,15 +522,39 @@ class NativeFamilyTests(unittest.TestCase):
                 self.assertEqual(tuple(file["name"] for file in record["files"]), profile.PACKAGE_FILES)
 
     def test_registering_every_downloadable_package_once(self):
-        downloadable = {package_id for package_id in model_install.PACKAGES
-                        if model_install.PACKAGES[package_id].get("files")}
-        self.assertEqual({profile.PACKAGE_ID for profile in PACKAGE_BACKENDS}, downloadable)
+        # Every package with files has exactly one backend. Local-files-only
+        # packages have a backend for layout recognition but stay out of the
+        # downloadable list (expansion plan B1).
+        all_with_files = {package_id for package_id in model_install.PACKAGES
+                          if model_install.PACKAGES[package_id].get("files")}
+        downloadable = {package_id for package_id in all_with_files
+                        if not model_install.PACKAGES[package_id].get("localOnly")}
+        local_only = all_with_files - downloadable
+        self.assertEqual({profile.PACKAGE_ID for profile in PACKAGE_BACKENDS}, all_with_files)
         self.assertEqual(len({profile.model_id for profile in PACKAGE_BACKENDS}), len(PACKAGE_BACKENDS))
         self.assertEqual(len({profile.profile for profile in PACKAGE_BACKENDS}), len(PACKAGE_BACKENDS))
         self.assertEqual(len({profile.identifier for profile in PACKAGE_BACKENDS}), len(PACKAGE_BACKENDS))
         # Disjoint claims: one folder layout, one adapter.
         transformers = [profile.PACKAGE_FILES[0] for profile in PACKAGE_BACKENDS]
         self.assertEqual(len(transformers), len(set(transformers)))
+        # The downloadable summary excludes local-only packages.
+        listed = {row["id"] for row in model_install.packages()}
+        self.assertEqual(downloadable, listed)
+        self.assertTrue(local_only.isdisjoint(listed))
+
+    def test_local_only_package_refuses_plan_and_install(self):
+        from common import EngineError
+        for package_id, record in model_install.PACKAGES.items():
+            if not record.get("localOnly"):
+                continue
+            with self.subTest(package=package_id):
+                with self.assertRaises(EngineError) as thrown:
+                    model_install.plan(package_id, "/tmp/should-not-exist")
+                self.assertEqual("packageLocalOnly", thrown.exception.code)
+                with self.assertRaises(EngineError) as thrown:
+                    model_install.install(package_id, "/tmp/should-not-exist",
+                                          "/tmp/should-not-exist.json")
+                self.assertEqual("packageLocalOnly", thrown.exception.code)
 
     def test_frozen_recipes_are_the_runner_documentation(self):
         recipes = {
@@ -541,6 +566,7 @@ class NativeFamilyTests(unittest.TestCase):
             SdcppLongcatEditNative: (8, 1.0, (1, 24)),
             SdcppFlux2DevNative: (20, 1.0, (4, 60)),
             SdcppLladaEditNative: (4, 1.0, (1, 16)),
+            SdcppQwenImage21Native: (20, 6.0, (4, 60)),
         }
         for profile, (steps, cfg, bounds) in recipes.items():
             with self.subTest(profile=profile.model_id):
@@ -562,6 +588,7 @@ class NativeFamilyTests(unittest.TestCase):
             (SdcppQwenEditNative, "llm_vision"),
             (SdcppLongcatEditNative, "llm_vision"),
             (SdcppFlux2DevNative, None),
+            (SdcppQwenImage21Native, "llm_vision"),
         ]
         for profile, vision in cases:
             with self.subTest(profile=profile.model_id):
@@ -575,10 +602,10 @@ class NativeFamilyTests(unittest.TestCase):
                 self.assertEqual(str(package / profile.PACKAGE_FILES[profile.ROLES["vae"]]),
                                  flags[flags.index("--vae") + 1])
                 if vision is None:
-                    self.assertNotIn("--llm-vision", flags)
+                    self.assertNotIn("--llm_vision", flags)
                 else:
                     self.assertEqual(str(package / profile.PACKAGE_FILES[profile.ROLES["llm_vision"]]),
-                                     flags[flags.index("--llm-vision") + 1])
+                                     flags[flags.index("--llm_vision") + 1])
                 # The bounded live preview: same contract for every member.
                 self.assertEqual("vae", flags[flags.index("--preview") + 1])
                 self.assertEqual(str(job / "preview.png"), flags[flags.index("--preview-path") + 1])

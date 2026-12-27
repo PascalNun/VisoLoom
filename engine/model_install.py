@@ -323,6 +323,54 @@ PACKAGES = {
             },
         ],
     },
+    # Qwen-Image-2.1: local-files-only. The Qwen Research License permits
+    # research and evaluation; commercial use requires separate rights, so
+    # this package is never offered as a direct download. Recognition of the
+    # layout is separate from download eligibility: plan and install refuse
+    # it, and the catalogue routes eligible users to Use existing files….
+    # Pins are repository metadata from the expansion plan; the actual bytes
+    # and a complete reference edit still need verification on capable
+    # hardware before this profile leaves research.
+    "qwen-image-2-1-gguf": {
+        "id": "qwen-image-2-1-gguf",
+        "display": "Qwen-Image-2.1 (ggml, quantised)",
+        "profile": "sdcpp-80c4707-qwen-image-2-1",
+        "purpose": "First local editing experiment with a different encoder, projector, VAE and sampling recipe from Qwen-Image-Edit-2511.",
+        "localOnly": True,
+        "terms": {
+            "licence": "Qwen Research License (research and evaluation; commercial use requires separate rights)",
+            "files": [
+                "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+            ],
+        },
+        "headersChecked": "2026-12-26",
+        "files": [
+            {
+                "name": "qwen_image_2.1-Q4_K.gguf",
+                "url": "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/0bca76da6edd8a18211e9717454615c1bbaaf6ed/qwen_image_2.1-Q4_K.gguf",
+                "bytes": 4197494816,
+                "sha256": "29f9c83c249ff0292fb2943fceddfa2319b446601866c82a4f8be062abea72c2",
+            },
+            {
+                "name": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "bytes": 5027784800,
+                "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+            },
+            {
+                "name": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+                "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+                "bytes": 1159029824,
+                "sha256": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
+            },
+            {
+                "name": "qwen_image_2.1_vae_bf16.safetensors",
+                "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
+                "bytes": 675509688,
+                "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+            },
+        ],
+    },
     "llada-image-turbo-gguf": {
         "id": "llada-image-turbo-gguf",
         "display": "LLaDA-Image-Turbo (ggml, quantised)",
@@ -380,7 +428,9 @@ def package(package_id):
 
 
 def packages():
-    """Public summary rows; never the download pins themselves."""
+    """Public summary rows for downloadable packages; never the download pins
+    themselves. Local-files-only packages stay out of this list: recognition
+    of a known layout is separate from eligibility for direct download."""
     return [
         {
             "id": record["id"],
@@ -393,7 +443,17 @@ def packages():
             "requiresToken": any(file.get("authenticated") for file in record["files"]),
         }
         for record in PACKAGES.values()
+        if not record.get("localOnly")
     ]
+
+
+def _require_downloadable(record):
+    """Refuse plan/install for local-files-only packages. A disabled button
+    alone is insufficient; the engine itself must refuse the operation."""
+    if record.get("localOnly"):
+        raise EngineError("packageLocalOnly",
+                          "This model is available through Use existing files… only. "
+                          "Review the publisher's licence and obtain the files yourself.")
 
 
 def _symlink_free(value):
@@ -428,6 +488,7 @@ def _reset_staging(staging):
 def plan(package_id, destination, allow_hosts=ALLOWED_HOSTS):
     """Read-only space and destination check; no directory is created."""
     record = package(package_id)
+    _require_downloadable(record)
     destination = Path(destination).absolute()
     total = sum(file["bytes"] for file in record["files"])
     free = shutil.disk_usage(destination.parent).free if destination.parent.is_dir() else 0
@@ -610,6 +671,7 @@ def install(package_id, destination, receipt, state_directory=None, allow_hosts=
     failing runs leave no partial package and never an unregistered copy. A
     token reader is consumed lazily, only if an authenticated pin needs it."""
     record = package(package_id)
+    _require_downloadable(record)
     destination = Path(destination).absolute()
     receipt = Path(receipt).absolute()
     _symlink_free(destination)
