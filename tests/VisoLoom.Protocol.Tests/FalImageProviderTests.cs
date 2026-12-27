@@ -559,6 +559,62 @@ public sealed class FalImageProviderTests
         Assert.Equal(4096, limited!.Limits.MaxEdge);
     }
 
+    [Fact]
+    public async Task RenderRateLimitExposesFalReasonAndRequestIdWithoutRetrying()
+    {
+        using var handler = new Handler(_ =>
+        {
+            var response = Json(new
+            {
+                type = "concurrent_requests_limit",
+                detail = "This endpoint has reached its concurrent request limit.",
+                data = new { image_url = "data:image/png;base64,private-image" }
+            });
+            response.StatusCode = HttpStatusCode.TooManyRequests;
+            response.Headers.Add("X-Fal-Request-Id", "fal-request-123");
+            return response;
+        });
+
+        var error = await RejectedRenderAsync(handler);
+        Assert.Equal("gatewayRejected", error.Code);
+        Assert.Contains("Technical details", error.Message);
+        Assert.DoesNotContain("concurrent_requests_limit", error.Message);
+        Assert.Equal("fal.ai HTTP 429\nError type: concurrent_requests_limit\nRequest ID: fal-request-123\n" +
+            "This endpoint has reached its concurrent request limit.", error.TechnicalDetails);
+        Assert.Null(error.RejectionDiagnostics);
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("invalid JSON")]
+    [InlineData("{\"detail\":\"data:image/png;base64,private-image\"}")]
+    [InlineData("{\"detail\":\"rejected fixture:key\"}")]
+    public async Task RenderRejectionKeepsSafeHeadersWhenBodyCannotBeShown(string content)
+    {
+        using var handler = new Handler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(content, System.Text.Encoding.UTF8, "application/json")
+            };
+            response.Headers.Add("X-Fal-Error-Type", "invalid_request");
+            return response;
+        });
+
+        var error = await RejectedRenderAsync(handler);
+        Assert.Equal("fal.ai HTTP 400\nError type: invalid_request", error.TechnicalDetails);
+        Assert.Single(handler.Requests);
+    }
+
+    private static async Task<ProviderException> RejectedRenderAsync(Handler handler)
+    {
+        var scene = SceneFixture.Create();
+        var plan = ResolutionPlanner.Plan(scene.Frame, scene.Frame, FalImageProvider.Model.Resolution);
+        using var provider = new FalImageProvider(ProviderId, ApiKey, new Codec(), FalImageProvider.ModelId, handler);
+        return await Assert.ThrowsAsync<ProviderException>(() =>
+            provider.RenderPreparedAsync(scene, Assets(), Intent(scene.Frame), plan, SizedPng(plan.Native)));
+    }
+
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
 
     private static Dictionary<string, byte[]> Assets() => new() { ["reference.png"] = SceneFixture.Png };

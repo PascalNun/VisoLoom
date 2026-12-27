@@ -84,17 +84,18 @@ internal static class GatewayImageEdit
 
     internal static void RequireSuccess(HttpResponseMessage response)
     {
-        if (response.IsSuccessStatusCode) return;
-        string message = response.StatusCode switch
-        {
-            HttpStatusCode.Unauthorized => "The service rejected the API key. Check it in Settings.",
-            HttpStatusCode.Forbidden => "The API key cannot access this operation. Check your account permissions.",
-            HttpStatusCode.TooManyRequests => "The service reported a rate or account limit. Check your account before retrying.",
-            HttpStatusCode.NotFound => "The endpoint or selected model was not found. Check the connection in Settings.",
-            _ => $"The service rejected the request (HTTP {(int)response.StatusCode}). No automatic retry was made."
-        };
-        throw new ProviderException("gatewayRejected", message);
+        if (!response.IsSuccessStatusCode)
+            throw new ProviderException("gatewayRejected", RejectionMessage(response.StatusCode));
     }
+
+    internal static string RejectionMessage(HttpStatusCode status) => status switch
+    {
+        HttpStatusCode.Unauthorized => "The service rejected the API key. Check it in Settings.",
+        HttpStatusCode.Forbidden => "The API key cannot access this operation. Check your account permissions.",
+        HttpStatusCode.TooManyRequests => "The service reported a rate or account limit. Check your account before retrying.",
+        HttpStatusCode.NotFound => "The endpoint or selected model was not found. Check the connection in Settings.",
+        _ => $"The service rejected the request (HTTP {(int)status}). No automatic retry was made."
+    };
 
     internal static async Task<JsonElement> ReadJson(HttpResponseMessage response, long maximum, CancellationToken ct)
     {

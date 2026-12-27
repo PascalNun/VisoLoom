@@ -1233,8 +1233,7 @@ internal sealed class CaptureCoordinator
         }
         catch (ProviderException ex)
         {
-            // The refusal is recorded locally first; the panel sees only the
-            // exception's own honest sentence.
+            // Raw rejection diagnostics stay in the local log.
             PanelTrace.Write($"render: refused {ex.Code}: {ex.Message}");
             ProviderDiagnosticsLog.Record(choice.ProviderId, choice.Model.Capabilities.Id, ex);
             await OnUi(() =>
@@ -1464,6 +1463,7 @@ internal sealed class CaptureCoordinator
     {
         string details = failure.Code;
         if (failure.JobId is { } id) details += $"\nJob ID {id:D}";
+        if (failure.TechnicalDetails is { Length: > 0 } technical) details += $"\n{technical}";
         SetFeedback(failure.Message + guidance, isGuidance: false, details);
     }
 

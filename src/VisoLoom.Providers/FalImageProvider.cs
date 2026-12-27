@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using VisoLoom.Core;
@@ -14,6 +15,7 @@ public sealed class FalImageProvider : IRenderProvider
     private const string PngPrefix = "data:image/png;base64,";
     private const int MaximumTrackedRejections = 64;
     private readonly string providerId;
+    private readonly string apiKey;
     private readonly string? selected;
     private readonly HttpClient client;
     private readonly HttpClient publicClient;
@@ -94,6 +96,7 @@ public sealed class FalImageProvider : IRenderProvider
         if (string.IsNullOrEmpty(apiKey) || apiKey.Length > 4096 || apiKey.Any(c => c < 33 || c > 126))
             throw new ArgumentException("Enter a valid fal API key.");
         this.providerId = providerId;
+        this.apiKey = apiKey;
         selected = modelId;
         this.images = images;
         client = handler is null ? new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }) : new(handler);
@@ -204,7 +207,8 @@ public sealed class FalImageProvider : IRenderProvider
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
-            GatewayImageEdit.RequireSuccess(response);
+            if (!response.IsSuccessStatusCode)
+                throw await ReadRenderRejectionAsync(response, intent.EffectivePrompt, deadline.Token).ConfigureAwait(false);
             var body = await GatewayImageEdit.ReadJson(response, 45L * 1024 * 1024, deadline.Token).ConfigureAwait(false);
             if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("images", out var results) ||
                 results.ValueKind != JsonValueKind.Array || results.GetArrayLength() != 1 || results[0].ValueKind != JsonValueKind.Object ||
@@ -220,6 +224,62 @@ public sealed class FalImageProvider : IRenderProvider
         catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException)
         { throw new ProviderException("invalidResult", "fal.ai returned an invalid image. Check usage before retrying."); }
     }
+
+    private async Task<ProviderException> ReadRenderRejectionAsync(HttpResponseMessage response, string prompt, CancellationToken ct)
+    {
+        string? errorType = ErrorHeader(response, "X-Fal-Error-Type");
+        string? requestId = ErrorHeader(response, "X-Fal-Request-Id");
+        string? detail = null;
+        // The status and headers are useful even when the error body is missing or slow.
+        using var bodyDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        bodyDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var body = await GatewayImageEdit.ReadJson(response, 8 * 1024, bodyDeadline.Token).ConfigureAwait(false);
+            errorType ??= Identifier(ErrorString(body, "error_type")) ?? Identifier(ErrorString(body, "type"));
+            detail = ErrorString(body, "detail");
+            if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("detail", out var validation)
+                && validation.ValueKind == JsonValueKind.Array && validation.GetArrayLength() > 0)
+            {
+                errorType ??= Identifier(ErrorString(validation[0], "type"));
+                detail = ErrorString(validation[0], "msg");
+            }
+        }
+        catch (Exception ex) when (ex is ProviderException or JsonException or IOException or HttpRequestException or OperationCanceledException)
+        {
+            // A malformed or unavailable body must not hide the HTTP refusal.
+        }
+
+        var lines = new List<string> { $"fal.ai HTTP {(int)response.StatusCode}" };
+        if (errorType is not null) lines.Add($"Error type: {errorType}");
+        if (requestId is not null) lines.Add($"Request ID: {requestId}");
+        // Only fal's documented message fields reach the panel. Keep echoed
+        // request content and the full response out of the technical disclosure.
+        if (detail is not null && !detail.Contains(apiKey, StringComparison.Ordinal)
+            && !detail.Contains("data:", StringComparison.OrdinalIgnoreCase)
+            && (prompt.Length == 0 || !detail.Contains(prompt, StringComparison.Ordinal)))
+        {
+            string safeDetail = new string(detail.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+            if (safeDetail.Length != 0)
+                lines.Add(safeDetail.Length <= 512 ? safeDetail : safeDetail[..512] + "…");
+        }
+
+        string message = response.StatusCode == HttpStatusCode.TooManyRequests
+            ? "fal.ai limited this request. See Technical details for its response."
+            : GatewayImageEdit.RejectionMessage(response.StatusCode);
+        return new ProviderException("gatewayRejected", message) { TechnicalDetails = string.Join("\n", lines) };
+    }
+
+    private string? ErrorHeader(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out var values) ? Identifier(values.FirstOrDefault()) : null;
+
+    private string? Identifier(string? value) =>
+        value is { Length: > 0 and <= 128 } && !value.Contains(apiKey, StringComparison.Ordinal)
+            && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') ? value : null;
+
+    private static string? ErrorString(JsonElement body, string name) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
 
     // Reviewed profiles render from their compiled capabilities without a
     // discovery request; every other endpoint must resolve through discovery first.
