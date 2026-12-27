@@ -1,6 +1,8 @@
 # Expand the local model catalogue
 
-Implementation plan for contributors to VisoLoom's Rhino panel, local engine and installer. Baseline [1f50b70](https://github.com/PascalNun/VisoLoom/commit/1f50b70). The proposed changes and new recipes still need implementation and verification.
+Implementation plan for contributors to VisoLoom's Rhino panel, local engine and installer. Baseline [1f50b70](https://github.com/PascalNun/VisoLoom/commit/1f50b70).
+
+**Implementation status (2026-12-26).** Phase A1 (unified package matcher), A2 (registration operation and 32-entry capacity), A3 (acceptance tied to backend identifier and runner build) are implemented and tested. Phase B1/B3 (Qwen-Image-2.1 as local-files-only package with full identity through engine, protocol and catalogue) are implemented and tested. B2 (real reference edit) is blocked on the development machine: 16 GB unified memory and 17 GiB free disk cannot hold the 11.06 GB package plus working space. B4 (Turbo variant) is deferred pending the same hardware. The vision flag spelling bug (`--llm_vision` underscore, not `--llm-vision` hyphen) was found against the staged binary and fixed; it affected the existing Qwen-Image-Edit-2511 and LongCat profiles. Remaining: C# service-refresh wiring (A2 items 3, 5), B2 real-edit evidence on capable hardware, B4 evaluation, and Phase C runner upgrade.
 
 A designer should be able to install a complete package through **Browse models** or link a folder through **Use existing files…** in **Settings → Local models**, choose it in **Render → Model → This computer**, and render the same Rhino view with the same representation controls. Switching models must leave the camera, frame, preset, user instructions, project history and saved comparison pair intact.
 
