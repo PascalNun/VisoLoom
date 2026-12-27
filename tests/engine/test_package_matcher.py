@@ -1,0 +1,360 @@
+"""Unified native-package matcher fixtures (expansion plan A1). Tiny authored
+files stand in for weights; no ML imports, downloads or real checkpoints."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
+from common import EngineError
+from sdcpp_backend import (PACKAGE_BACKENDS, SdcppBackend, SdcppFlux2Backend,
+                           SdcppQwenEditNative, SdcppLladaEditNative,
+                           match_native_layout, backend_for_profile,
+                           verify_package_manifest)
+import model_install
+import model_library
+import model_store
+
+
+def _write_package(root, backend):
+    """Create a folder fixture with the backend's exact package files."""
+    folder = root / backend.PACKAGE_ID if hasattr(backend, "PACKAGE_ID") else root / "prototype"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in backend.PACKAGE_FILES:
+        (folder / name).write_bytes(b"fixture-" + name.encode())
+    return folder
+
+
+def _file_set(folder):
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+
+class MatchNativeLayoutTests(unittest.TestCase):
+    """The one bounded matcher resolves every reviewed layout consistently."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_every_reviewed_layout_resolves_to_its_own_profile(self):
+        for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+            with self.subTest(profile=backend.profile):
+                folder = _write_package(self.root, backend)
+                result = match_native_layout(_file_set(folder))
+                self.assertEqual("exact", result["status"])
+                self.assertEqual(backend.profile, result["profile"])
+                self.assertIs(backend, result["backend"])
+
+    def test_profile_ids_are_stable_and_unique(self):
+        profiles = [b.profile for b in (SdcppBackend, *PACKAGE_BACKENDS)]
+        self.assertEqual(len(profiles), len(set(profiles)))
+        for profile in profiles:
+            self.assertIsNotNone(backend_for_profile(profile))
+        self.assertIsNone(backend_for_profile("nonexistent-profile"))
+
+    def test_incomplete_package_reports_missing_roles(self):
+        folder = _write_package(self.root, SdcppQwenEditNative)
+        # Remove the vision projector (role llm_vision, index 2)
+        projector = SdcppQwenEditNative.PACKAGE_FILES[SdcppQwenEditNative.ROLES["llm_vision"]]
+        (folder / projector).unlink()
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("incomplete", result["status"])
+        self.assertIn(SdcppQwenEditNative.profile, result["candidates"])
+        self.assertIn("llm_vision", result["candidates"][SdcppQwenEditNative.profile])
+
+    def test_missing_vae_is_distinguished_from_missing_projector(self):
+        folder = _write_package(self.root, SdcppQwenEditNative)
+        vae = SdcppQwenEditNative.PACKAGE_FILES[SdcppQwenEditNative.ROLES["vae"]]
+        (folder / vae).unlink()
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("incomplete", result["status"])
+        missing = result["candidates"][SdcppQwenEditNative.profile]
+        self.assertIn("vae", missing)
+        self.assertNotIn("llm_vision", missing)
+
+    def test_transformer_is_always_first_position(self):
+        for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+            with self.subTest(profile=backend.profile):
+                folder = _write_package(self.root, backend)
+                transformer = backend.PACKAGE_FILES[0]
+                (folder / transformer).unlink()
+                result = match_native_layout(_file_set(folder))
+                self.assertEqual("incomplete", result["status"])
+                missing = result["candidates"][backend.profile]
+                self.assertIn("transformer", missing)
+
+    def test_renamed_file_fails_match(self):
+        folder = _write_package(self.root, SdcppQwenEditNative)
+        original = SdcppQwenEditNative.PACKAGE_FILES[0]
+        (folder / original).rename(folder / "renamed-transformer.gguf")
+        result = match_native_layout(_file_set(folder))
+        self.assertNotEqual("exact", result["status"])
+
+    def test_mixed_directory_with_two_complete_packages_is_ambiguous(self):
+        # Two complete packages in one folder must not resolve arbitrarily.
+        folder = self.root / "mixed"
+        folder.mkdir()
+        for backend in (SdcppFlux2Backend, SdcppQwenEditNative):
+            for name in backend.PACKAGE_FILES:
+                (folder / name).write_bytes(b"fixture-" + name.encode())
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("ambiguous", result["status"])
+        self.assertIn(SdcppFlux2Backend.profile, result["candidates"])
+        self.assertIn(SdcppQwenEditNative.profile, result["candidates"])
+
+    def test_empty_folder_matches_nothing(self):
+        result = match_native_layout(set())
+        self.assertEqual("none", result["status"])
+
+    def test_legacy_flux3_ae_distinct_from_managed_ae(self):
+        # The legacy prototype uses flux2_ae.safetensors; the managed FLUX.3
+        # package uses ae.safetensors. They must not cross-match.
+        from sdcpp_backend import SdcppFlux3KleinNative, PACKAGE_FILES
+        self.assertIn("flux2_ae.safetensors", PACKAGE_FILES)
+        managed_files = SdcppFlux3KleinNative.PACKAGE_FILES
+        self.assertIn("ae.safetensors", managed_files)
+        self.assertNotIn("flux2_ae.safetensors", managed_files)
+        # A folder with the managed FLUX.3 package must not match the prototype
+        folder = _write_package(self.root, SdcppFlux3KleinNative)
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("exact", result["status"])
+        self.assertEqual(SdcppFlux3KleinNative.profile, result["profile"])
+        self.assertNotEqual(SdcppBackend.profile, result["profile"])
+
+    def test_llada_tokenizer_and_connectors_roles(self):
+        folder = _write_package(self.root, SdcppLladaEditNative)
+        # Remove the tokenizer (role tokenizer)
+        tokenizer = SdcppLladaEditNative.PACKAGE_FILES[SdcppLladaEditNative.ROLES["tokenizer"]]
+        (folder / tokenizer).unlink()
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("incomplete", result["status"])
+        missing = result["candidates"][SdcppLladaEditNative.profile]
+        self.assertIn("tokenizer", missing)
+
+
+class ManifestVerificationTests(unittest.TestCase):
+    """A1.4: each component is compared to its reviewed byte count and SHA-256
+    before a first verified receipt is issued."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def _write_manifest_fixture(self, backend, package_id):
+        """Inject a tiny test manifest and write matching fixture files."""
+        files = []
+        folder = self.root / package_id
+        folder.mkdir()
+        for index, name in enumerate(backend.PACKAGE_FILES):
+            data = bytes([index + 1]) * (16 + index * 8)
+            (folder / name).write_bytes(data)
+            files.append({"name": name, "url": f"https://huggingface.co/fixture/resolve/rev/{name}",
+                          "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        manifest = {"id": package_id, "display": "Fixture", "profile": backend.profile,
+                    "purpose": "Fixture.", "terms": {"licence": "Apache-2.0", "files": []},
+                    "files": files}
+        return folder, manifest
+
+    def test_matching_manifest_passes(self):
+        package_id = "test-manifest-flux2"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        model_install.PACKAGES[package_id] = manifest
+        try:
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertEqual([], problems)
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+    def test_altered_file_fails_manifest(self):
+        package_id = "test-manifest-altered"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        model_install.PACKAGES[package_id] = manifest
+        try:
+            # Alter one byte in the transformer
+            transformer = folder / SdcppFlux2Backend.PACKAGE_FILES[0]
+            data = bytearray(transformer.read_bytes())
+            data[0] ^= 0xFF
+            transformer.write_bytes(bytes(data))
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertTrue(any("SHA-256" in p for p in problems))
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+    def test_wrong_size_fails_manifest(self):
+        package_id = "test-manifest-size"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        model_install.PACKAGES[package_id] = manifest
+        try:
+            transformer = folder / SdcppFlux2Backend.PACKAGE_FILES[0]
+            transformer.write_bytes(b"x" * 999999)
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertTrue(any("bytes" in p for p in problems))
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+    def test_missing_file_fails_manifest(self):
+        package_id = "test-manifest-missing"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        model_install.PACKAGES[package_id] = manifest
+        try:
+            (folder / SdcppFlux2Backend.PACKAGE_FILES[1]).unlink()
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertTrue(any("missing" in p for p in problems))
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+    def test_legacy_prototype_skips_manifest_check(self):
+        # The legacy SdcppBackend has no PACKAGE_ID and no installer manifest.
+        folder = _write_package(self.root, SdcppBackend)
+        problems = verify_package_manifest(folder, SdcppBackend)
+        self.assertEqual([], problems)
+
+    def test_gated_file_without_shipped_digest_checks_size_only(self):
+        package_id = "test-manifest-gated"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        # Mark one file as authenticated (gated): no sha256 ships (ADR 0032)
+        manifest["files"][0].pop("sha256")
+        manifest["files"][0]["authenticated"] = True
+        model_install.PACKAGES[package_id] = manifest
+        try:
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertEqual([], problems)
+            # But a size change still fails
+            transformer = folder / SdcppFlux2Backend.PACKAGE_FILES[0]
+            transformer.write_bytes(b"x" * 999999)
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertTrue(any("bytes" in p for p in problems))
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+
+class LibraryMatcherIntegrationTests(unittest.TestCase):
+    """The library inspection, plan and routing all use the same matcher."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        self.library = model_library.Library(self.root / "private/models.json")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_inspection_reports_stable_profile_id(self):
+        folder = _write_package(self.root, SdcppFlux2Backend)
+        report = model_library.inspect(folder)
+        self.assertTrue(report["candidate"])
+        self.assertEqual(SdcppFlux2Backend.profile, report.get("profileId"))
+
+    def test_backend_for_uses_profile_id_not_display_text(self):
+        folder = _write_package(self.root, SdcppQwenEditNative)
+        report = model_library.inspect(folder)
+        backend = model_library.backend_for(report)
+        self.assertIs(backend, SdcppQwenEditNative)
+
+    def test_ambiguous_folder_is_rejected_by_inspection(self):
+        folder = self.root / "mixed"
+        folder.mkdir()
+        for backend in (SdcppFlux2Backend, SdcppQwenEditNative):
+            for name in backend.PACKAGE_FILES:
+                (folder / name).write_bytes(b"fixture")
+        report = model_library.inspect(folder)
+        self.assertEqual("ambiguous", report["status"])
+        self.assertFalse(report["candidate"])
+        with self.assertRaises(EngineError):
+            self.library.add(folder)
+
+    def test_incomplete_folder_shows_missing_roles(self):
+        folder = _write_package(self.root, SdcppQwenEditNative)
+        projector = SdcppQwenEditNative.PACKAGE_FILES[SdcppQwenEditNative.ROLES["llm_vision"]]
+        (folder / projector).unlink()
+        report = model_library.inspect(folder)
+        self.assertFalse(report["candidate"])
+        self.assertIn("llm_vision", report["message"])
+
+    def test_every_package_adds_and_lists_with_profile_id(self):
+        for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+            with self.subTest(profile=backend.profile):
+                folder = _write_package(self.root, backend)
+                report = model_library.inspect(folder)
+                self.assertTrue(report["candidate"], backend.profile)
+                self.assertEqual(backend.profile, report.get("profileId"))
+                entry = self.library.add(folder)
+                self.assertTrue(entry["candidate"])
+                # Cleanup for next iteration
+                self.library.remove(entry["id"])
+
+    def test_failed_addition_leaves_existing_entries_usable(self):
+        good = _write_package(self.root, SdcppFlux2Backend)
+        entry = self.library.add(good)
+        # Try to add an ambiguous folder
+        mixed = self.root / "mixed"
+        mixed.mkdir()
+        for backend in (SdcppFlux2Backend, SdcppQwenEditNative):
+            for name in backend.PACKAGE_FILES:
+                (mixed / name).write_bytes(b"fixture")
+        with self.assertRaises(EngineError):
+            self.library.add(mixed)
+        # The original entry is still there and usable
+        reports = self.library.list()["models"]
+        self.assertEqual(1, len(reports))
+        self.assertEqual(entry["id"], reports[0]["id"])
+
+
+class EngineMatcherIntegrationTests(unittest.TestCase):
+    """engine.backend_for_directory uses the same matcher as inspection."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_backend_for_directory_resolves_each_package(self):
+        from engine import backend_for_directory
+        for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+            with self.subTest(profile=backend.profile):
+                folder = _write_package(self.root, backend)
+                selected = backend_for_directory(folder)
+                self.assertIsInstance(selected, backend)
+
+    def test_backend_for_directory_rejects_ambiguous(self):
+        from engine import backend_for_directory
+        folder = self.root / "mixed"
+        folder.mkdir()
+        for backend in (SdcppFlux2Backend, SdcppQwenEditNative):
+            for name in backend.PACKAGE_FILES:
+                (folder / name).write_bytes(b"fixture")
+        with self.assertRaises(EngineError) as thrown:
+            backend_for_directory(folder)
+        self.assertEqual("ambiguousModel", thrown.exception.code)
+
+    def test_backend_for_directory_rejects_unknown(self):
+        from engine import backend_for_directory
+        folder = self.root / "unknown"
+        folder.mkdir()
+        (folder / "random.gguf").write_bytes(b"fixture")
+        with self.assertRaises(EngineError) as thrown:
+            backend_for_directory(folder)
+        self.assertEqual("unknownModel", thrown.exception.code)
+
+
+if __name__ == "__main__":
+    unittest.main()

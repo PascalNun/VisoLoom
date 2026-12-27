@@ -40,10 +40,10 @@ public sealed class ManagedEngine : ILocalEngine
         if (path is null) return null;
         try
         {
-            if (!PrivateStorage.IsRegularFile(path) || new FileInfo(path).Length > 16384) return null;
+            if (!PrivateStorage.IsRegularFile(path) || new FileInfo(path).Length > 65536) return null;
             var config = SubmissionValidator.Deserialize<ManagedEngineConfiguration>(File.ReadAllBytes(path));
             if (!IsLocalPath(config.Python) || !IsLocalPath(config.Script) ||
-                config.Installations is not { Count: > 0 and <= 8 }) return null;
+                config.Installations is not { Count: > 0 and <= 32 }) return null;
             List<Entry> entries = [];
             foreach (var installation in config.Installations)
             {

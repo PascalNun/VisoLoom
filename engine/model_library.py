@@ -82,25 +82,27 @@ def inspect(value):
         return dict(report, status="appCheckpoint", message="This folder contains app checkpoints (.ckpt), such as Draw Things models. VisoLoom cannot load them directly. An app connection or a compatible model copy is needed; no conversion was started.")
     if unsupported:
         return dict(report, status="unsupportedFiles", message="This folder contains files outside the supported model layout. Choose the model's own folder. No file was loaded or changed.")
-    from sdcpp_backend import PACKAGE_FILES
-    if all(name in files for name in PACKAGE_FILES):
-        # The FLUX.3 klein ggml editing package: transformer, text encoder and
-        # autoencoder as single files. It runs from this folder as downloaded;
-        # there is no preparation step.
-        layout = "stable-diffusion.cpp FLUX.3 klein Q4_K package"
-        message = layout + " found. It needs the staged runner, verification and a real edit test before rendering. Saving it does not switch the rendering model."
-        return dict(report, status="candidate", candidate=True, layout=layout, message=message)
-    from model_install import PACKAGES as REVIEWED_PACKAGES
-    reviewed = REVIEWED_PACKAGES.get("flux2-klein-4b-gguf")
-    if reviewed is not None and all(file["name"] in files for file in reviewed["files"]):
-        # The first one-click download package. Recognition comes from the
-        # installer's own pins; the truth about running it follows the runner.
-        from sdcpp_backend import SdcppFlux2Backend
-        layout = "stable-diffusion.cpp FLUX.2 klein 4B package"
-        runnable = "It needs verification and a real edit test before rendering." if SdcppFlux2Backend.platform_ready() \
+    # Native ggml packages resolve through the one bounded matcher shared with
+    # engine verification. The stable profile ID routes; layout text displays.
+    from sdcpp_backend import match_native_layout
+    match = match_native_layout(files)
+    if match["status"] == "ambiguous":
+        return dict(report, status="ambiguous", candidate=False,
+                    message="This folder contains more than one complete model package. Choose the folder for one specific model. Nothing was loaded or changed.")
+    if match["status"] == "exact":
+        backend = match["backend"]
+        layout = _layout_display(backend)
+        runnable = "It needs verification and a real edit test before rendering." if backend.platform_ready() \
             else "A runner for this computer does not exist yet; no image can be generated from this copy."
         return dict(report, status="candidate", candidate=True, layout=layout,
+                    profileId=match["profile"],
                     message=layout + " found, as downloaded. " + runnable + " Saving it does not switch the rendering model.")
+    if match["status"] == "incomplete":
+        # Show missing components by role for the closest candidate.
+        nearest = min(match["candidates"].items(), key=lambda item: len(item[1]))
+        missing_roles = ", ".join(nearest[1])
+        return dict(report, status="incomplete", candidate=False,
+                    message=f"Missing local components: {missing_roles}. Nothing was downloaded.")
     missing = [part for part in ["transformer", "text_encoder", "vae"]
                if not any(f.startswith(part + "/") and f.count("/") == 1 and f.endswith(".safetensors") for f in files)]
     if "tokenizer/tokenizer_config.json" not in files:
@@ -126,18 +128,39 @@ def inspect(value):
                 message=layout + " found. This folder still needs verification, any required preparation and a real edit test. Saving it does not switch the rendering model.")
 
 
+def _layout_display(backend):
+    """Display text for a matched native backend. Layout text is for display
+    only; routing uses the stable profile ID."""
+    from sdcpp_backend import (SdcppBackend, SdcppFlux2Backend, SdcppFlux3KleinNative,
+                               SdcppFlux3KleinBaseNative, SdcppFlux2Klein9bNative,
+                               SdcppQwenEditNative, SdcppLongcatEditNative,
+                               SdcppFlux2DevNative, SdcppLladaEditNative)
+    names = {
+        SdcppBackend: "stable-diffusion.cpp FLUX.3 klein Q4_K package",
+        SdcppFlux2Backend: "stable-diffusion.cpp FLUX.2 klein 4B package",
+        SdcppFlux3KleinNative: "stable-diffusion.cpp FLUX.3 Image Klein package",
+        SdcppFlux3KleinBaseNative: "stable-diffusion.cpp FLUX.3 Image Klein Base package",
+        SdcppFlux2Klein9bNative: "stable-diffusion.cpp FLUX.2 klein 9B package",
+        SdcppQwenEditNative: "stable-diffusion.cpp Qwen-Image-Edit-2511 package",
+        SdcppLongcatEditNative: "stable-diffusion.cpp LongCat-Image-Edit package",
+        SdcppFlux2DevNative: "stable-diffusion.cpp FLUX.2 dev package",
+        SdcppLladaEditNative: "stable-diffusion.cpp LLaDA-Image-Turbo package",
+    }
+    return names.get(backend, "stable-diffusion.cpp package")
+
+
 def backend_for(report):
     """The adapter whose engine profile matches this folder's recognised layout.
-    Diffusers/MFLUX folders belong to the MFLUX adapter; each flat ggml package
-    to its own reviewed sdcpp profile. Inspection shapes the choice; readiness
-    is decided by that adapter's own check."""
+    Routing uses the stable profile ID from the unified matcher, never display
+    text. Diffusers/MFLUX folders belong to the MFLUX adapter; each flat ggml
+    package to its own reviewed sdcpp profile."""
     from mflux_backend import MfluxBackend
-    from sdcpp_backend import SdcppBackend, SdcppFlux2Backend
-    layout = report.get("layout", "")
-    if layout == "stable-diffusion.cpp FLUX.2 klein 4B package":
-        return SdcppFlux2Backend
-    if layout.startswith("stable-diffusion.cpp"):
-        return SdcppBackend
+    from sdcpp_backend import backend_for_profile
+    profile_id = report.get("profileId")
+    if profile_id:
+        backend = backend_for_profile(profile_id)
+        if backend is not None:
+            return backend
     return MfluxBackend
 
 
@@ -228,12 +251,17 @@ class Library:
             step("Model folder", "needsAttention", report["message"])
             return finish("folderNeeded", "Choose a compatible complete folder; no files have been loaded or changed.")
         step("Model folder", "found", "Expected components found. Source identity and actual model loading are checked separately.")
-        if report.get("layout") == "stable-diffusion.cpp FLUX.2 klein 4B package":
-            # The reviewed one-click download. Where this computer has no
-            # reviewed runner yet, that absence is the whole truth; where the
-            # runner is staged, the ordinary verification flow takes over.
-            from sdcpp_backend import SdcppFlux2Backend
-            if not SdcppFlux2Backend.platform_ready():
+        # The reviewed one-click download. Where this computer has no reviewed
+        # runner yet, that absence is the whole truth; where the runner is
+        # staged, the ordinary verification flow takes over. Routing uses the
+        # stable profile ID, not display text. The legacy prototype triplet has
+        # no installer manifest and keeps its original flow.
+        from sdcpp_backend import backend_for_profile
+        profile_id = report.get("profileId")
+        if profile_id:
+            backend_class = backend_for_profile(profile_id)
+            if (backend_class is not None and getattr(backend_class, "PACKAGE_ID", "")
+                    and not backend_class.platform_ready()):
                 step("Verified copy", "checkRequired",
                      "The installer's receipt verified its own download. A folder added by hand cannot inherit that verification.")
                 step("Local runner", "needsAttention",

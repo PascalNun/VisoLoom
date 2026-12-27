@@ -38,7 +38,7 @@ internal sealed record EngineRuntime(string Python, string Helper, string StateD
     public static async Task<EngineRuntime> ResolveAsync(string connection, string helperName, CancellationToken ct)
     {
         var path = LocalPath(connection);
-        if (!File.Exists(path) || new FileInfo(path).Length > 16384)
+        if (!File.Exists(path) || new FileInfo(path).Length > 65536)
             throw new ProviderException("runtimeMissing", "Install the local engine to check model files. See Local models in Settings.");
         var config = JsonSerializer.Deserialize<Configuration>(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), WireJson.Options)
             ?? throw new IOException("Invalid local runtime configuration.");

@@ -572,6 +572,99 @@ PACKAGE_BACKENDS = (SdcppFlux2Backend, SdcppFlux3KleinNative, SdcppFlux3KleinBas
                     SdcppFlux2DevNative, SdcppLladaEditNative)
 
 
+def _role_names(backend):
+    """Map each package file index to its runner role name for display.
+    The transformer always sits at index 0; the remaining roles come from the
+    backend's own role map."""
+    roles = {0: "transformer"}
+    for role, index in getattr(backend, "ROLES", {"llm": 1, "vae": 2}).items():
+        roles[index] = role
+    return roles
+
+
+def match_native_layout(files):
+    """The one bounded matcher for native package layouts, shared by folder
+    inspection, library routing and engine verification. `files` is a set of
+    relative POSIX paths from a bounded directory scan; required names derive
+    from each backend's package and role definitions, never from display text.
+
+    Returns a dict with:
+    - status: "exact" (exactly one complete match), "ambiguous" (more than one
+      complete match in one folder), "incomplete" (partial matches only),
+      "none" (no reviewed layout matches)
+    - profile: the stable profile ID of the exact match, else None
+    - backend: the backend class of the exact match, else None
+    - candidates: for incomplete/ambiguous, {profile_id: [missing role names]}
+    """
+    exact = []
+    partial = {}
+    for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+        required = set(backend.PACKAGE_FILES)
+        missing = required - files
+        if not missing:
+            exact.append(backend)
+        elif required & files:
+            roles = _role_names(backend)
+            partial[backend.profile] = [roles[index] for index, name in enumerate(backend.PACKAGE_FILES)
+                                        if name in missing]
+    if len(exact) == 1:
+        return {"status": "exact", "profile": exact[0].profile, "backend": exact[0], "candidates": {}}
+    if exact:
+        return {"status": "ambiguous", "profile": None, "backend": None,
+                "candidates": {backend.profile: [] for backend in exact}}
+    if partial:
+        return {"status": "incomplete", "profile": None, "backend": None, "candidates": partial}
+    return {"status": "none", "profile": None, "backend": None, "candidates": {}}
+
+
+def backend_for_profile(profile_id):
+    """The reviewed backend class for a stable profile ID, or None. This is
+    the identity-based counterpart to match_native_layout: routing decisions
+    use profile IDs, never display text."""
+    for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+        if backend.profile == profile_id:
+            return backend
+    return None
+
+
+def verify_package_manifest(root, backend):
+    """Compare each component of a matched native package against its reviewed
+    byte count and SHA-256 from the installer's pins. A digest calculated from
+    whatever a folder contains cannot establish the expected variant; this
+    check ties the folder to the reviewed manifest before a first verified
+    receipt is issued. Returns a list of problem descriptions; empty means
+    every component matches its pin. The legacy prototype triplet has no
+    installer manifest and is skipped."""
+    package_id = getattr(backend, "PACKAGE_ID", "")
+    record = model_install.PACKAGES.get(package_id)
+    if record is None:
+        return []
+    root = Path(root)
+    problems = []
+    for file in record["files"]:
+        path = root / file["name"]
+        if not path.is_file():
+            problems.append(f"{file['name']}: missing")
+            continue
+        size = path.stat().st_size
+        if size != file["bytes"]:
+            problems.append(f"{file['name']}: expected {file['bytes']} bytes, found {size}")
+            continue
+        expected = file.get("sha256")
+        if expected is None:
+            # A gated pin ships no digest (ADR 0032); the download path read it
+            # live with the user's token. A linked folder cannot re-derive that
+            # digest without the token, so size alone stands for this component.
+            continue
+        value = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                value.update(chunk)
+        if value.hexdigest() != expected:
+            problems.append(f"{file['name']}: SHA-256 does not match the reviewed pin")
+    return problems
+
+
 def progress(job, phase, **details):
     record = {"phase": phase, "startedAt": time.time()}
     record.update(details)

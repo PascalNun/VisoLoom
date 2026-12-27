@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -24,10 +25,33 @@ BACKENDS = (MfluxBackend, SdcppBackend, *PACKAGE_BACKENDS)
 
 def backend_for_directory(path):
     """Pick the adapter for an explicit model-folder action by the folder's
-    recognised layout. The two adapters claim disjoint layouts; anything else
-    fails closed rather than being verified under the wrong engine profile."""
+    recognised layout. Native packages resolve through the same bounded matcher
+    as folder inspection; a folder holding two complete packages is ambiguous
+    and fails closed rather than being verified under an arbitrary profile."""
+    from sdcpp_backend import match_native_layout
+    root = Path(path)
+    if root.is_dir():
+        files = set()
+        pending = [root]
+        nodes = 0
+        while pending and nodes <= 4096:
+            with os.scandir(pending.pop()) as entries:
+                for item in entries:
+                    nodes += 1
+                    if nodes > 4096:
+                        break
+                    info = item.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(Path(item.path))
+                    elif stat.S_ISREG(info.st_mode):
+                        files.add(Path(item.path).relative_to(root).as_posix())
+        match = match_native_layout(files)
+        if match["status"] == "exact":
+            return match["backend"]()
+        if match["status"] == "ambiguous":
+            raise EngineError("ambiguousModel", "This folder contains more than one complete model package. Choose a more specific folder.")
     for candidate in BACKENDS:
-        if candidate.compatible_folder(Path(path)):
+        if candidate.compatible_folder(root):
             return candidate()
     raise EngineError("unknownModel", "No reviewed adapter recognises this model folder.")
 
@@ -359,11 +383,18 @@ class Engine:
             return record
 
 
+MAX_INSTALLATIONS = 32
+MAX_CONFIG_BYTES = 65536
+
+
 def installed_models(configuration):
     """List verified model files without probing the runner or importing ML libraries."""
-    config = json.loads(read_bytes(configuration, 16384))
+    try:
+        config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
+    except (EngineError, OSError, ValueError):
+        return []
     installations = config.get("installations", []) if isinstance(config, dict) else []
-    if not isinstance(installations, list) or len(installations) > 8:
+    if not isinstance(installations, list) or len(installations) > MAX_INSTALLATIONS:
         return []
     models = []
     for entry in installations:
@@ -381,9 +412,93 @@ def installed_models(configuration):
     return list(dict.fromkeys(models))
 
 
+def register_installation(configuration, receipt, model_directory):
+    """Add or update one installation entry in the desktop-owned configuration.
+    The single host-side registration operation for both download and manual
+    link paths (expansion plan A2). Reads the latest state, preserves unrelated
+    entries and trusted Python/script paths, validates the prospective record,
+    and replaces the file atomically with private permissions. A repeated
+    registration of the same copy is success; a second copy of the same profile
+    keeps the current active entry until the user chooses to replace it."""
+    configuration = Path(configuration).absolute()
+    receipt = Path(receipt).absolute()
+    model_directory = Path(model_directory).absolute()
+    if any(p.is_symlink() for p in [configuration, *configuration.parents]):
+        raise EngineError("invalidStorage", "The engine configuration must not use symbolic links.")
+    if not receipt.is_absolute() or not model_directory.is_absolute():
+        raise EngineError("invalidStorage", "Installation paths must be absolute.")
+    if os.name == "nt" and (str(receipt).startswith("\\\\") or str(model_directory).startswith("\\\\")):
+        raise EngineError("invalidStorage", "Installation paths must be on a local disk.")
+    # Validate the prospective record before touching the configuration.
+    profile = model_store.profile_of(receipt)
+    backend = next((b for b in BACKENDS if b.profile == profile), None)
+    if backend is None:
+        raise EngineError("unsupportedRuntime", "The verification record names an engine profile without a reviewed adapter.")
+    model_store.checked(receipt, model_directory, profile=profile)
+    # Read the latest state.
+    if configuration.is_file():
+        config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
+        if not isinstance(config, dict):
+            raise EngineError("invalidStorage", "The engine configuration is unreadable.")
+    else:
+        config = {}
+    installations = config.get("installations", [])
+    if not isinstance(installations, list):
+        raise EngineError("invalidStorage", "The engine configuration has an invalid installation list.")
+    entry = {"installation": str(receipt), "modelDirectory": str(model_directory)}
+    # Repeated registration of the same copy is success.
+    for existing in installations:
+        if (existing.get("installation") == str(receipt)
+                and existing.get("modelDirectory") == str(model_directory)):
+            return {"registered": True, "profile": profile, "modelId": backend.model_id, "unchanged": True}
+    # A second copy of the same profile keeps the current active entry.
+    for existing in installations:
+        try:
+            existing_profile = model_store.profile_of(Path(existing["installation"]))
+        except (EngineError, KeyError, OSError, TypeError, ValueError):
+            continue
+        if existing_profile == profile:
+            raise EngineError("profileAlreadyRegistered",
+                              "Another copy of this model profile is already registered. Remove it first or choose to replace it.")
+    if len(installations) >= MAX_INSTALLATIONS:
+        raise EngineError("installationLimit",
+                          f"The engine configuration holds up to {MAX_INSTALLATIONS} installations. Remove an unused entry first.")
+    installations.append(entry)
+    config["installations"] = installations
+    serialized = json.dumps(config, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(serialized) > MAX_CONFIG_BYTES:
+        raise EngineError("configurationTooLarge",
+                          "The engine configuration exceeds its size limit. Remove an unused entry first.")
+    private_directory(configuration.parent)
+    write_json(configuration, config)
+    return {"registered": True, "profile": profile, "modelId": backend.model_id, "unchanged": False}
+
+
+def unregister_installation(configuration, receipt):
+    """Remove one installation entry from the desktop-owned configuration.
+    Deregisters without deleting any files; unrelated entries are preserved."""
+    configuration = Path(configuration).absolute()
+    receipt = Path(receipt).absolute()
+    if not configuration.is_file():
+        return {"unregistered": True, "unchanged": True}
+    config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
+    if not isinstance(config, dict):
+        raise EngineError("invalidStorage", "The engine configuration is unreadable.")
+    installations = config.get("installations", [])
+    if not isinstance(installations, list):
+        raise EngineError("invalidStorage", "The engine configuration has an invalid installation list.")
+    remaining = [entry for entry in installations
+                 if entry.get("installation") != str(receipt)]
+    if len(remaining) == len(installations):
+        return {"unregistered": True, "unchanged": True}
+    config["installations"] = remaining
+    write_json(configuration, config)
+    return {"unregistered": True, "unchanged": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description="VisoLoom managed-engine prototype (developer tool)")
-    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models"])
+    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models", "register", "unregister"])
     parser.add_argument("--model-directory", type=Path)
     parser.add_argument("--installation", type=Path)
     parser.add_argument("--state-directory", type=Path, default=default_state_directory())
@@ -399,6 +514,16 @@ def main():
                 parser.error("installed-models requires --configuration")
             print(json.dumps(installed_models(args.configuration)))
             return 0
+        if args.action == "register":
+            if args.configuration is None or args.installation is None or args.model_directory is None:
+                parser.error("register requires --configuration, --installation and --model-directory")
+            print(json.dumps(register_installation(args.configuration, args.installation, args.model_directory)))
+            return 0
+        if args.action == "unregister":
+            if args.configuration is None or args.installation is None:
+                parser.error("unregister requires --configuration and --installation")
+            print(json.dumps(unregister_installation(args.configuration, args.installation)))
+            return 0
         # Job control must work even if a model record has disappeared since launch.
         if args.action in {"status", "cancel", "recover"}:
             engine = Engine(args.state_directory)
@@ -412,6 +537,15 @@ def main():
             if not args.installation or not args.model_directory:
                 parser.error("verify-model requires --installation and --model-directory")
             backend = backend_for_directory(args.model_directory)
+            # For a registered native package, compare each component to its
+            # reviewed byte count and SHA-256 before issuing the first verified
+            # receipt. A digest of whatever the folder contains cannot establish
+            # the expected variant (expansion plan A1.4).
+            from sdcpp_backend import verify_package_manifest
+            problems = verify_package_manifest(args.model_directory, backend)
+            if problems:
+                raise EngineError("packageMismatch",
+                                  "This folder does not match the reviewed package: " + "; ".join(problems))
             record = model_store.verify(args.model_directory, args.installation, profile=backend.profile)
             result = {"verified": True, "modelDigest": record["digest"], "acceptance": "unvalidated"}
         elif args.action == "check":
