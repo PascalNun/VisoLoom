@@ -44,15 +44,15 @@ If a drawing contains sensitive labels, hide them in Rhino and update the previe
 
 ### Export a render and its Rhino maps
 
-Select a finished image and click **Export…** beside its caption. Choose a format, then a destination.
+Select a finished image and click **Export…** beside its caption. Choose PNG, Photoshop or OpenRaster in the system Save dialog. PNG is selected by default. For a folder of separate files, choose **More… → Export PNG folder…**.
 
 | Format | Output |
 | --- | --- |
 | PNG image | The finished render as a single PNG. This is the default. |
-| Photoshop (.psd) or OpenRaster (.ora) | One editable file with the render visible above the original Rhino view fitted to the same frame. Turn on **Include Rhino maps** to add depth, material IDs and a mask for each visible material assignment. The map layers start hidden. |
+| Photoshop (.psd) or OpenRaster (.ora) | One editable file with the render visible above the original Rhino view fitted to the same frame. After choosing a filename, use **Include Rhino maps** in Export options to add depth, material IDs and a mask for each visible material assignment. The map layers start hidden. |
 | PNG folder | A new folder with **Render.png** and **Source.png**. With **Include Rhino maps**, it also contains **Depth.png**, **Material IDs.png** and a **Masks** folder of numbered black-and-white PNGs. |
 
-Layered files use 8 bits per channel. Select **Save 16-bit depth PNG alongside** to keep a separate grayscale depth file at the render size, even if you leave the maps out of the layered file. Depth uses the automatic range. If a render exceeds the layered format limits, try leaving maps out or choose **PNG folder**.
+Layered files use 8 bits per channel. Select **Save 16-bit depth PNG alongside** to keep a separate grayscale depth file at the render size, even if you leave the maps out of the layered file. Depth uses the automatic range. If a render exceeds the layered format limits, try leaving maps out or use **More… → Export PNG folder…**.
 
 VisoLoom stores captured depth, material IDs and material names alongside the original source and result. Keep the render folder together to export those maps after moving the camera or changing the model. For older renders or failed map captures, turn on map export with the original Rendered view, size and source restored. If the original source is missing, the result can still be exported as a PNG.
 

@@ -7,55 +7,50 @@ namespace VisoLoom.Plugin;
 
 internal sealed class RenderExportDialog : Dialog
 {
-    private enum Format { Png, Psd, OpenRaster, PngFolder }
-
     private readonly CancellationTokenSource cancellation = new();
-    private readonly DropDown format = new();
     private readonly CheckBox includeMaps = new() { Text = "Include Rhino maps" };
     private readonly CheckBox depthPng = new() { Text = "Save 16-bit depth PNG alongside" };
-    private readonly WrappingLabel description = SettingsLayout.Secondary("");
     private readonly WrappingLabel status = SettingsLayout.Secondary("");
-    private readonly Button export = new() { Text = "Export…" };
+    private readonly Button export = new() { Text = "Export" };
     private readonly Button cancel = new() { Text = "Cancel" };
-    private readonly byte[] result;
-    private readonly string filename;
-    private readonly Func<ComparisonSnapshot>? readPair;
+    private readonly string path;
+    private readonly bool folder;
+    private readonly Func<ComparisonSnapshot> readPair;
     private readonly Func<ComparisonSnapshot, SurfaceSnapshot>? readMaps;
     private readonly Func<ComparisonSnapshot, SurfaceCapture>? recapture;
     private bool busy;
     public string? ExportedPath { get; private set; }
 
-    public RenderExportDialog(byte[] result, string filename, Func<ComparisonSnapshot>? readPair,
+    public RenderExportDialog(string path, bool folder, Func<ComparisonSnapshot> readPair,
         Func<ComparisonSnapshot, SurfaceSnapshot>? readMaps, Func<ComparisonSnapshot, SurfaceCapture>? recapture)
     {
-        this.result = result;
-        this.filename = filename;
+        this.path = path;
+        this.folder = folder;
         this.readPair = readPair;
         this.readMaps = readMaps;
         this.recapture = recapture;
-        Title = "VisoLoom · Export render";
-        ClientSize = new Size(460, 246);
-        format.Items.Add("PNG image (.png)");
-        if (readPair is not null)
-        {
-            format.Items.Add("Photoshop (.psd)");
-            format.Items.Add("OpenRaster (.ora)");
-            format.Items.Add("PNG folder");
-        }
-        format.SelectedIndex = 0;
+        Title = folder ? "VisoLoom · Export PNG folder" : "VisoLoom · Export options";
+        bool canGetMaps = readMaps is not null || recapture is not null;
+        includeMaps.Visible = canGetMaps;
         includeMaps.Checked = readMaps is not null;
+        depthPng.Visible = canGetMaps && !folder;
+        string description = folder
+            ? "Rhino maps add depth, material IDs and masks to the PNG folder."
+            : "Included maps start hidden. The separate depth PNG preserves 16-bit depth.";
+        if (canGetMaps && readMaps is null)
+            description += " Exporting maps requires a matching Rhino view.";
+        ClientSize = new Size(460, canGetMaps ? 210 : 120);
         Content = new Panel
         {
             Padding = 14,
             Content = SettingsLayout.Stack(
-                SettingsLayout.Row(new Label { Text = "Format" }, format),
-                description, includeMaps, depthPng, status,
-                SettingsLayout.Rule(), SettingsLayout.Row(new Panel(),
+                VisoLoomPanel.CreateLabel(folder ? "Render and source images" : Path.GetFileName(path), bold: true),
+                new WrappingLabel { Text = description, Visible = canGetMaps },
+                includeMaps, depthPng, status, SettingsLayout.Rule(), SettingsLayout.Row(new Panel(),
                     SettingsLayout.Actions(new RenderButtonSurface(cancel), new RenderButtonSurface(export, primary: true))))
         };
         DefaultButton = export;
         AbortButton = cancel;
-        format.SelectedIndexChanged += (_, _) => { status.Text = ""; UpdateOptions(); };
         export.Click += (_, _) => { if (!busy) StartExport(); };
         cancel.Click += (_, _) => Close();
         Closing += (_, e) =>
@@ -66,66 +61,29 @@ internal sealed class RenderExportDialog : Dialog
             cancel.Enabled = false;
             status.Text = "Cancelling export…";
         };
-        UpdateOptions();
-    }
-
-    private void UpdateOptions()
-    {
-        var selected = (Format)format.SelectedIndex;
-        bool canGetMaps = readMaps is not null || recapture is not null;
-        includeMaps.Visible = selected != Format.Png && canGetMaps;
-        depthPng.Visible = selected is Format.Psd or Format.OpenRaster && canGetMaps;
-        description.Text = selected switch
-        {
-            Format.Png when readPair is null => "Saves the finished image. The original Rhino view is unavailable for this render.",
-            Format.Png => "Saves the finished image.",
-            Format.PngFolder => "Saves the render and original view as separate files. Rhino maps include a 16-bit depth PNG.",
-            _ => "Saves one editable file with the render above the original Rhino view. Included maps start hidden."
-        };
-        if (includeMaps.Visible && readMaps is null)
-            description.Text += " Exporting maps requires a matching Rhino view.";
+        if (!canGetMaps)
+            Shown += (_, _) => StartExport();
     }
 
     private void StartExport()
     {
-        var selected = (Format)format.SelectedIndex;
         try
         {
-            string? path = ChooseDestination(selected);
-            if (path is null) return;
             bool maps = includeMaps.Visible && includeMaps.Checked == true;
             bool depth = depthPng.Visible && depthPng.Checked == true;
             busy = true;
-            format.Enabled = export.Enabled = includeMaps.Enabled = depthPng.Enabled = false;
+            export.Enabled = includeMaps.Enabled = depthPng.Enabled = false;
             status.Text = "Exporting…";
             if ((maps || depth) && readMaps is null)
             {
-                var pair = readPair!();
+                var pair = readPair();
                 var capture = recapture!(pair);
-                ScanMaps(capture, surfaces => _ = WriteAsync(path, selected, maps, depth, pair, surfaces));
+                ScanMaps(capture, surfaces => _ = WriteAsync(maps, depth, pair, surfaces));
             }
             else
-                _ = WriteAsync(path, selected, maps, depth);
+                _ = WriteAsync(maps, depth);
         }
         catch (Exception ex) { Finish(null, ex); }
-    }
-
-    private string? ChooseDestination(Format selected)
-    {
-        if (selected == Format.PngFolder)
-        {
-            using var folder = new SelectFolderDialog { Title = "Choose where to create the PNG folder" };
-            return folder.ShowDialog(this) == DialogResult.Ok ? folder.Directory : null;
-        }
-
-        string extension = selected switch { Format.Psd => ".psd", Format.OpenRaster => ".ora", _ => ".png" };
-        using var picker = new SaveFileDialog { Title = "Export VisoLoom render", FileName = Path.ChangeExtension(filename, extension) };
-        picker.Filters.Add(new FileFilter(format.Items[(int)selected].Text, extension));
-        if (picker.ShowDialog(this) != DialogResult.Ok) return null;
-        string path = Path.GetFullPath(picker.FileName);
-        if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException($"Use a filename ending in {extension}.");
-        return path;
     }
 
     private void ScanMaps(SurfaceCapture capture, Action<SurfaceSnapshot> complete)
@@ -155,7 +113,7 @@ internal sealed class RenderExportDialog : Dialog
         }
     }
 
-    private async Task WriteAsync(string path, Format selected, bool maps, bool depth,
+    private async Task WriteAsync(bool maps, bool depth,
         ComparisonSnapshot? preparedPair = null, SurfaceSnapshot? captured = null)
     {
         string? published = null;
@@ -165,14 +123,9 @@ internal sealed class RenderExportDialog : Dialog
         {
             published = await Task.Run(() =>
             {
-                if (selected == Format.Png)
-                {
-                    PanelImages.WritePng(path, result, token);
-                    return path;
-                }
-                var pair = preparedPair ?? readPair!();
+                var pair = preparedPair ?? readPair();
                 var surfaces = (maps || depth) ? captured ?? readMaps!(pair) : null;
-                if (selected == Format.PngFolder)
+                if (folder)
                 {
                     using var render = pair.OpenResult();
                     using var source = pair.OpenSource();
@@ -202,7 +155,7 @@ internal sealed class RenderExportDialog : Dialog
             return;
         }
         status.Text = error?.Message ?? "The render could not be exported.";
-        format.Enabled = export.Enabled = includeMaps.Enabled = depthPng.Enabled = true;
+        export.Enabled = includeMaps.Enabled = depthPng.Enabled = true;
     }
 
     protected override void Dispose(bool disposing)

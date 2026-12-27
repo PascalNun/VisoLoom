@@ -465,7 +465,11 @@ internal sealed class PanelImages : Panel
         if (document?.Invoke() is RhinoDoc doc)
         {
             if (SelectedRender is not null || SelectedFileRow is not null)
+            {
+                if (SelectedRender is not null || savedComparison is not null)
+                    imageMenu.Items.Add(new ButtonMenuItem((_, _) => Export(folder: true)) { Text = "Export PNG folder…" });
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => SeparateLayers()) { Text = "Separate image into layers…" });
+            }
             if (galleryEntries.Length > 0)
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => OpenRenderFolder(doc)) { Text = "Open render folder" });
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => ProjectRenderManagement.Show(this, doc)) { Text = "Manage renders…" });
@@ -773,7 +777,7 @@ internal sealed class PanelImages : Panel
         }
     }
 
-    private void Export()
+    private void Export(bool folder = false)
     {
         var item = SelectedRender;
         var row = SelectedFileRow;
@@ -789,6 +793,31 @@ internal sealed class PanelImages : Panel
             : Path.GetFileName(row!.ImagePath);
         var record = savedComparison;
         var store = selectedComparisonStore;
+        bool canExportLayers = item is not null || record is not null && store is not null;
+        string? path;
+        try
+        {
+            if (folder)
+            {
+                using var picker = new SelectFolderDialog { Title = "Choose where to create the PNG folder" };
+                path = picker.ShowDialog(this) == DialogResult.Ok ? picker.Directory : null;
+            }
+            else
+                path = ChooseExportFile(fileName, canExportLayers);
+            if (path is null) return;
+            if (!folder && Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase))
+            {
+                WritePng(path, rendered);
+                SetNote("PNG exported.", path);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            SetNote(ex.Message);
+            return;
+        }
+
         byte[]? original = item?.Capture.Png;
         Func<ComparisonSnapshot>? pair = null;
         if (item is not null)
@@ -811,10 +840,52 @@ internal sealed class PanelImages : Panel
             ? snapshot => CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber)
                 .CaptureLayers(doc, snapshot.Frame, original!, item?.Capture.Manifest)
             : null;
-        using var dialog = new RenderExportDialog(rendered, fileName, pair, maps, recapture);
+        if (pair is null)
+        {
+            SetNote("The original Rhino view is unavailable for this render.");
+            return;
+        }
+        using var dialog = new RenderExportDialog(path, folder, pair, maps, recapture);
         dialog.ShowModal(this);
-        if (dialog.ExportedPath is { } path)
-            SetNote($"Exported {Path.GetFileName(path)}.", path);
+        if (dialog.ExportedPath is { } exported)
+            SetNote($"Exported {Path.GetFileName(exported)}.", exported);
+    }
+
+    private string? ChooseExportFile(string fileName, bool canExportLayers)
+    {
+        using var picker = new SaveFileDialog
+        {
+            Title = "Export VisoLoom render",
+            FileName = Path.GetFileNameWithoutExtension(fileName)
+        };
+        picker.Filters.Add(new FileFilter("PNG image (.png)", ".png"));
+        if (canExportLayers)
+        {
+            picker.Filters.Add(new FileFilter("Photoshop (.psd)", ".psd"));
+            picker.Filters.Add(new FileFilter("OpenRaster (.ora)", ".ora"));
+        }
+        picker.CurrentFilterIndex = 0;
+        if (picker.ShowDialog(this) != DialogResult.Ok) return null;
+
+        string path = Path.GetFullPath(picker.FileName);
+        string suffix = Path.GetExtension(path).ToLowerInvariant();
+        bool hasFormatSuffix = suffix is ".png" or ".psd" or ".ora";
+        string extension = picker.CurrentFilterIndex switch
+        {
+            0 => ".png",
+            1 when canExportLayers => ".psd",
+            2 when canExportLayers => ".ora",
+            _ when canExportLayers && hasFormatSuffix => suffix,
+            _ => ".png"
+        };
+        if (suffix == extension) return path;
+
+        // Some handlers return the name before applying the filter. Preserve
+        // dots in the title and confirm replacement against the final path.
+        string corrected = hasFormatSuffix ? Path.ChangeExtension(path, extension) : path + extension;
+        return !File.Exists(corrected) || MessageBox.Show(this,
+            $"Replace {Path.GetFileName(corrected)}?", "VisoLoom · Export render",
+            MessageBoxButtons.YesNo) == DialogResult.Yes ? corrected : null;
     }
 
     internal static void SavePng(Control owner, string fileName, byte[] bytes, Action<string, string?> report)
