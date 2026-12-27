@@ -163,6 +163,23 @@ internal sealed class LocalModelsControl : Panel
                 lifetime.ThrowIfCancellationRequested();
                 if (!report.Candidate) { details.Text = report.Message; return; }
                 await library.AddAsync(report.Directory, lifetime);
+                // Verify the linked folder against its reviewed manifest and
+                // register it with the running engine (expansion plan A2).
+                // Gated components read their digest live with the saved token.
+                // A failure keeps the library entry; the user can retry.
+                try
+                {
+                    var registered = await installer.VerifyAndRegisterAsync(report.Directory, lifetime,
+                        ConnectionSettings.HuggingFaceToken).ConfigureAwait(false);
+                    await LocalEngineHost.RefreshAsync(lifetime).ConfigureAwait(false);
+                    details.Text = "Files verified and registered. " + registered.ModelId +
+                        " is available in Render.";
+                }
+                catch (ProviderException failure)
+                {
+                    details.Text = "Folder added, but verification failed: " + failure.Message +
+                        " Fix the files or save a Hugging Face token, then choose the folder again.";
+                }
                 await RefreshAsync(report.Id);
             });
         };
@@ -721,7 +738,16 @@ internal sealed class LocalModelsControl : Panel
         if (confirmation != DialogResult.Yes) return;
         await RunAsync(async () =>
         {
+            // Look up the receipt before uninstall removes the ledger entry,
+            // then deregister from the engine configuration (expansion plan A2).
+            string? receipt = (await installer.InstallsAsync(lifetime).ConfigureAwait(false))
+                .FirstOrDefault(entry => entry.Destination == destination)?.Receipt;
             await installer.UninstallAsync(destination, lifetime);
+            if (receipt is not null)
+            {
+                await installer.UnregisterAsync(receipt, lifetime).ConfigureAwait(false);
+                await LocalEngineHost.RefreshAsync(lifetime).ConfigureAwait(false);
+            }
             await RefreshAsync();
             ShowInstallStatus("Downloaded files deleted.", package.Id);
         });
@@ -740,7 +766,14 @@ internal sealed class LocalModelsControl : Panel
         if (confirmation != DialogResult.Yes) return;
         await RunAsync(async () =>
         {
+            string? receipt = (await installer.InstallsAsync(lifetime).ConfigureAwait(false))
+                .FirstOrDefault(entry => entry.Destination == folder.Directory)?.Receipt;
             await installer.UninstallAsync(folder.Directory, lifetime);
+            if (receipt is not null)
+            {
+                await installer.UnregisterAsync(receipt, lifetime).ConfigureAwait(false);
+                await LocalEngineHost.RefreshAsync(lifetime).ConfigureAwait(false);
+            }
             await library.RemoveAsync(folder.Id, lifetime);
             await RefreshAsync();
             details.Text = "Downloaded files deleted.";

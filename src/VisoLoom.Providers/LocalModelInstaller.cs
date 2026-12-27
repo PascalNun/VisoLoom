@@ -21,6 +21,7 @@ public sealed record RegisteredInstallation(string Id, string Profile, string De
 public sealed record ReviewedInstallResult(string[] Installed, string Destination, string Digest);
 public sealed record ReviewedUninstall(string Removed, string Destination);
 public sealed record EngineRegistrationResult(bool Registered, string Profile, string ModelId, bool Unchanged);
+public sealed record VerifyAndRegisterResult(bool Registered, string Profile, string ModelId, bool Unchanged, string ModelDigest, string Receipt);
 
 // Reviewed downloads run through the engine's pinned installer: pinned HTTPS
 // sources, streamed SHA-256 verification, register-only-complete packages. The
@@ -75,6 +76,59 @@ public sealed class LocalModelInstaller
         await RunEngineBoundedAsync<JsonElement>("unregister",
             ["--configuration", EngineRuntime.HostPath(connection),
              "--installation", EngineRuntime.HostPath(receipt)], ct).ConfigureAwait(false);
+    }
+
+    // The Use existing files… path: verify a linked folder against its
+    // reviewed manifest and register it with the engine in one operation.
+    // Gated package components read their digest live with the user's token,
+    // piped through stdin exactly like the download path (ADR 0032).
+    public async Task<VerifyAndRegisterResult> VerifyAndRegisterAsync(string modelDirectory,
+        CancellationToken ct = default, string? bearerToken = null)
+    {
+        EngineRuntime.LocalPath(modelDirectory);
+        var runtime = await EngineRuntime.ResolveAsync(connection, "engine.py", ct).ConfigureAwait(false);
+        var start = runtime.Start();
+        start.RedirectStandardInput = true;
+        foreach (string item in new[] { "-I", runtime.Helper, "verify-and-register",
+                   "--configuration", EngineRuntime.HostPath(connection),
+                   "--model-directory", EngineRuntime.HostPath(modelDirectory),
+                   "--state-directory", StateDirectory })
+            start.ArgumentList.Add(item);
+        using var process = Process.Start(start) ?? throw new IOException("Could not start the model verifier.");
+        var reported = new StringBuilder();
+        void Collect(string line)
+        {
+            if (reported.Length + line.Length <= MaximumReportedBytes) reported.AppendLine(line);
+        }
+        process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) Collect(line); };
+        process.BeginErrorReadLine();
+        try
+        {
+            using (var input = process.StandardInput)
+            {
+                if (!string.IsNullOrEmpty(bearerToken))
+                    await input.WriteLineAsync(bearerToken.AsMemory(), ct).ConfigureAwait(false);
+            }
+            string? line;
+            string output = "";
+            while ((line = await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
+            {
+                if (line.Length > MaximumReportedBytes) throw new IOException("The verifier report exceeded its limit.");
+                output += line;
+            }
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            if (process.ExitCode != 0)
+                throw FailureFromReport(reported.ToString(), "installerUnavailable",
+                    "The folder could not be verified and registered. Check the model files and try again.");
+            using var result = JsonDocument.Parse(output);
+            return result.RootElement.Deserialize<VerifyAndRegisterResult>(WireJson.Options)
+                ?? throw new IOException("Invalid verifier response.");
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private async Task<T> RunEngineBoundedAsync<T>(string command, string[] arguments, CancellationToken ct)

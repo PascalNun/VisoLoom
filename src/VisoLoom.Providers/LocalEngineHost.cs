@@ -145,4 +145,37 @@ public static class LocalEngineHost
         try { return !process.HasExited; }
         catch (InvalidOperationException) { return false; }
     }
+
+    // After a model is registered or deregistered, the running service holds
+    // the old configuration in memory. A controlled restart of the owned idle
+    // service picks up the new inventory without loading weights (expansion
+    // plan A2.5). An externally owned process is never stopped; simultaneous
+    // refreshes coalesce on the startup semaphore.
+    public static async Task RefreshAsync(CancellationToken ct)
+    {
+        await Startup.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref current) is not { } session || !IsRunning(session.Process))
+                return; // Not running or not owned; nothing to refresh.
+            // Stop only the process this session started. The old process
+            // exits when its stdin closes; a short grace period covers an
+            // in-flight installation check, then a kill ensures no orphan.
+            Interlocked.Exchange(ref current, null);
+            try
+            {
+                await session.Process.StandardInput.DisposeAsync().ConfigureAwait(false);
+                using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await session.Process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                if (IsRunning(session.Process)) session.Process.Kill(entireProcessTree: true);
+            }
+            finally { session.Process.Dispose(); }
+        }
+        finally { Startup.Release(); }
+        // StartAsync re-acquires the semaphore; the next render or Settings
+        // refresh starts the service with the updated configuration.
+    }
 }

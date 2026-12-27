@@ -656,19 +656,26 @@ def backend_for_profile(profile_id):
     return None
 
 
-def verify_package_manifest(root, backend):
+def verify_package_manifest(root, backend, token_reader=None, allow_hosts=None):
     """Compare each component of a matched native package against its reviewed
     byte count and SHA-256 from the installer's pins. A digest calculated from
     whatever a folder contains cannot establish the expected variant; this
     check ties the folder to the reviewed manifest before a first verified
     receipt is issued. Returns a list of problem descriptions; empty means
     every component matches its pin. The legacy prototype triplet has no
-    installer manifest and is skipped."""
+    installer manifest and is skipped.
+
+    For gated (authenticated) pins, no digest ships in the manifest (ADR 0032).
+    When a token reader is supplied, the digest is read live from the
+    publisher's tree with the downloading user's own token — the same right
+    that serves the bytes. Without a token reader, a gated component is
+    reported as unverifiable rather than silently accepted by size alone."""
     package_id = getattr(backend, "PACKAGE_ID", "")
     record = model_install.PACKAGES.get(package_id)
     if record is None:
         return []
     root = Path(root)
+    hosts = allow_hosts if allow_hosts is not None else model_install.ALLOWED_HOSTS
     problems = []
     for file in record["files"]:
         path = root / file["name"]
@@ -680,10 +687,21 @@ def verify_package_manifest(root, backend):
             problems.append(f"{file['name']}: expected {file['bytes']} bytes, found {size}")
             continue
         expected = file.get("sha256")
+        if expected is None and file.get("authenticated"):
+            # A gated pin ships no digest. Read it live with the user's token,
+            # the same right that serves the bytes (ADR 0032). Without a token
+            # reader, the component cannot be verified against its publisher.
+            if token_reader is None:
+                problems.append(f"{file['name']}: gated file needs the saved Hugging Face token to verify its digest")
+                continue
+            try:
+                token = token_reader()
+                headers = {"Authorization": "Bearer " + token}
+                expected = model_install._reader_digest(file, headers, hosts)
+            except EngineError as error:
+                problems.append(f"{file['name']}: {error.message}")
+                continue
         if expected is None:
-            # A gated pin ships no digest (ADR 0032); the download path read it
-            # live with the user's token. A linked folder cannot re-derive that
-            # digest without the token, so size alone stands for this component.
             continue
         value = hashlib.sha256()
         with path.open("rb") as stream:

@@ -225,7 +225,7 @@ class ManifestVerificationTests(unittest.TestCase):
         problems = verify_package_manifest(folder, SdcppBackend)
         self.assertEqual([], problems)
 
-    def test_gated_file_without_shipped_digest_checks_size_only(self):
+    def test_gated_file_without_token_reader_fails_closed(self):
         package_id = "test-manifest-gated"
         folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
         # Mark one file as authenticated (gated): no sha256 ships (ADR 0032)
@@ -233,15 +233,32 @@ class ManifestVerificationTests(unittest.TestCase):
         manifest["files"][0]["authenticated"] = True
         model_install.PACKAGES[package_id] = manifest
         try:
+            # Without a token reader, a gated component is reported as
+            # unverifiable rather than silently accepted by size alone.
             with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
                 problems = verify_package_manifest(folder, SdcppFlux2Backend)
+            self.assertTrue(any("gated file" in p for p in problems))
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+    def test_gated_file_with_token_reader_verifies_digest_live(self):
+        package_id = "test-manifest-gated-token"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        manifest["files"][0].pop("sha256")
+        manifest["files"][0]["authenticated"] = True
+        model_install.PACKAGES[package_id] = manifest
+        try:
+            # The token reader is called and the digest is read live from the
+            # publisher's tree, same as the download path (ADR 0032).
+            import hashlib as hl
+            expected_digest = hl.sha256((folder / SdcppFlux2Backend.PACKAGE_FILES[0]).read_bytes()).hexdigest()
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id), \
+                 patch.object(model_install, "_reader_digest", return_value=expected_digest):
+                problems = verify_package_manifest(
+                    folder, SdcppFlux2Backend,
+                    token_reader=lambda: "hf-fixture-token-0123456789",
+                    allow_hosts=("127.0.0.1", "huggingface.co"))
             self.assertEqual([], problems)
-            # But a size change still fails
-            transformer = folder / SdcppFlux2Backend.PACKAGE_FILES[0]
-            transformer.write_bytes(b"x" * 999999)
-            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id):
-                problems = verify_package_manifest(folder, SdcppFlux2Backend)
-            self.assertTrue(any("bytes" in p for p in problems))
         finally:
             model_install.PACKAGES.pop(package_id, None)
 

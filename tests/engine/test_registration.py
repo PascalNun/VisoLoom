@@ -7,11 +7,14 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from common import EngineError
 from engine import (MAX_INSTALLATIONS, MAX_CONFIG_BYTES, installed_models,
-                    register_installation, unregister_installation)
+                    register_installation, unregister_installation,
+                    verify_and_register)
+import model_install
 import model_store
 from mflux_backend import MfluxBackend
 from sdcpp_backend import SdcppFlux2Backend, SdcppQwenEditNative
@@ -227,6 +230,143 @@ class RegistrationTests(unittest.TestCase):
         register_installation(self.config, receipt_c, dir_c)
         config = json.loads(self.config.read_text())
         self.assertEqual(3, len(config["installations"]))
+
+    def test_registration_lock_file_is_created(self):
+        directory = self.root / "model-a"
+        receipt = _write_receipt(self.root, "receipt-a", MfluxBackend.profile, directory)
+        register_installation(self.config, receipt, directory)
+        self.assertTrue((self.root / ".registration.lock").exists())
+
+    def test_unregister_uses_the_same_lock(self):
+        directory = self.root / "model-a"
+        receipt = _write_receipt(self.root, "receipt-a", MfluxBackend.profile, directory)
+        register_installation(self.config, receipt, directory)
+        unregister_installation(self.config, receipt)
+        self.assertTrue((self.root / ".registration.lock").exists())
+
+
+class VerifyAndRegisterTests(unittest.TestCase):
+    """The Use existing files… path: verify a linked folder and register it
+    with the engine in one operation (expansion plan A2, fix 1)."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        self.config = self.root / "connection.json"
+        self.state = self.root / "state"
+        self.state.mkdir()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def _write_native_package(self, backend, name="pkg"):
+        folder = self.root / name
+        folder.mkdir()
+        for filename in backend.PACKAGE_FILES:
+            (folder / filename).write_bytes(b"fixture-" + filename.encode())
+        return folder
+
+    def test_verify_and_register_native_package(self):
+        folder = self._write_native_package(SdcppFlux2Backend)
+        # Inject a matching test manifest so verification passes.
+        import hashlib
+        files = []
+        for filename in SdcppFlux2Backend.PACKAGE_FILES:
+            data = (folder / filename).read_bytes()
+            files.append({"name": filename,
+                          "url": f"https://huggingface.co/fixture/resolve/rev/{filename}",
+                          "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        model_install.PACKAGES["test-verify-reg"] = {
+            "id": "test-verify-reg", "display": "Fixture", "profile": SdcppFlux2Backend.profile,
+            "purpose": "Fixture.", "terms": {"licence": "Apache-2.0", "files": []},
+            "files": files,
+        }
+        try:
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", "test-verify-reg"):
+                result = verify_and_register(self.config, folder, state_directory=self.state)
+            self.assertTrue(result["registered"])
+            self.assertEqual(SdcppFlux2Backend.model_id, result["modelId"])
+            self.assertIn("receipt", result)
+            self.assertTrue(Path(result["receipt"]).is_file())
+            # The configuration now lists the installation.
+            config = json.loads(self.config.read_text())
+            self.assertEqual(1, len(config["installations"]))
+            self.assertEqual(str(folder), config["installations"][0]["modelDirectory"])
+        finally:
+            model_install.PACKAGES.pop("test-verify-reg", None)
+
+    def test_verify_and_register_rejects_altered_file(self):
+        folder = self._write_native_package(SdcppFlux2Backend)
+        import hashlib
+        files = []
+        for filename in SdcppFlux2Backend.PACKAGE_FILES:
+            data = (folder / filename).read_bytes()
+            files.append({"name": filename,
+                          "url": f"https://huggingface.co/fixture/resolve/rev/{filename}",
+                          "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        model_install.PACKAGES["test-verify-altered"] = {
+            "id": "test-verify-altered", "display": "Fixture", "profile": SdcppFlux2Backend.profile,
+            "purpose": "Fixture.", "terms": {"licence": "Apache-2.0", "files": []},
+            "files": files,
+        }
+        try:
+            # Alter one byte after writing the manifest.
+            target = folder / SdcppFlux2Backend.PACKAGE_FILES[0]
+            data = bytearray(target.read_bytes())
+            data[0] ^= 0xFF
+            target.write_bytes(bytes(data))
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", "test-verify-altered"):
+                with self.assertRaises(EngineError) as thrown:
+                    verify_and_register(self.config, folder, state_directory=self.state)
+            self.assertEqual("packageMismatch", thrown.exception.code)
+            # No receipt and no registration on failure.
+            self.assertFalse(self.config.exists())
+        finally:
+            model_install.PACKAGES.pop("test-verify-altered", None)
+
+    def test_verify_and_register_rejects_unknown_folder(self):
+        folder = self.root / "unknown"
+        folder.mkdir()
+        (folder / "random.gguf").write_bytes(b"fixture")
+        with self.assertRaises(EngineError) as thrown:
+            verify_and_register(self.config, folder, state_directory=self.state)
+        self.assertEqual("unknownModel", thrown.exception.code)
+        self.assertFalse(self.config.exists())
+
+    def test_verify_and_register_rejects_ambiguous_folder(self):
+        folder = self.root / "mixed"
+        folder.mkdir()
+        for backend in (SdcppFlux2Backend, SdcppQwenEditNative):
+            for filename in backend.PACKAGE_FILES:
+                (folder / filename).write_bytes(b"fixture")
+        with self.assertRaises(EngineError) as thrown:
+            verify_and_register(self.config, folder, state_directory=self.state)
+        self.assertEqual("ambiguousModel", thrown.exception.code)
+        self.assertFalse(self.config.exists())
+
+    def test_verify_and_register_uses_deterministic_receipt_path(self):
+        folder = self._write_native_package(SdcppFlux2Backend)
+        import hashlib
+        files = []
+        for filename in SdcppFlux2Backend.PACKAGE_FILES:
+            data = (folder / filename).read_bytes()
+            files.append({"name": filename,
+                          "url": f"https://huggingface.co/fixture/resolve/rev/{filename}",
+                          "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        model_install.PACKAGES["test-verify-deterministic"] = {
+            "id": "test-verify-deterministic", "display": "Fixture",
+            "profile": SdcppFlux2Backend.profile,
+            "purpose": "Fixture.", "terms": {"licence": "Apache-2.0", "files": []},
+            "files": files,
+        }
+        try:
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", "test-verify-deterministic"):
+                result = verify_and_register(self.config, folder, state_directory=self.state)
+            receipt_path = Path(result["receipt"])
+            self.assertTrue(receipt_path.name.startswith("linked-"))
+            self.assertEqual(self.state / "installs", receipt_path.parent)
+        finally:
+            model_install.PACKAGES.pop("test-verify-deterministic", None)
 
 
 if __name__ == "__main__":

@@ -419,11 +419,12 @@ def installed_models(configuration):
 def register_installation(configuration, receipt, model_directory):
     """Add or update one installation entry in the desktop-owned configuration.
     The single host-side registration operation for both download and manual
-    link paths (expansion plan A2). Reads the latest state, preserves unrelated
-    entries and trusted Python/script paths, validates the prospective record,
-    and replaces the file atomically with private permissions. A repeated
-    registration of the same copy is success; a second copy of the same profile
-    keeps the current active entry until the user chooses to replace it."""
+    link paths (expansion plan A2). Reads the latest state under an OS lock,
+    preserves unrelated entries and trusted Python/script paths, validates the
+    prospective record, and replaces the file atomically with private
+    permissions. A repeated registration of the same copy is success; a second
+    copy of the same profile keeps the current active entry until the user
+    chooses to replace it."""
     configuration = Path(configuration).absolute()
     receipt = Path(receipt).absolute()
     model_directory = Path(model_directory).absolute()
@@ -433,6 +434,15 @@ def register_installation(configuration, receipt, model_directory):
         raise EngineError("invalidStorage", "Installation paths must be absolute.")
     if os.name == "nt" and (str(receipt).startswith("\\\\") or str(model_directory).startswith("\\\\")):
         raise EngineError("invalidStorage", "Installation paths must be on a local disk.")
+    private_directory(configuration.parent)
+    # The lock covers the complete read-modify-write cycle so concurrent
+    # registrations cannot overwrite each other's entries.
+    with WorkerLock(configuration.parent, ".registration.lock"):
+        return _register_installation_locked(configuration, receipt, model_directory)
+
+
+def _register_installation_locked(configuration, receipt, model_directory):
+    """The registration body, called with the configuration lock held."""
     # Validate the prospective record before touching the configuration.
     profile = model_store.profile_of(receipt)
     backend = next((b for b in BACKENDS if b.profile == profile), None)
@@ -473,36 +483,70 @@ def register_installation(configuration, receipt, model_directory):
     if len(serialized) > MAX_CONFIG_BYTES:
         raise EngineError("configurationTooLarge",
                           "The engine configuration exceeds its size limit. Remove an unused entry first.")
-    private_directory(configuration.parent)
     write_json(configuration, config)
     return {"registered": True, "profile": profile, "modelId": backend.model_id, "unchanged": False}
 
 
+def verify_and_register(configuration, model_directory, receipt=None, state_directory=None,
+                        token_reader=None):
+    """Verify a linked model folder and register it with the engine in one
+    operation (expansion plan A2, "Use existing files…" path). Matches the
+    folder to a reviewed backend, verifies native packages against their
+    manifest pins (reading gated digests live with the user's token), issues
+    a verification receipt, and registers the receipt + directory pair with
+    the desktop-owned configuration. A folder that fails any check is not
+    registered and no receipt is written."""
+    configuration = Path(configuration).absolute()
+    model_directory = Path(model_directory).absolute()
+    backend = backend_for_directory(model_directory)
+    # For native packages, verify each component against the reviewed manifest
+    # before issuing the first receipt. Gated files need the user's token to
+    # read their digest live (ADR 0032); without it, verification fails closed.
+    from sdcpp_backend import verify_package_manifest
+    problems = verify_package_manifest(model_directory, backend, token_reader=token_reader)
+    if problems:
+        raise EngineError("packageMismatch",
+                          "This folder does not match the reviewed package: " + "; ".join(problems))
+    if receipt is None:
+        state = Path(state_directory) if state_directory else default_state_directory()
+        folder_key = hashlib.sha256(str(model_directory).encode()).hexdigest()[:16]
+        receipt = state / "installs" / f"linked-{folder_key}.json"
+    receipt = Path(receipt).absolute()
+    record = model_store.verify(model_directory, receipt, profile=backend.profile)
+    result = register_installation(configuration, receipt, model_directory)
+    result["modelDigest"] = record["digest"]
+    result["receipt"] = str(receipt)
+    return result
+
+
 def unregister_installation(configuration, receipt):
     """Remove one installation entry from the desktop-owned configuration.
-    Deregisters without deleting any files; unrelated entries are preserved."""
+    Deregisters without deleting any files; unrelated entries are preserved.
+    The OS lock covers the complete read-modify-write cycle."""
     configuration = Path(configuration).absolute()
     receipt = Path(receipt).absolute()
     if not configuration.is_file():
         return {"unregistered": True, "unchanged": True}
-    config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
-    if not isinstance(config, dict):
-        raise EngineError("invalidStorage", "The engine configuration is unreadable.")
-    installations = config.get("installations", [])
-    if not isinstance(installations, list):
-        raise EngineError("invalidStorage", "The engine configuration has an invalid installation list.")
-    remaining = [entry for entry in installations
-                 if entry.get("installation") != str(receipt)]
-    if len(remaining) == len(installations):
-        return {"unregistered": True, "unchanged": True}
-    config["installations"] = remaining
-    write_json(configuration, config)
-    return {"unregistered": True, "unchanged": False}
+    private_directory(configuration.parent)
+    with WorkerLock(configuration.parent, ".registration.lock"):
+        config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
+        if not isinstance(config, dict):
+            raise EngineError("invalidStorage", "The engine configuration is unreadable.")
+        installations = config.get("installations", [])
+        if not isinstance(installations, list):
+            raise EngineError("invalidStorage", "The engine configuration has an invalid installation list.")
+        remaining = [entry for entry in installations
+                     if entry.get("installation") != str(receipt)]
+        if len(remaining) == len(installations):
+            return {"unregistered": True, "unchanged": True}
+        config["installations"] = remaining
+        write_json(configuration, config)
+        return {"unregistered": True, "unchanged": False}
 
 
 def main():
     parser = argparse.ArgumentParser(description="VisoLoom managed-engine prototype (developer tool)")
-    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models", "register", "unregister"])
+    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models", "register", "unregister", "verify-and-register"])
     parser.add_argument("--model-directory", type=Path)
     parser.add_argument("--installation", type=Path)
     parser.add_argument("--state-directory", type=Path, default=default_state_directory())
@@ -527,6 +571,18 @@ def main():
             if args.configuration is None or args.installation is None:
                 parser.error("unregister requires --configuration and --installation")
             print(json.dumps(unregister_installation(args.configuration, args.installation)))
+            return 0
+        if args.action == "verify-and-register":
+            if args.configuration is None or args.model_directory is None:
+                parser.error("verify-and-register requires --configuration and --model-directory")
+            # The token reader reads one line from stdin, consumed lazily only
+            # when a gated package component needs its digest read live.
+            import model_install
+            print(json.dumps(verify_and_register(
+                args.configuration, args.model_directory,
+                receipt=args.installation,
+                state_directory=args.state_directory,
+                token_reader=model_install._read_token)))
             return 0
         # Job control must work even if a model record has disappeared since launch.
         if args.action in {"status", "cancel", "recover"}:
