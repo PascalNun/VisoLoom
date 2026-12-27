@@ -25,15 +25,24 @@ public static class LocalEngineHost
     public static bool IsRunning(LocalDevelopmentCredentials connection) =>
         Volatile.Read(ref current) is { } session && ReferenceEquals(session.Credentials, connection) && IsRunning(session.Process);
 
+    // Deferred refresh state. refreshPending stays true for the entire
+    // refresh — from deferral through the stop — so FindAsync always
+    // coordinates through the startup lock while a refresh is active. The
+    // busy check is stored so StartAsync, FindAsync and the background
+    // poller can re-check under the lock: another document may have started
+    // a render since the deferral.
+    private static volatile bool refreshPending;
+    private static Func<bool>? refreshBusyCheck;
+    private static CancellationTokenSource? refreshPoller;
+
     // When a refresh is pending, FindAsync coordinates through the same
-    // startup lock as the poller and StartAsync. Without this, a render
-    // submission could pick up the old credentials after the poller's busy
-    // check but before the service stops, and be interrupted mid-flight.
-    // Under the lock: if the service is still running and no render is in
-    // flight, perform the deferred restart now and return null so the caller
-    // starts a fresh service with the updated configuration. If a render is
+    // startup lock as the poller and StartAsync. The poller holds the lock
+    // for the entire stop, so acquiring it means any in-progress stop has
+    // completed. Under the lock: if the service is running and a render is
     // in flight, return the existing credentials and let the poller finish
-    // the restart when the engine becomes idle.
+    // the restart when the engine becomes idle. Otherwise, stop any stale
+    // service and start a fresh one with the updated configuration, so a
+    // render never fails with "service unavailable" during a refresh.
     public static async Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken ct)
     {
         if (refreshPending)
@@ -45,13 +54,15 @@ public static class LocalEngineHost
                 {
                     if (refreshBusyCheck?.Invoke() == true)
                         return session.Credentials; // Render in flight; poller defers.
-                    refreshPending = false;
                     refreshPoller?.Cancel();
                     await StopOwnedSessionAsync(session).ConfigureAwait(false);
-                    return null; // Caller starts a fresh service via StartAsync.
                 }
                 refreshPending = false;
                 refreshPoller?.Cancel();
+                // The service is stopped or was never running. Start a fresh
+                // one with the updated configuration rather than returning
+                // null and failing the render.
+                return await StartLockedAsync(ct).ConfigureAwait(false);
             }
             finally { Startup.Release(); }
         }
@@ -97,9 +108,9 @@ public static class LocalEngineHost
                 {
                     if (refreshBusyCheck?.Invoke() == true)
                         return running.Credentials;
-                    refreshPending = false;
                     refreshPoller?.Cancel();
                     await StopOwnedSessionAsync(running).ConfigureAwait(false);
+                    refreshPending = false;
                 }
                 else
                 {
@@ -107,79 +118,7 @@ public static class LocalEngineHost
                 }
             }
             Interlocked.Exchange(ref current, null)?.Process.Dispose();
-
-            if (!CanStart)
-                throw new ProviderException("runtimeMissing", "Local engine setup is required. Install the engine or start an existing local service.");
-            string connection = ConfigurationPath;
-            if (!File.Exists(connection))
-                throw new ProviderException("modelSetupRequired", "Set up an installed model in Local models first.");
-
-            string dotnet = EngineRuntime.LocalPath((await File.ReadAllTextAsync(Path.Combine(HostFolder, "dotnet-path"), ct)
-                .ConfigureAwait(false)).Trim());
-            if (!File.Exists(dotnet))
-                throw new ProviderException("runtimeMissing", "The local engine runtime is missing. Reinstall the engine to continue.");
-
-            byte[] payload = LocalDevelopmentHandshake.Encode(Port, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
-            var credentials = LocalDevelopmentHandshake.Decode(payload);
-            Array.Clear(payload);
-            var launch = new ProcessStartInfo(dotnet)
-            {
-                WorkingDirectory = HostFolder, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-            };
-            launch.ArgumentList.Add(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
-            foreach (string key in launch.Environment.Keys.ToArray())
-                if (key.ToUpperInvariant() is not ("SYSTEMROOT" or "WINDIR" or "PATH" or "TEMP" or "TMP" or "TMPDIR" or "HOME" or "USERPROFILE" or "LOCALAPPDATA" or "LANG"))
-                    launch.Environment.Remove(key);
-            launch.Environment["VISOLOOM_REFERENCE_TOKEN"] = credentials.Token;
-            launch.Environment["VISOLOOM_REFERENCE_PARENT_PIPE"] = "1";
-            launch.Environment["VISOLOOM_ENGINE_CONFIG"] = connection;
-            launch.Environment["VISOLOOM_REFERENCE_STORAGE"] = Path.Combine(LocalDevelopmentHandshake.DevelopmentDataDirectory(), "rhino-session");
-
-            var process = Process.Start(launch) ?? throw new ProviderException("engineUnavailable", "Could not start the local engine.");
-            _ = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
-            bool ready = false;
-            try
-            {
-                using var provider = new LocalProviderClient(credentials.Endpoint, credentials.Token);
-                while (!process.HasExited)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    try
-                    {
-                        var capabilities = await provider.DiscoverAsync(ct).ConfigureAwait(false);
-                        if (LocalProviderClient.ActiveManagedModels(capabilities).Count == 0)
-                            throw new ProviderException("modelUnavailable", "The engine found no usable local models. Check the runtime and model files in Settings.");
-                        Volatile.Write(ref current, new Session(process, credentials));
-                        ready = true;
-                        return credentials;
-                    }
-                    catch (ProviderException ex) when (ex.Code is "engineUnavailable" or "authenticationRequired")
-                    {
-                        await Task.Delay(250, ct).ConfigureAwait(false);
-                    }
-                }
-                throw new ProviderException("engineUnavailable", "The local engine stopped during startup. Close any other local service and try again.");
-            }
-            finally
-            {
-                if (!ready)
-                {
-                    try
-                    {
-                        await process.StandardInput.DisposeAsync().ConfigureAwait(false);
-                        using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                        await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // An installation check can still be starting. It has no render jobs.
-                        if (IsRunning(process)) process.Kill(entireProcessTree: true);
-                    }
-                    finally { process.Dispose(); }
-                }
-            }
+            return await StartLockedAsync(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
@@ -188,20 +127,89 @@ public static class LocalEngineHost
         finally { Startup.Release(); }
     }
 
+    // Starts a fresh service with the current configuration. The caller must
+    // hold the startup lock and must have cleared any existing session.
+    private static async Task<LocalDevelopmentCredentials> StartLockedAsync(CancellationToken ct)
+    {
+        if (!CanStart)
+            throw new ProviderException("runtimeMissing", "Local engine setup is required. Install the engine or start an existing local service.");
+        string connection = ConfigurationPath;
+        if (!File.Exists(connection))
+            throw new ProviderException("modelSetupRequired", "Set up an installed model in Local models first.");
+
+        string dotnet = EngineRuntime.LocalPath((await File.ReadAllTextAsync(Path.Combine(HostFolder, "dotnet-path"), ct)
+            .ConfigureAwait(false)).Trim());
+        if (!File.Exists(dotnet))
+            throw new ProviderException("runtimeMissing", "The local engine runtime is missing. Reinstall the engine to continue.");
+
+        byte[] payload = LocalDevelopmentHandshake.Encode(Port, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+        var credentials = LocalDevelopmentHandshake.Decode(payload);
+        Array.Clear(payload);
+        var launch = new ProcessStartInfo(dotnet)
+        {
+            WorkingDirectory = HostFolder, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        launch.ArgumentList.Add(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
+        foreach (string key in launch.Environment.Keys.ToArray())
+            if (key.ToUpperInvariant() is not ("SYSTEMROOT" or "WINDIR" or "PATH" or "TEMP" or "TMP" or "TMPDIR" or "HOME" or "USERPROFILE" or "LOCALAPPDATA" or "LANG"))
+                launch.Environment.Remove(key);
+        launch.Environment["VISOLOOM_REFERENCE_TOKEN"] = credentials.Token;
+        launch.Environment["VISOLOOM_REFERENCE_PARENT_PIPE"] = "1";
+        launch.Environment["VISOLOOM_ENGINE_CONFIG"] = connection;
+        launch.Environment["VISOLOOM_REFERENCE_STORAGE"] = Path.Combine(LocalDevelopmentHandshake.DevelopmentDataDirectory(), "rhino-session");
+
+        var process = Process.Start(launch) ?? throw new ProviderException("engineUnavailable", "Could not start the local engine.");
+        _ = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+        _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        bool ready = false;
+        try
+        {
+            using var provider = new LocalProviderClient(credentials.Endpoint, credentials.Token);
+            while (!process.HasExited)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var capabilities = await provider.DiscoverAsync(ct).ConfigureAwait(false);
+                    if (LocalProviderClient.ActiveManagedModels(capabilities).Count == 0)
+                        throw new ProviderException("modelUnavailable", "The engine found no usable local models. Check the runtime and model files in Settings.");
+                    Volatile.Write(ref current, new Session(process, credentials));
+                    ready = true;
+                    return credentials;
+                }
+                catch (ProviderException ex) when (ex.Code is "engineUnavailable" or "authenticationRequired")
+                {
+                    await Task.Delay(250, ct).ConfigureAwait(false);
+                }
+            }
+            throw new ProviderException("engineUnavailable", "The local engine stopped during startup. Close any other local service and try again.");
+        }
+        finally
+        {
+            if (!ready)
+            {
+                try
+                {
+                    await process.StandardInput.DisposeAsync().ConfigureAwait(false);
+                    using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // An installation check can still be starting. It has no render jobs.
+                    if (IsRunning(process)) process.Kill(entireProcessTree: true);
+                }
+                finally { process.Dispose(); }
+            }
+        }
+    }
+
     private static bool IsRunning(Process process)
     {
         try { return !process.HasExited; }
         catch (InvalidOperationException) { return false; }
     }
-
-    // Deferred refresh state. When a refresh is requested while any document
-    // has a render in flight, the restart is deferred rather than interrupting
-    // the job. The busy check is stored so StartAsync and the background
-    // poller can re-check under the startup lock: another document may have
-    // started a render since the deferral.
-    private static bool refreshPending;
-    private static Func<bool>? refreshBusyCheck;
-    private static CancellationTokenSource? refreshPoller;
 
     // After a model is registered or deregistered, the running service holds
     // the old configuration in memory. A controlled restart of the owned idle
@@ -224,9 +232,9 @@ public static class LocalEngineHost
                 StartRefreshPoller();
                 return; // Defer: never interrupt a running render.
             }
-            refreshPending = false;
             refreshPoller?.Cancel();
             await StopOwnedSessionAsync(session).ConfigureAwait(false);
+            refreshPending = false;
         }
         finally { Startup.Release(); }
     }
@@ -234,8 +242,10 @@ public static class LocalEngineHost
     // Polls until no document has a render in flight, then performs the
     // deferred restart under the startup lock. The busy check is re-evaluated
     // under the lock so a render that starts between polls is never
-    // interrupted. The poller exits when the refresh completes, is cancelled
-    // by a newer refresh, or the service stops.
+    // interrupted. refreshPending stays true for the entire stop so FindAsync
+    // keeps coordinating through the lock until the stop completes. The
+    // poller exits when the refresh completes, is cancelled by a newer
+    // refresh, or the service stops.
     private static void StartRefreshPoller()
     {
         refreshPoller?.Cancel();
@@ -261,8 +271,9 @@ public static class LocalEngineHost
                         // on another document since the last poll.
                         if (refreshBusyCheck?.Invoke() == true)
                             continue; // Still busy; keep polling.
-                        refreshPending = false;
+                        refreshPoller?.Cancel();
                         await StopOwnedSessionAsync(session).ConfigureAwait(false);
+                        refreshPending = false;
                         return;
                     }
                     finally { Startup.Release(); }

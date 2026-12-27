@@ -554,6 +554,51 @@ class ForgetDirectoryTests(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertTrue(non_hex.exists())
 
+    @unittest.skipIf(os.name == "nt", "Symlink creation requires Windows developer privileges")
+    def test_forget_rejects_symlinked_receipt(self):
+        """Issue 2: a symlinked receipt must not be followed for deletion.
+        The symlink and its target both survive."""
+        directory = self.root / "model-a"
+        directory.mkdir()
+        (directory / "model.txt").write_text("fixture")
+        installs = self.state / "installs"
+        installs.mkdir(parents=True)
+        # A target file outside the installs directory.
+        target = self.root / "precious-data.json"
+        target.write_text("do not delete")
+        # A symlink at the expected receipt path pointing to the target.
+        expected = self._expected_receipt(directory)
+        expected.symlink_to(target)
+        self.config.write_text(json.dumps({
+            "installations": [{"installation": str(expected),
+                               "modelDirectory": str(directory)}],
+        }))
+        result = forget_directory(self.config, directory, state_directory=self.state)
+        # The registration is removed but nothing is deleted.
+        self.assertTrue(result["forgotten"])
+        self.assertEqual(0, result["receiptsRemoved"])
+        self.assertTrue(target.exists())
+        self.assertTrue(expected.is_symlink())
+
+    @unittest.skipIf(os.name == "nt", "Symlink creation requires Windows developer privileges")
+    def test_forget_rejects_symlinked_installs_directory(self):
+        """A symlinked installs directory causes the whole operation to fail
+        closed rather than resolving through the link."""
+        directory = self.root / "model-a"
+        directory.mkdir()
+        (directory / "model.txt").write_text("fixture")
+        real_installs = self.root / "real-installs"
+        real_installs.mkdir()
+        linked_installs = self.state / "installs"
+        linked_installs.symlink_to(real_installs, target_is_directory=True)
+        self.config.write_text(json.dumps({
+            "installations": [{"installation": str(real_installs / "linked-0123456789abcdef.json"),
+                               "modelDirectory": str(directory)}],
+        }))
+        with self.assertRaises(EngineError) as thrown:
+            forget_directory(self.config, directory, state_directory=self.state)
+        self.assertEqual("invalidStorage", thrown.exception.code)
+
 
 class ErrorStreamTests(unittest.TestCase):
     """Issue 4: engine.py reports errors on stderr with the "error" key for

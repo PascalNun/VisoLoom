@@ -525,19 +525,27 @@ def forget_directory(configuration, model_directory, state_directory=None):
     keep their ledger-tracked receipt. The receipt is deleted only when its
     path exactly matches the deterministic path generated from the folder
     being forgotten — linked-{sha256(directory)[:16]}.json inside VisoLoom's
-    private installs directory. Another folder's receipt, a user file, or a
-    path outside private storage is never deleted. Model files are never
-    deleted."""
+    private installs directory. Symbolic links are rejected at every step,
+    matching receipt creation: a symlinked receipt, a symlinked installs
+    directory, or a symlinked parent redirects nothing. Another folder's
+    receipt, a user file, or a path outside private storage is never
+    deleted. Model files are never deleted."""
     configuration = Path(configuration).absolute()
     model_directory = Path(model_directory).absolute()
     if not configuration.is_file():
         return {"forgotten": True, "unchanged": True}
     state = Path(state_directory).absolute() if state_directory else default_state_directory()
-    installs_dir = (state / "installs").resolve()
+    installs_dir = state / "installs"
+    # Reject symbolic links in the storage path, matching write_receipt.
+    # Resolving first would follow a symlink and could redirect deletion
+    # outside the private installs directory.
+    if any(p.is_symlink() for p in [installs_dir, *installs_dir.parents]):
+        raise EngineError("invalidStorage", "Receipt storage must not use symbolic links.")
+    installs_dir = installs_dir.resolve()
     # The exact receipt path this folder would have been given by
     # verify_and_register. Only this path is eligible for deletion.
     folder_key = hashlib.sha256(str(model_directory).encode()).hexdigest()[:16]
-    expected_receipt = (installs_dir / f"linked-{folder_key}.json").resolve()
+    expected_receipt = installs_dir / f"linked-{folder_key}.json"
     private_directory(configuration.parent)
     with WorkerLock(configuration.parent, ".registration.lock"):
         config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
@@ -551,12 +559,17 @@ def forget_directory(configuration, model_directory, state_directory=None):
         for entry in installations:
             if entry.get("modelDirectory") == str(model_directory):
                 receipt = entry.get("installation", "")
-                # Delete only when the entry's receipt path resolves to the
-                # exact path generated from this folder. A different folder's
-                # receipt, a renamed file, or a path outside our storage is
-                # left untouched even if the name looks similar.
+                receipt_path = Path(receipt).absolute()
+                # Reject symbolic links before any resolution: a symlinked
+                # receipt must never be followed to its target for deletion.
+                if receipt_path.is_symlink() or any(
+                        p.is_symlink() for p in receipt_path.parents):
+                    continue
+                # Delete only when the entry's receipt path is exactly the
+                # path generated from this folder. Compare resolved paths
+                # only after the symlink check above.
                 try:
-                    if Path(receipt).resolve() == expected_receipt:
+                    if receipt_path.resolve() == expected_receipt:
                         removed_receipts.append(expected_receipt)
                 except OSError:
                     pass
@@ -567,7 +580,10 @@ def forget_directory(configuration, model_directory, state_directory=None):
         config["installations"] = remaining
         write_json(configuration, config)
     for receipt in removed_receipts:
-        receipt.unlink(missing_ok=True)
+        # Re-check for symlinks immediately before unlinking: the filesystem
+        # may have changed since the configuration was read.
+        if not receipt.is_symlink():
+            receipt.unlink(missing_ok=True)
     return {"forgotten": True, "unchanged": False, "receiptsRemoved": len(removed_receipts)}
 
 
