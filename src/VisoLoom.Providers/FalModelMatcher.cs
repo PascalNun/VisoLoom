@@ -375,16 +375,15 @@ internal static class FalModelMatcher
                 rejection = "resultGet";
                 return false;
             }
-            if (!TryGetJsonSchema(getResult, out var resultSchema))
+            if (!getResult.TryGetProperty("responses", out var resultResponses) || resultResponses.ValueKind != JsonValueKind.Object ||
+                !resultResponses.TryGetProperty("200", out var resultOk) || resultOk.ValueKind != JsonValueKind.Object ||
+                !TryGetJsonSchema(resultOk, out var resultSchema))
             {
                 rejection = "resultSchema";
                 return false;
             }
             if (!TryResolve(resultSchema, openapi, [], 0, out output, out rejection))
-            {
-                rejection = "resultResolve:" + rejection;
                 return false;
-            }
         }
         if (output.ValueKind != JsonValueKind.Object ||
             !output.TryGetProperty("required", out var required) || required.ValueKind != JsonValueKind.Array ||
