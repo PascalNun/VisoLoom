@@ -522,12 +522,15 @@ def verify_and_register(configuration, model_directory, receipt=None, state_dire
 def forget_directory(configuration, model_directory, state_directory=None):
     """Remove a linked folder's engine registration and its auto-generated
     receipt (expansion plan A2, "Forget location" path). Managed downloads
-    keep their ledger-tracked receipt; only linked-folder receipts named
-    linked-*.json are removed. Never deletes model files."""
+    keep their ledger-tracked receipt; only the exact deterministic
+    linked-{16 hex}.json receipt inside VisoLoom's private installs directory
+    is removed. Never deletes model files or any other file."""
     configuration = Path(configuration).absolute()
     model_directory = Path(model_directory).absolute()
     if not configuration.is_file():
         return {"forgotten": True, "unchanged": True}
+    state = Path(state_directory).absolute() if state_directory else default_state_directory()
+    installs_dir = (state / "installs").resolve()
     private_directory(configuration.parent)
     with WorkerLock(configuration.parent, ".registration.lock"):
         config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
@@ -541,10 +544,24 @@ def forget_directory(configuration, model_directory, state_directory=None):
         for entry in installations:
             if entry.get("modelDirectory") == str(model_directory):
                 receipt = entry.get("installation", "")
-                # Only remove auto-generated linked-folder receipts; managed
-                # download receipts stay for the ledger and reinstall path.
-                if Path(receipt).name.startswith("linked-"):
-                    removed_receipts.append(receipt)
+                # Only remove the exact auto-generated linked-folder receipt:
+                # linked-{16 lowercase hex}.json inside the private installs
+                # directory. Anything else — a managed download receipt, a
+                # user file that happens to share the prefix, a path outside
+                # our storage — is left untouched.
+                receipt_path = Path(receipt)
+                name = receipt_path.name
+                is_generated = (len(name) == len("linked-") + 16 + len(".json")
+                                and name.startswith("linked-")
+                                and name.endswith(".json")
+                                and all(c in "0123456789abcdef" for c in name[7:-5]))
+                if is_generated:
+                    try:
+                        resolved = receipt_path.resolve()
+                        if resolved.parent == installs_dir:
+                            removed_receipts.append(resolved)
+                    except OSError:
+                        pass
                 continue
             remaining.append(entry)
         if len(remaining) == len(installations):
@@ -552,7 +569,7 @@ def forget_directory(configuration, model_directory, state_directory=None):
         config["installations"] = remaining
         write_json(configuration, config)
     for receipt in removed_receipts:
-        Path(receipt).unlink(missing_ok=True)
+        receipt.unlink(missing_ok=True)
     return {"forgotten": True, "unchanged": False, "receiptsRemoved": len(removed_receipts)}
 
 

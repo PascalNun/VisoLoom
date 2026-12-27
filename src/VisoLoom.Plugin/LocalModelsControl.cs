@@ -174,7 +174,7 @@ internal sealed class LocalModelsControl : Panel
                 {
                     var registered = await installer.VerifyAndRegisterAsync(report.Directory, lifetime,
                         ConnectionSettings.HuggingFaceToken);
-                    await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
+                    await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.AnyBusy, lifetime);
                     statusMessage = "Files verified and registered. " + registered.ModelId +
                         " is available in Render.";
                 }
@@ -215,7 +215,7 @@ internal sealed class LocalModelsControl : Panel
                 // are never deleted.
                 await library.RemoveAsync(selected.Id, lifetime);
                 await installer.ForgetDirectoryAsync(selected.Directory, lifetime);
-                await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
+                await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.AnyBusy, lifetime);
                 await RefreshAsync();
             });
         };
@@ -762,7 +762,7 @@ internal sealed class LocalModelsControl : Panel
             if (receipt is not null)
             {
                 await installer.UnregisterAsync(receipt, lifetime);
-                await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
+                await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.AnyBusy, lifetime);
             }
             await RefreshAsync();
             ShowInstallStatus("Downloaded files deleted.", package.Id);
@@ -788,7 +788,7 @@ internal sealed class LocalModelsControl : Panel
             if (receipt is not null)
             {
                 await installer.UnregisterAsync(receipt, lifetime);
-                await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
+                await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.AnyBusy, lifetime);
             }
             await library.RemoveAsync(folder.Id, lifetime);
             await RefreshAsync();

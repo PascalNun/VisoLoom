@@ -388,7 +388,8 @@ class ForgetDirectoryTests(unittest.TestCase):
         directory.mkdir()
         (directory / "model.txt").write_text("fixture")
         # Simulate a linked-folder registration with an auto-generated receipt.
-        linked_receipt = self.state / "installs" / "linked-abc123.json"
+        # The name must match the exact generated pattern: linked-{16 hex}.json
+        linked_receipt = self.state / "installs" / "linked-0123456789abcdef.json"
         linked_receipt.parent.mkdir(parents=True)
         model_store.verify(directory, linked_receipt, profile=MfluxBackend.profile)
         self.config.write_text(json.dumps({
@@ -433,8 +434,8 @@ class ForgetDirectoryTests(unittest.TestCase):
         for d in (dir_a, dir_b):
             d.mkdir()
             (d / "model.txt").write_text("fixture")
-        receipt_a = self.state / "installs" / "linked-aaa.json"
-        receipt_b = self.state / "installs" / "linked-bbb.json"
+        receipt_a = self.state / "installs" / "linked-aaaaaaaaaaaaaaaa.json"
+        receipt_b = self.state / "installs" / "linked-bbbbbbbbbbbbbbbb.json"
         receipt_a.parent.mkdir(parents=True)
         model_store.verify(dir_a, receipt_a, profile=MfluxBackend.profile)
         model_store.verify(dir_b, receipt_b, profile=SdcppFlux2Backend.profile)
@@ -462,6 +463,74 @@ class ForgetDirectoryTests(unittest.TestCase):
                                   state_directory=self.state)
         self.assertTrue(result["forgotten"])
         self.assertTrue(result["unchanged"])
+
+    def test_forget_never_deletes_non_receipt_files_with_linked_prefix(self):
+        """Issue 2: a user file named linked-reference.txt must not be
+        deleted even if it is referenced by the configuration."""
+        directory = self.root / "model-a"
+        directory.mkdir()
+        (directory / "model.txt").write_text("fixture")
+        # A disposable user file that happens to share the "linked-" prefix.
+        user_file = self.root / "linked-reference.txt"
+        user_file.write_text("important user data")
+        # A file with the right prefix but wrong length (not 16 hex chars).
+        wrong_length = self.state / "installs" / "linked-abc.json"
+        wrong_length.parent.mkdir(parents=True)
+        wrong_length.write_text("not a generated receipt")
+        # A file with the right pattern but outside the installs directory.
+        outside = self.root / "linked-0123456789abcdef.json"
+        outside.write_text("outside private storage")
+        self.config.write_text(json.dumps({
+            "installations": [
+                {"installation": str(user_file), "modelDirectory": str(directory)},
+                {"installation": str(wrong_length), "modelDirectory": str(directory)},
+                {"installation": str(outside), "modelDirectory": str(directory)},
+            ],
+        }))
+        result = forget_directory(self.config, directory, state_directory=self.state)
+        self.assertTrue(result["forgotten"])
+        self.assertEqual(0, result["receiptsRemoved"])
+        # All three files survive; only the registration is removed.
+        self.assertTrue(user_file.exists())
+        self.assertTrue(wrong_length.exists())
+        self.assertTrue(outside.exists())
+        config = json.loads(self.config.read_text())
+        self.assertEqual(0, len(config["installations"]))
+
+    def test_forget_deletes_only_exact_generated_receipt_in_installs_dir(self):
+        """The exact linked-{16 hex}.json inside the private installs directory
+        is removed; everything else is preserved."""
+        directory = self.root / "model-a"
+        directory.mkdir()
+        (directory / "model.txt").write_text("fixture")
+        installs = self.state / "installs"
+        installs.mkdir(parents=True)
+        # The exact generated receipt: linked- + 16 hex + .json
+        generated = installs / "linked-0123456789abcdef.json"
+        model_store.verify(directory, generated, profile=MfluxBackend.profile)
+        # A near-miss: 16 hex chars but with a 'g' (not a hex digit).
+        non_hex = installs / "linked-0123456789abcdeg.json"
+        non_hex.write_text("not generated")
+        # A near-miss: 15 hex chars.
+        short = installs / "linked-0123456789abcde.json"
+        short.write_text("not generated")
+        # A near-miss: 17 hex chars.
+        long_name = installs / "linked-0123456789abcdef0.json"
+        long_name.write_text("not generated")
+        self.config.write_text(json.dumps({
+            "installations": [
+                {"installation": str(generated), "modelDirectory": str(directory)},
+                {"installation": str(non_hex), "modelDirectory": str(directory)},
+                {"installation": str(short), "modelDirectory": str(directory)},
+                {"installation": str(long_name), "modelDirectory": str(directory)},
+            ],
+        }))
+        result = forget_directory(self.config, directory, state_directory=self.state)
+        self.assertEqual(1, result["receiptsRemoved"])
+        self.assertFalse(generated.exists())
+        self.assertTrue(non_hex.exists())
+        self.assertTrue(short.exists())
+        self.assertTrue(long_name.exists())
 
 
 class ErrorStreamTests(unittest.TestCase):
