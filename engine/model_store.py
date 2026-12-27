@@ -139,8 +139,34 @@ def checked(receipt, root=None, profile=PROFILE):
 
 
 def accept(receipt, model_digest, evidence, profile=PROFILE):
+    """Record first-edit acceptance for the exact installation and recipe.
+    Acceptance ties to the versioned backend identifier and the verified
+    runner build (expansion plan A3): if the runner, recipe or component set
+    changes, only the affected acceptance is invalidated. A startup check
+    never writes success evidence; only a completed real edit calls this."""
     record = checked(receipt, profile=profile)
     if record["digest"] != model_digest:
         raise EngineError("installationChanged", "The prepared model changed during the edit.")
-    record["nativeAcceptance"] = {"backend": evidence["backend"], "width": evidence["width"], "height": evidence["height"]}
+    acceptance = {"backend": evidence["backend"], "width": evidence["width"], "height": evidence["height"]}
+    if evidence.get("runnerSha256"):
+        acceptance["runnerSha256"] = evidence["runnerSha256"]
+    record["nativeAcceptance"] = acceptance
     write_receipt(receipt, record)
+
+
+def acceptance_matches(record, backend_identifier, runner_sha256=None):
+    """Whether a receipt's recorded acceptance still matches the current
+    backend identifier and runner build. The versioned backend identifier
+    encodes the runner commit and recipe; a recorded runner SHA-256 must
+    additionally match the current build. A legacy receipt without a runner
+    pin matches on the identifier alone — it can still identify a supported
+    package, and a startup check never writes success evidence."""
+    acceptance = record.get("nativeAcceptance", {})
+    if acceptance.get("backend") != backend_identifier:
+        return False
+    recorded_runner = acceptance.get("runnerSha256")
+    if recorded_runner is not None:
+        return recorded_runner == runner_sha256
+    # Legacy receipt: the backend identifier already encodes the runner
+    # commit and recipe version, so matching it is sufficient.
+    return True

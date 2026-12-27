@@ -264,7 +264,7 @@ class SdcppBackend:
         if self.installation:
             record = model_store.checked(self.installation, Path(model_directory), profile=self.profile)
             result.update(modelDigest=record["digest"], acceptance="nativeEditPassed" if
-                          record.get("nativeAcceptance", {}).get("backend") == self.identifier else "unvalidated")
+                          model_store.acceptance_matches(record, self.identifier, self.runner_pin()) else "unvalidated")
         return result
 
     def fingerprint(self, root):
@@ -395,7 +395,7 @@ class SdcppPackageBackend(SdcppBackend):
         if self.installation:
             record = model_store.checked(self.installation, Path(model_directory), profile=self.profile)
             result.update(modelDigest=record["digest"], acceptance="nativeEditPassed" if
-                          record.get("nativeAcceptance", {}).get("backend") == self.identifier else "unvalidated")
+                          model_store.acceptance_matches(record, self.identifier, self.runner_pin()) else "unvalidated")
         return result
 
     @classmethod

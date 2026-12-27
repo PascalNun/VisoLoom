@@ -74,7 +74,7 @@ class MfluxBackend:
         if self.installation:
             record = model_store.checked(self.installation, model_directory)
             result.update(modelDigest=record["digest"], acceptance="nativeEditPassed" if
-                          record.get("nativeAcceptance", {}).get("backend") == self.identifier else "unvalidated")
+                          model_store.acceptance_matches(record, self.identifier) else "unvalidated")
         return result
 
     @staticmethod

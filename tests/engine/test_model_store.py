@@ -65,6 +65,46 @@ class ModelStoreTests(unittest.TestCase):
         # Explicit full re-verification clears old acceptance rather than trusting a changed receipt.
         self.assertNotIn("nativeAcceptance", model_store.verify(self.model, self.receipt))
 
+    def test_acceptance_matches_versioned_backend_identifier(self):
+        model_store.accept(self.receipt, self.record["digest"],
+                           {"backend": MfluxBackend.identifier, "width": 512, "height": 448})
+        record = model_store.checked(self.receipt)
+        self.assertTrue(model_store.acceptance_matches(record, MfluxBackend.identifier))
+        self.assertFalse(model_store.acceptance_matches(record, "some-other-backend"))
+
+    def test_acceptance_with_runner_pin_requires_matching_build(self):
+        model_store.accept(self.receipt, self.record["digest"],
+                           {"backend": MfluxBackend.identifier, "width": 512, "height": 448,
+                            "runnerSha256": "a" * 64})
+        record = model_store.checked(self.receipt)
+        self.assertTrue(model_store.acceptance_matches(record, MfluxBackend.identifier, "a" * 64))
+        self.assertFalse(model_store.acceptance_matches(record, MfluxBackend.identifier, "b" * 64))
+        self.assertFalse(model_store.acceptance_matches(record, MfluxBackend.identifier, None))
+
+    def test_legacy_acceptance_without_runner_pin_matches_on_identifier(self):
+        # A legacy receipt recorded before runner pins were tied to acceptance
+        # still identifies a supported package through its backend identifier.
+        model_store.accept(self.receipt, self.record["digest"],
+                           {"backend": MfluxBackend.identifier, "width": 512, "height": 448})
+        record = model_store.checked(self.receipt)
+        self.assertNotIn("runnerSha256", record["nativeAcceptance"])
+        self.assertTrue(model_store.acceptance_matches(record, MfluxBackend.identifier, "a" * 64))
+        self.assertTrue(model_store.acceptance_matches(record, MfluxBackend.identifier))
+
+    def test_acceptance_recorded_with_runner_pin(self):
+        model_store.accept(self.receipt, self.record["digest"],
+                           {"backend": MfluxBackend.identifier, "width": 512, "height": 448,
+                            "runnerSha256": "c" * 64})
+        record = model_store.checked(self.receipt)
+        self.assertEqual("c" * 64, record["nativeAcceptance"]["runnerSha256"])
+
+    def test_startup_check_never_writes_acceptance(self):
+        # checked() is read-only; only accept() writes success evidence.
+        before = self.receipt.read_bytes()
+        model_store.checked(self.receipt)
+        model_store.profile_of(self.receipt)
+        self.assertEqual(before, self.receipt.read_bytes())
+
     def test_installation_lock_excludes_workers_from_other_job_roots(self):
         jobs = self.root / "other-jobs"
         jobs.mkdir()

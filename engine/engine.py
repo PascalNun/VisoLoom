@@ -353,8 +353,12 @@ class Engine:
                         if evidence.get("sourceSha256") != source_hash or evidence.get("outputSha256") != output_hash:
                             raise EngineError("invalidResult", "The result does not match this job.")
                         if getattr(self.backend, "installation", None):
+                            evidence_acceptance = {"backend": self.backend.identifier, "width": width, "height": height}
+                            runner_pin = self.backend.runner_pin() if hasattr(self.backend, "runner_pin") else None
+                            if runner_pin:
+                                evidence_acceptance["runnerSha256"] = runner_pin
                             model_store.accept(self.backend.installation, model_digest,
-                                               {"backend": self.backend.identifier, "width": width, "height": height},
+                                               evidence_acceptance,
                                                profile=self.backend.profile)
                         record.update(state="completed", outputSha256=output_hash, outputBytes=len(output),
                                       consumedPasses=["reference"], result=evidence,
