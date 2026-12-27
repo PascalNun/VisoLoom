@@ -167,20 +167,26 @@ internal sealed class LocalModelsControl : Panel
                 // register it with the running engine (expansion plan A2).
                 // Gated components read their digest live with the saved token.
                 // A failure keeps the library entry; the user can retry.
+                // No ConfigureAwait(false) here: Eto's synchronization context
+                // marshal continuations back to the UI thread for details.Text.
+                string statusMessage;
                 try
                 {
                     var registered = await installer.VerifyAndRegisterAsync(report.Directory, lifetime,
-                        ConnectionSettings.HuggingFaceToken).ConfigureAwait(false);
-                    await LocalEngineHost.RefreshAsync(lifetime).ConfigureAwait(false);
-                    details.Text = "Files verified and registered. " + registered.ModelId +
+                        ConnectionSettings.HuggingFaceToken);
+                    await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
+                    statusMessage = "Files verified and registered. " + registered.ModelId +
                         " is available in Render.";
                 }
                 catch (ProviderException failure)
                 {
-                    details.Text = "Folder added, but verification failed: " + failure.Message +
+                    statusMessage = "Folder added, but verification failed: " + failure.Message +
                         " Fix the files or save a Hugging Face token, then choose the folder again.";
                 }
                 await RefreshAsync(report.Id);
+                // Set the status after RefreshAsync: ShowSelection overwrites
+                // details.Text with the folder summary.
+                details.Text = statusMessage;
             });
         };
         plan.Click += async (_, _) =>
@@ -201,7 +207,17 @@ internal sealed class LocalModelsControl : Panel
         remove.Click += async (_, _) =>
         {
             if (Selected is not { Configured: false } selected) return;
-            await RunAsync(async () => { await library.RemoveAsync(selected.Id, lifetime); await RefreshAsync(); });
+            await RunAsync(async () =>
+            {
+                // Forget location removes the library entry and any engine
+                // registration for this folder, so another copy of the same
+                // model can be registered (expansion plan A2). Model files
+                // are never deleted.
+                await library.RemoveAsync(selected.Id, lifetime);
+                await installer.ForgetDirectoryAsync(selected.Directory, lifetime);
+                await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
+                await RefreshAsync();
+            });
         };
         Load += async (_, _) =>
         {
@@ -740,13 +756,13 @@ internal sealed class LocalModelsControl : Panel
         {
             // Look up the receipt before uninstall removes the ledger entry,
             // then deregister from the engine configuration (expansion plan A2).
-            string? receipt = (await installer.InstallsAsync(lifetime).ConfigureAwait(false))
+            string? receipt = (await installer.InstallsAsync(lifetime))
                 .FirstOrDefault(entry => entry.Destination == destination)?.Receipt;
             await installer.UninstallAsync(destination, lifetime);
             if (receipt is not null)
             {
-                await installer.UnregisterAsync(receipt, lifetime).ConfigureAwait(false);
-                await LocalEngineHost.RefreshAsync(lifetime).ConfigureAwait(false);
+                await installer.UnregisterAsync(receipt, lifetime);
+                await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
             }
             await RefreshAsync();
             ShowInstallStatus("Downloaded files deleted.", package.Id);
@@ -766,13 +782,13 @@ internal sealed class LocalModelsControl : Panel
         if (confirmation != DialogResult.Yes) return;
         await RunAsync(async () =>
         {
-            string? receipt = (await installer.InstallsAsync(lifetime).ConfigureAwait(false))
+            string? receipt = (await installer.InstallsAsync(lifetime))
                 .FirstOrDefault(entry => entry.Destination == folder.Directory)?.Receipt;
             await installer.UninstallAsync(folder.Directory, lifetime);
             if (receipt is not null)
             {
-                await installer.UnregisterAsync(receipt, lifetime).ConfigureAwait(false);
-                await LocalEngineHost.RefreshAsync(lifetime).ConfigureAwait(false);
+                await installer.UnregisterAsync(receipt, lifetime);
+                await LocalEngineHost.RefreshAsync(() => coordinator?.IsBusy == true, lifetime);
             }
             await library.RemoveAsync(folder.Id, lifetime);
             await RefreshAsync();

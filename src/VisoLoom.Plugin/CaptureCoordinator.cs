@@ -421,6 +421,16 @@ internal sealed class CaptureCoordinator
         _ => GatewayConnections.Find(SelectedProvider)?.IsReady == true
     };
     public bool IsBusy => previewing || cancellation is not null;
+    // True when any document's coordinator has a render or preview in flight.
+    // Used by LocalEngineHost.RefreshAsync to defer a service restart until
+    // no job would be interrupted.
+    public static bool AnyBusy
+    {
+        get
+        {
+            lock (Sessions) return Sessions.Values.Any(session => session.IsBusy);
+        }
+    }
     public byte[]? PreviewPng => preview?.PreparedPng;
     public ResolutionPlan? PreviewPlan => preview?.Plan;
     public string? PreviewModelName => preview?.Choice.Model.Capabilities.DisplayName;

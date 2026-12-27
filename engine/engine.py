@@ -519,6 +519,43 @@ def verify_and_register(configuration, model_directory, receipt=None, state_dire
     return result
 
 
+def forget_directory(configuration, model_directory, state_directory=None):
+    """Remove a linked folder's engine registration and its auto-generated
+    receipt (expansion plan A2, "Forget location" path). Managed downloads
+    keep their ledger-tracked receipt; only linked-folder receipts named
+    linked-*.json are removed. Never deletes model files."""
+    configuration = Path(configuration).absolute()
+    model_directory = Path(model_directory).absolute()
+    if not configuration.is_file():
+        return {"forgotten": True, "unchanged": True}
+    private_directory(configuration.parent)
+    with WorkerLock(configuration.parent, ".registration.lock"):
+        config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
+        if not isinstance(config, dict):
+            raise EngineError("invalidStorage", "The engine configuration is unreadable.")
+        installations = config.get("installations", [])
+        if not isinstance(installations, list):
+            raise EngineError("invalidStorage", "The engine configuration has an invalid installation list.")
+        remaining = []
+        removed_receipts = []
+        for entry in installations:
+            if entry.get("modelDirectory") == str(model_directory):
+                receipt = entry.get("installation", "")
+                # Only remove auto-generated linked-folder receipts; managed
+                # download receipts stay for the ledger and reinstall path.
+                if Path(receipt).name.startswith("linked-"):
+                    removed_receipts.append(receipt)
+                continue
+            remaining.append(entry)
+        if len(remaining) == len(installations):
+            return {"forgotten": True, "unchanged": True}
+        config["installations"] = remaining
+        write_json(configuration, config)
+    for receipt in removed_receipts:
+        Path(receipt).unlink(missing_ok=True)
+    return {"forgotten": True, "unchanged": False, "receiptsRemoved": len(removed_receipts)}
+
+
 def unregister_installation(configuration, receipt):
     """Remove one installation entry from the desktop-owned configuration.
     Deregisters without deleting any files; unrelated entries are preserved.
@@ -546,7 +583,7 @@ def unregister_installation(configuration, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description="VisoLoom managed-engine prototype (developer tool)")
-    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models", "register", "unregister", "verify-and-register"])
+    parser.add_argument("action", choices=["check", "edit", "status", "cancel", "recover", "verify-model", "installed-models", "register", "unregister", "verify-and-register", "forget-directory"])
     parser.add_argument("--model-directory", type=Path)
     parser.add_argument("--installation", type=Path)
     parser.add_argument("--state-directory", type=Path, default=default_state_directory())
@@ -584,6 +621,12 @@ def main():
                 state_directory=args.state_directory,
                 token_reader=model_install._read_token)))
             return 0
+        if args.action == "forget-directory":
+            if args.configuration is None or args.model_directory is None:
+                parser.error("forget-directory requires --configuration and --model-directory")
+            print(json.dumps(forget_directory(args.configuration, args.model_directory,
+                                              state_directory=args.state_directory)))
+            return 0
         # Job control must work even if a model record has disappeared since launch.
         if args.action in {"status", "cancel", "recover"}:
             engine = Engine(args.state_directory)
@@ -619,10 +662,20 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 1 if result.get("state") in {"failed", "cancelled"} or result.get("available") is False else 0
     except EngineError as exc:
-        print(json.dumps({"code": exc.code, "message": exc.message}))
+        # The edit command's pre-flight errors stay on stdout with the "code"
+        # key: ManagedEngine.EditAsync reads them from the result stream. All
+        # other commands report errors on stderr with the "error" key, matching
+        # model_install.py and the C# FailureFromReport bridge.
+        if args.action == "edit":
+            print(json.dumps({"code": exc.code, "message": exc.message}))
+        else:
+            print(json.dumps({"error": exc.code, "message": exc.message}), file=sys.stderr)
         return 1
     except (OSError, ValueError, TypeError):
-        print(json.dumps({"code": "invalidInput", "message": "Check the local files and private storage."}))
+        if args.action == "edit":
+            print(json.dumps({"code": "invalidInput", "message": "Check the local files and private storage."}))
+        else:
+            print(json.dumps({"error": "invalidInput", "message": "Check the local files and private storage."}), file=sys.stderr)
         return 1
 
 

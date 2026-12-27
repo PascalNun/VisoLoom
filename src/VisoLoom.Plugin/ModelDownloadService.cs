@@ -105,7 +105,8 @@ internal sealed class ModelDownloadService
                 await installer.RegisterAsync(receipt, result.Destination, CancellationToken.None).ConfigureAwait(false);
                 // Restart the owned idle service so it picks up the new
                 // configuration; an externally owned process is left alone.
-                await LocalEngineHost.RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+                // A render in flight defers the restart to the next start.
+                await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.AnyBusy, CancellationToken.None).ConfigureAwait(false);
                 verified = true;
                 message = "Downloaded, verified and registered. The model is available in Render.";
             }

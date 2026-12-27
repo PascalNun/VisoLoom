@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from common import EngineError
 from engine import (MAX_INSTALLATIONS, MAX_CONFIG_BYTES, installed_models,
                     register_installation, unregister_installation,
-                    verify_and_register)
+                    verify_and_register, forget_directory)
 import model_install
 import model_store
 from mflux_backend import MfluxBackend
@@ -367,6 +367,159 @@ class VerifyAndRegisterTests(unittest.TestCase):
             self.assertEqual(self.state / "installs", receipt_path.parent)
         finally:
             model_install.PACKAGES.pop("test-verify-deterministic", None)
+
+
+class ForgetDirectoryTests(unittest.TestCase):
+    """Forget location removes the engine registration and linked receipt
+    without deleting model files (expansion plan A2, issue 3)."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        self.config = self.root / "connection.json"
+        self.state = self.root / "state"
+        self.state.mkdir()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_forget_removes_linked_registration_and_receipt(self):
+        directory = self.root / "model-a"
+        directory.mkdir()
+        (directory / "model.txt").write_text("fixture")
+        # Simulate a linked-folder registration with an auto-generated receipt.
+        linked_receipt = self.state / "installs" / "linked-abc123.json"
+        linked_receipt.parent.mkdir(parents=True)
+        model_store.verify(directory, linked_receipt, profile=MfluxBackend.profile)
+        self.config.write_text(json.dumps({
+            "installations": [{"installation": str(linked_receipt),
+                               "modelDirectory": str(directory)}],
+        }))
+        result = forget_directory(self.config, directory, state_directory=self.state)
+        self.assertTrue(result["forgotten"])
+        self.assertFalse(result["unchanged"])
+        self.assertEqual(1, result["receiptsRemoved"])
+        # Registration removed, receipt file removed, model files intact.
+        config = json.loads(self.config.read_text())
+        self.assertEqual(0, len(config["installations"]))
+        self.assertFalse(linked_receipt.exists())
+        self.assertTrue(directory.exists())
+        self.assertTrue((directory / "model.txt").exists())
+
+    def test_forget_keeps_managed_download_receipt(self):
+        directory = self.root / "model-a"
+        directory.mkdir()
+        (directory / "model.txt").write_text("fixture")
+        # A managed download receipt does not start with "linked-".
+        managed_receipt = self.state / "installs" / "flux2-klein-4b-gguf.json"
+        managed_receipt.parent.mkdir(parents=True)
+        model_store.verify(directory, managed_receipt, profile=MfluxBackend.profile)
+        self.config.write_text(json.dumps({
+            "installations": [{"installation": str(managed_receipt),
+                               "modelDirectory": str(directory)}],
+        }))
+        result = forget_directory(self.config, directory, state_directory=self.state)
+        self.assertTrue(result["forgotten"])
+        self.assertFalse(result["unchanged"])
+        self.assertEqual(0, result["receiptsRemoved"])
+        # Registration removed but the managed receipt file is kept.
+        config = json.loads(self.config.read_text())
+        self.assertEqual(0, len(config["installations"]))
+        self.assertTrue(managed_receipt.exists())
+
+    def test_forget_preserves_unrelated_entries(self):
+        dir_a = self.root / "model-a"
+        dir_b = self.root / "model-b"
+        for d in (dir_a, dir_b):
+            d.mkdir()
+            (d / "model.txt").write_text("fixture")
+        receipt_a = self.state / "installs" / "linked-aaa.json"
+        receipt_b = self.state / "installs" / "linked-bbb.json"
+        receipt_a.parent.mkdir(parents=True)
+        model_store.verify(dir_a, receipt_a, profile=MfluxBackend.profile)
+        model_store.verify(dir_b, receipt_b, profile=SdcppFlux2Backend.profile)
+        self.config.write_text(json.dumps({
+            "installations": [
+                {"installation": str(receipt_a), "modelDirectory": str(dir_a)},
+                {"installation": str(receipt_b), "modelDirectory": str(dir_b)},
+            ],
+        }))
+        forget_directory(self.config, dir_a, state_directory=self.state)
+        config = json.loads(self.config.read_text())
+        self.assertEqual(1, len(config["installations"]))
+        self.assertEqual(str(dir_b), config["installations"][0]["modelDirectory"])
+        self.assertFalse(receipt_a.exists())
+        self.assertTrue(receipt_b.exists())
+
+    def test_forget_absent_directory_is_noop(self):
+        self.config.write_text(json.dumps({"installations": []}))
+        result = forget_directory(self.config, self.root / "absent", state_directory=self.state)
+        self.assertTrue(result["forgotten"])
+        self.assertTrue(result["unchanged"])
+
+    def test_forget_missing_config_is_noop(self):
+        result = forget_directory(self.root / "absent.json", self.root / "model",
+                                  state_directory=self.state)
+        self.assertTrue(result["forgotten"])
+        self.assertTrue(result["unchanged"])
+
+
+class ErrorStreamTests(unittest.TestCase):
+    """Issue 4: engine.py reports errors on stderr with the "error" key for
+    bridge commands, matching model_install.py and the C# FailureFromReport.
+    The edit command keeps its stdout+"code" protocol for ManagedEngine."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def _run_cli(self, *args):
+        import subprocess
+        engine_path = Path(__file__).resolve().parents[2] / "engine" / "engine.py"
+        return subprocess.run(
+            [sys.executable, "-I", str(engine_path), *args],
+            capture_output=True, text=True, timeout=15)
+
+    def test_register_error_goes_to_stderr_with_error_key(self):
+        result = self._run_cli("register",
+                               "--configuration", str(self.root / "config.json"),
+                               "--installation", str(self.root / "absent.json"),
+                               "--model-directory", str(self.root))
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout.strip())
+        error = json.loads(result.stderr.strip())
+        self.assertIn("error", error)
+        self.assertIn("message", error)
+        self.assertNotIn("code", error)
+
+    def test_verify_and_register_error_goes_to_stderr(self):
+        folder = self.root / "unknown"
+        folder.mkdir()
+        (folder / "random.gguf").write_bytes(b"fixture")
+        result = self._run_cli("verify-and-register",
+                               "--configuration", str(self.root / "config.json"),
+                               "--model-directory", str(folder),
+                               "--state-directory", str(self.root / "state"))
+        self.assertEqual(1, result.returncode)
+        error = json.loads(result.stderr.strip())
+        self.assertEqual("unknownModel", error["error"])
+        self.assertIn("message", error)
+
+    def test_forget_directory_error_goes_to_stderr(self):
+        # A malformed config triggers an EngineError on the forget path.
+        config = self.root / "config.json"
+        config.write_text('{"installations": "not-a-list"}')
+        folder = self.root / "model"
+        folder.mkdir()
+        result = self._run_cli("forget-directory",
+                               "--configuration", str(config),
+                               "--model-directory", str(folder))
+        self.assertEqual(1, result.returncode)
+        error = json.loads(result.stderr.strip())
+        self.assertIn("error", error)
 
 
 if __name__ == "__main__":

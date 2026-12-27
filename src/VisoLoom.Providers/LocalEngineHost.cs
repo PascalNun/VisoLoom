@@ -57,7 +57,20 @@ public static class LocalEngineHost
         try
         {
             if (Volatile.Read(ref current) is { } running && IsRunning(running.Process))
-                return running.Credentials;
+            {
+                // A refresh was deferred because a render was in flight. Now
+                // that StartAsync is called again, perform the restart so the
+                // service picks up the updated configuration.
+                if (refreshPending)
+                {
+                    refreshPending = false;
+                    await StopOwnedSessionAsync(running).ConfigureAwait(false);
+                }
+                else
+                {
+                    return running.Credentials;
+                }
+            }
             Interlocked.Exchange(ref current, null)?.Process.Dispose();
 
             if (!CanStart)
@@ -146,36 +159,49 @@ public static class LocalEngineHost
         catch (InvalidOperationException) { return false; }
     }
 
+    // Set when a refresh was requested while a render was in flight. The next
+    // StartAsync call performs the restart before returning the session, so
+    // the updated configuration is picked up without interrupting the job.
+    private static bool refreshPending;
+
     // After a model is registered or deregistered, the running service holds
     // the old configuration in memory. A controlled restart of the owned idle
     // service picks up the new inventory without loading weights (expansion
-    // plan A2.5). An externally owned process is never stopped; simultaneous
+    // plan A2.5). An externally owned process is never stopped. When a render
+    // is in flight (isBusy returns true), the restart is deferred: the next
+    // StartAsync call performs it before handing out the session. Simultaneous
     // refreshes coalesce on the startup semaphore.
-    public static async Task RefreshAsync(CancellationToken ct)
+    public static async Task RefreshAsync(Func<bool> isBusy, CancellationToken ct)
     {
         await Startup.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (Volatile.Read(ref current) is not { } session || !IsRunning(session.Process))
                 return; // Not running or not owned; nothing to refresh.
-            // Stop only the process this session started. The old process
-            // exits when its stdin closes; a short grace period covers an
-            // in-flight installation check, then a kill ensures no orphan.
-            Interlocked.Exchange(ref current, null);
-            try
+            if (isBusy())
             {
-                await session.Process.StandardInput.DisposeAsync().ConfigureAwait(false);
-                using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await session.Process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+                refreshPending = true;
+                return; // Defer: never interrupt a running render.
             }
-            catch (OperationCanceledException)
-            {
-                if (IsRunning(session.Process)) session.Process.Kill(entireProcessTree: true);
-            }
-            finally { session.Process.Dispose(); }
+            refreshPending = false;
+            await StopOwnedSessionAsync(session).ConfigureAwait(false);
         }
         finally { Startup.Release(); }
-        // StartAsync re-acquires the semaphore; the next render or Settings
-        // refresh starts the service with the updated configuration.
+    }
+
+    private static async Task StopOwnedSessionAsync(Session session)
+    {
+        Interlocked.Exchange(ref current, null);
+        try
+        {
+            await session.Process.StandardInput.DisposeAsync().ConfigureAwait(false);
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await session.Process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsRunning(session.Process)) session.Process.Kill(entireProcessTree: true);
+        }
+        finally { session.Process.Dispose(); }
     }
 }

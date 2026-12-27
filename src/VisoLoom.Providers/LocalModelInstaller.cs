@@ -78,6 +78,16 @@ public sealed class LocalModelInstaller
              "--installation", EngineRuntime.HostPath(receipt)], ct).ConfigureAwait(false);
     }
 
+    // Forget location: remove a linked folder's engine registration and its
+    // auto-generated receipt. Managed download receipts stay for the ledger.
+    public async Task ForgetDirectoryAsync(string modelDirectory, CancellationToken ct = default)
+    {
+        await RunEngineBoundedAsync<JsonElement>("forget-directory",
+            ["--configuration", EngineRuntime.HostPath(connection),
+             "--model-directory", EngineRuntime.HostPath(modelDirectory),
+             "--state-directory", StateDirectory], ct).ConfigureAwait(false);
+    }
+
     // The Use existing files… path: verify a linked folder against its
     // reviewed manifest and register it with the engine in one operation.
     // Gated package components read their digest live with the user's token,
