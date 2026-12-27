@@ -460,7 +460,7 @@ public sealed class FalImageProviderTests
         Assert.True(json.TryGetProperty("schema", out var schema), "schema");
         Assert.True(FalModelMatcher.TryResolve(schema, openapi, [], 0, out var submission, out var submissionRejection), "resolve: " + submissionRejection);
         Assert.Equal(new[] { "status", "request_id" }, submission.GetProperty("required").EnumerateArray().Select(item => item.GetString()).ToArray());
-        var resultRef = "{"$ref": "#/components/schemas/EditOutput"}";
+        var resultRef = "{\"$ref\": \"#/components/schemas/EditOutput\"}";
         Assert.True(FalModelMatcher.TryResolve(Parse(resultRef), openapi, [], 0, out var output, out var outputRejection), "resolve output: " + outputRejection);
     }
 
