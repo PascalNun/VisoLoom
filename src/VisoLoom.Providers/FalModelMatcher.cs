@@ -359,14 +359,30 @@ internal static class FalModelMatcher
         JsonElement output = submission;
         if (IsQueueStatus(submission))
         {
-            if (!openapi.TryGetProperty("paths", out var paths) || paths.ValueKind != JsonValueKind.Object ||
-                !paths.TryGetProperty(operationPath + "/requests/{request_id}", out var result) ||
-                result.ValueKind != JsonValueKind.Object ||
-                !result.TryGetProperty("get", out var getResult) || getResult.ValueKind != JsonValueKind.Object ||
-                !TryGetJsonSchema(getResult, out var resultSchema) ||
-                !TryResolve(resultSchema, openapi, [], 0, out output, out rejection))
+            if (!openapi.TryGetProperty("paths", out var paths) || paths.ValueKind != JsonValueKind.Object)
             {
-                rejection = "invalidResultDefinition:" + operationPath;
+                rejection = "resultPaths";
+                return false;
+            }
+            if (!paths.TryGetProperty(operationPath + "/requests/{request_id}", out var result) ||
+                result.ValueKind != JsonValueKind.Object)
+            {
+                rejection = "resultPath:" + operationPath;
+                return false;
+            }
+            if (!result.TryGetProperty("get", out var getResult) || getResult.ValueKind != JsonValueKind.Object)
+            {
+                rejection = "resultGet";
+                return false;
+            }
+            if (!TryGetJsonSchema(getResult, out var resultSchema))
+            {
+                rejection = "resultSchema";
+                return false;
+            }
+            if (!TryResolve(resultSchema, openapi, [], 0, out output, out rejection))
+            {
+                rejection = "resultResolve:" + rejection;
                 return false;
             }
         }
