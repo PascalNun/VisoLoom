@@ -44,7 +44,7 @@ If a drawing contains sensitive labels, hide them in Rhino and update the previe
 
 ### Export a render and its Rhino maps
 
-Select a finished image and click **Export…** beside its caption. Choose PNG, Photoshop or OpenRaster in the system Save dialog. PNG is selected by default. For a folder of separate files, choose **More… → Export PNG folder…**.
+Select a finished image and click **Export…** beside its caption. Choose PNG, Photoshop or OpenRaster in the system Save dialog. PNG is selected by default. The suggested filename uses the saved view name and the export date and time. For a folder of separate files, choose **More… → Export PNG folder…**.
 
 | Format | Output |
 | --- | --- |

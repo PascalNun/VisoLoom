@@ -788,9 +788,7 @@ internal sealed class PanelImages : Panel
             return;
         }
 
-        string fileName = item is not null
-            ? item.Output.Metadata.IsUnchangedReference ? "VisoLoom-reference.png" : "VisoLoom-render.png"
-            : Path.GetFileName(row!.ImagePath);
+        string suggestedName = RenderExportName.Suggest(item?.Capture.ViewName ?? row?.ViewName, DateTimeOffset.Now);
         var record = savedComparison;
         var store = selectedComparisonStore;
         bool canExportLayers = item is not null || record is not null && store is not null;
@@ -803,7 +801,7 @@ internal sealed class PanelImages : Panel
                 path = picker.ShowDialog(this) == DialogResult.Ok ? picker.Directory : null;
             }
             else
-                path = ChooseExportFile(fileName, canExportLayers);
+                path = ChooseExportFile(suggestedName, canExportLayers);
             if (path is null) return;
             if (!folder && Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase))
             {
@@ -851,18 +849,22 @@ internal sealed class PanelImages : Panel
             SetNote($"Exported {Path.GetFileName(exported)}.", exported);
     }
 
-    private string? ChooseExportFile(string fileName, bool canExportLayers)
+    private string? ChooseExportFile(string suggestedName, bool canExportLayers)
     {
         using var picker = new SaveFileDialog
         {
             Title = "Export VisoLoom render",
-            FileName = Path.GetFileNameWithoutExtension(fileName)
+            FileName = suggestedName
         };
-        picker.Filters.Add(new FileFilter("PNG image (.png)", ".png"));
+        // Older Rhino Mac save panels retain the previous extension on a format
+        // change. Leave extensions unrestricted there and apply the chosen
+        // format to the final name below, before checking for replacement.
+        bool mac = OperatingSystem.IsMacOS();
+        picker.Filters.Add(new FileFilter("PNG image (.png)", mac ? "*" : ".png"));
         if (canExportLayers)
         {
-            picker.Filters.Add(new FileFilter("Photoshop (.psd)", ".psd"));
-            picker.Filters.Add(new FileFilter("OpenRaster (.ora)", ".ora"));
+            picker.Filters.Add(new FileFilter("Photoshop (.psd)", mac ? "*" : ".psd"));
+            picker.Filters.Add(new FileFilter("OpenRaster (.ora)", mac ? "*" : ".ora"));
         }
         picker.CurrentFilterIndex = 0;
         if (picker.ShowDialog(this) != DialogResult.Ok) return null;
@@ -878,11 +880,11 @@ internal sealed class PanelImages : Panel
             _ when canExportLayers && hasFormatSuffix => suffix,
             _ => ".png"
         };
-        if (suffix == extension) return path;
+        string corrected = RenderExportName.ForFormat(path, extension);
+        if (corrected == path) return path;
 
-        // Some handlers return the name before applying the filter. Preserve
-        // dots in the title and confirm replacement against the final path.
-        string corrected = hasFormatSuffix ? Path.ChangeExtension(path, extension) : path + extension;
+        // The native dialog confirmed the name it returned. Check replacement
+        // separately if applying the chosen format changes the destination.
         return !File.Exists(corrected) || MessageBox.Show(this,
             $"Replace {Path.GetFileName(corrected)}?", "VisoLoom · Export render",
             MessageBoxButtons.YesNo) == DialogResult.Yes ? corrected : null;
