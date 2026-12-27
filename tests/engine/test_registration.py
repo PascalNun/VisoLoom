@@ -14,6 +14,7 @@ from common import EngineError
 from engine import (MAX_INSTALLATIONS, MAX_CONFIG_BYTES, installed_models,
                     register_installation, unregister_installation,
                     verify_and_register, forget_directory)
+import engine
 import model_install
 import model_store
 from mflux_backend import MfluxBackend
@@ -405,10 +406,10 @@ class ForgetDirectoryTests(unittest.TestCase):
         result = forget_directory(self.config, directory, state_directory=self.state)
         self.assertTrue(result["forgotten"])
         self.assertFalse(result["unchanged"])
-        self.assertEqual(1, result["receiptsRemoved"])
+        self.assertEqual(int(os.unlink in os.supports_dir_fd), result["receiptsRemoved"])
         config = json.loads(self.config.read_text())
         self.assertEqual(0, len(config["installations"]))
-        self.assertFalse(linked_receipt.exists())
+        self.assertEqual(os.unlink not in os.supports_dir_fd, linked_receipt.exists())
         self.assertTrue(directory.exists())
         self.assertTrue((directory / "model.txt").exists())
 
@@ -453,7 +454,7 @@ class ForgetDirectoryTests(unittest.TestCase):
         config = json.loads(self.config.read_text())
         self.assertEqual(1, len(config["installations"]))
         self.assertEqual(str(dir_b), config["installations"][0]["modelDirectory"])
-        self.assertFalse(receipt_a.exists())
+        self.assertEqual(os.unlink not in os.supports_dir_fd, receipt_a.exists())
         self.assertTrue(receipt_b.exists())
 
     def test_forget_absent_directory_is_noop(self):
@@ -549,8 +550,8 @@ class ForgetDirectoryTests(unittest.TestCase):
             ],
         }))
         result = forget_directory(self.config, directory, state_directory=self.state)
-        self.assertEqual(1, result["receiptsRemoved"])
-        self.assertFalse(generated.exists())
+        self.assertEqual(int(os.unlink in os.supports_dir_fd), result["receiptsRemoved"])
+        self.assertEqual(os.unlink not in os.supports_dir_fd, generated.exists())
         self.assertTrue(other.exists())
         self.assertTrue(non_hex.exists())
 
@@ -598,6 +599,46 @@ class ForgetDirectoryTests(unittest.TestCase):
         with self.assertRaises(EngineError) as thrown:
             forget_directory(self.config, directory, state_directory=self.state)
         self.assertEqual("invalidStorage", thrown.exception.code)
+
+
+    @unittest.skipUnless(os.unlink in os.supports_dir_fd, "Directory-relative unlink is unavailable")
+    def test_forget_keeps_files_in_replacement_storage_directory(self):
+        directory = self.root / "model-a"
+        receipt = self._expected_receipt(directory)
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text("original receipt")
+        self.config.write_text(json.dumps({
+            "installations": [{"installation": str(receipt), "modelDirectory": str(directory)}],
+        }))
+        moved = self.root / "moved-installs"
+        write_config = engine.write_json
+
+        def replace_installs(path, value):
+            write_config(path, value)
+            receipt.parent.rename(moved)
+            receipt.parent.mkdir()
+            receipt.write_text("replacement directory contents")
+
+        with patch("engine.write_json", side_effect=replace_installs):
+            report = forget_directory(self.config, directory, state_directory=self.state)
+        self.assertEqual(1, report["receiptsRemoved"])
+        self.assertFalse((moved / receipt.name).exists())
+        self.assertEqual("replacement directory contents", receipt.read_text())
+        self.assertEqual([], json.loads(self.config.read_text())["installations"])
+
+    def test_forget_deregisters_without_directory_relative_unlink(self):
+        directory = self.root / "model-a"
+        receipt = self._expected_receipt(directory)
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text("original receipt")
+        self.config.write_text(json.dumps({
+            "installations": [{"installation": str(receipt), "modelDirectory": str(directory)}],
+        }))
+        with patch.object(os, "supports_dir_fd", set()):
+            report = forget_directory(self.config, directory, state_directory=self.state)
+        self.assertEqual(0, report["receiptsRemoved"])
+        self.assertTrue(receipt.exists())
+        self.assertEqual([], json.loads(self.config.read_text())["installations"])
 
 
 class ErrorStreamTests(unittest.TestCase):

@@ -421,16 +421,10 @@ internal sealed class CaptureCoordinator
         _ => GatewayConnections.Find(SelectedProvider)?.IsReady == true
     };
     public bool IsBusy => previewing || cancellation is not null;
-    // True when any document's coordinator has a render or preview in flight.
-    // Used by LocalEngineHost.RefreshAsync to defer a service restart until
-    // no job would be interrupted.
-    public static bool AnyBusy
-    {
-        get
-        {
-            lock (Sessions) return Sessions.Values.Any(session => session.IsBusy);
-        }
-    }
+    // A render can outlive its Rhino document. Count engine use until the
+    // operation finishes so closing a document cannot permit an early refresh.
+    private static int activeLocalOperations;
+    public static bool HasActiveLocalOperations => Volatile.Read(ref activeLocalOperations) != 0;
     public byte[]? PreviewPng => preview?.PreparedPng;
     public ResolutionPlan? PreviewPlan => preview?.Plan;
     public string? PreviewModelName => preview?.Choice.Model.Capabilities.DisplayName;
@@ -1006,8 +1000,10 @@ internal sealed class CaptureCoordinator
     {
         if (!automaticConnection)
             return;
-        var connection = await LocalEngineHost.FindAsync(ct).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("The local service is unavailable. See Local setup in Settings.");
+        var connection = hostedConnection is not null
+            ? await LocalEngineHost.StartAsync(ct).ConfigureAwait(false)
+            : await LocalEngineHost.FindAsync(ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The local service is unavailable. See Local setup in Settings.");
         await OnUi(() =>
         {
             ct.ThrowIfCancellationRequested();
@@ -1115,13 +1111,16 @@ internal sealed class CaptureCoordinator
         var captured = prepared.Capture;
         var plan = prepared.Plan;
         var intent = prepared.Intent;
+        bool usesLocalEngine = choice.ProviderId is "local" or "managed";
+        if (usesLocalEngine)
+            Interlocked.Increment(ref activeLocalOperations);
         try
         {
             // Cloud jobs go to their own provider origin; only local and managed
             // jobs need this computer's engine connection to be where the
             // preview planned it. A cloud destination is never the loopback
             // endpoint, and no local refresh belongs before a cloud submission.
-            if (choice.ProviderId is "local" or "managed")
+            if (usesLocalEngine)
             {
                 await RefreshAutomaticConnectionAsync(reconnect: false, ct).ConfigureAwait(false);
                 if (Endpoint != choice.Destination)
@@ -1273,6 +1272,8 @@ internal sealed class CaptureCoordinator
         }
         finally
         {
+            if (usesLocalEngine)
+                Interlocked.Decrement(ref activeLocalOperations);
             await OnUi(() =>
             {
                 cancellation?.Dispose();
@@ -1309,6 +1310,7 @@ internal sealed class CaptureCoordinator
 
     private async Task ReconnectAsync(CapturedScene captured, ResolutionPlan plan, string directory, CancellationToken ct)
     {
+        Interlocked.Increment(ref activeLocalOperations);
         try
         {
             await RefreshAutomaticConnectionAsync(reconnect: true, ct).ConfigureAwait(false);
@@ -1343,6 +1345,7 @@ internal sealed class CaptureCoordinator
         }
         finally
         {
+            Interlocked.Decrement(ref activeLocalOperations);
             await OnUi(() =>
             {
                 cancellation?.Dispose();

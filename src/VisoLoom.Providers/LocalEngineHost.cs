@@ -25,51 +25,11 @@ public static class LocalEngineHost
     public static bool IsRunning(LocalDevelopmentCredentials connection) =>
         Volatile.Read(ref current) is { } session && ReferenceEquals(session.Credentials, connection) && IsRunning(session.Process);
 
-    // Deferred refresh state. refreshPending stays true for the entire
-    // refresh — from deferral through the stop — so FindAsync always
-    // coordinates through the startup lock while a refresh is active. The
-    // busy check is stored so StartAsync, FindAsync and the background
-    // poller can re-check under the lock: another document may have started
-    // a render since the deferral.
-    private static volatile bool refreshPending;
-    private static Func<bool>? refreshBusyCheck;
-    private static CancellationTokenSource? refreshPoller;
+    private static Session? deferredRefresh;
 
-    // When a refresh is pending, FindAsync coordinates through the same
-    // startup lock as the poller and StartAsync. The poller holds the lock
-    // for the entire stop, so acquiring it means any in-progress stop has
-    // completed. Under the lock: if the service is running and a render is
-    // in flight, return the existing credentials and let the poller finish
-    // the restart when the engine becomes idle. Otherwise, stop any stale
-    // service and start a fresh one with the updated configuration, so a
-    // render never fails with "service unavailable" during a refresh.
-    public static async Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken ct)
-    {
-        if (refreshPending)
-        {
-            await Startup.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                if (Volatile.Read(ref current) is { } session && IsRunning(session.Process))
-                {
-                    if (refreshBusyCheck?.Invoke() == true)
-                        return session.Credentials; // Render in flight; poller defers.
-                    refreshPoller?.Cancel();
-                    await StopOwnedSessionAsync(session).ConfigureAwait(false);
-                }
-                refreshPending = false;
-                refreshPoller?.Cancel();
-                // The service is stopped or was never running. Start a fresh
-                // one with the updated configuration rather than returning
-                // null and failing the render.
-                return await StartLockedAsync(ct).ConfigureAwait(false);
-            }
-            finally { Startup.Release(); }
-        }
-        return Volatile.Read(ref current) is { } s && IsRunning(s.Process)
-            ? s.Credentials
-            : await LocalDevelopmentConnection.FindAsync(ct).ConfigureAwait(false);
-    }
+    public static async Task<LocalDevelopmentCredentials?> FindAsync(CancellationToken ct) =>
+        await ConnectOwnedAsync(startIfNeeded: false, ct).ConfigureAwait(false)
+        ?? await LocalDevelopmentConnection.FindAsync(ct).ConfigureAwait(false);
 
     public static async Task<IReadOnlyList<ManagedModelDefinition>> InstalledModelsAsync()
     {
@@ -92,31 +52,22 @@ public static class LocalEngineHost
         { return []; }
     }
 
-    public static async Task<LocalDevelopmentCredentials> StartAsync(CancellationToken ct)
+    public static async Task<LocalDevelopmentCredentials> StartAsync(CancellationToken ct) =>
+        (await ConnectOwnedAsync(startIfNeeded: true, ct).ConfigureAwait(false))!;
+
+    private static async Task<LocalDevelopmentCredentials?> ConnectOwnedAsync(bool startIfNeeded, CancellationToken ct)
     {
+        // Even a lookup must wait until an immediate or deferred stop releases
+        // the gate. The caller can then start a replacement for an owned session.
         await Startup.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (Volatile.Read(ref current) is { } running && IsRunning(running.Process))
-            {
-                // A refresh was deferred because a render was in flight.
-                // Re-check under the lock: another document may have started
-                // a render since the deferral. If still busy, return the
-                // existing session and let the background poller finish the
-                // restart when the engine becomes idle.
-                if (refreshPending)
-                {
-                    if (refreshBusyCheck?.Invoke() == true)
-                        return running.Credentials;
-                    refreshPoller?.Cancel();
-                    await StopOwnedSessionAsync(running).ConfigureAwait(false);
-                    refreshPending = false;
-                }
-                else
-                {
-                    return running.Credentials;
-                }
-            }
+                return running.Credentials;
+            if (!startIfNeeded)
+                return null;
+
+            deferredRefresh = null;
             Interlocked.Exchange(ref current, null)?.Process.Dispose();
             return await StartLockedAsync(ct).ConfigureAwait(false);
         }
@@ -211,76 +162,55 @@ public static class LocalEngineHost
         catch (InvalidOperationException) { return false; }
     }
 
-    // After a model is registered or deregistered, the running service holds
-    // the old configuration in memory. A controlled restart of the owned idle
-    // service picks up the new inventory without loading weights (expansion
-    // plan A2.5). An externally owned process is never stopped. When any
-    // document has a render in flight, the restart is deferred and a
-    // background poller performs it once the engine is idle, so a healthy
-    // existing connection does not leave the refresh pending indefinitely.
     public static async Task RefreshAsync(Func<bool> isBusy, CancellationToken ct)
     {
         await Startup.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (Volatile.Read(ref current) is not { } session || !IsRunning(session.Process))
-                return; // Not running or not owned; nothing to refresh.
-            refreshBusyCheck = isBusy;
-            if (isBusy())
-            {
-                refreshPending = true;
-                StartRefreshPoller();
-                return; // Defer: never interrupt a running render.
-            }
-            refreshPoller?.Cancel();
-            await StopOwnedSessionAsync(session).ConfigureAwait(false);
-            refreshPending = false;
+            if (Volatile.Read(ref current) is not { } session)
+                return;
+            if (await RefreshIfIdleLockedAsync(session, isBusy).ConfigureAwait(false))
+                return;
+            if (ReferenceEquals(deferredRefresh, session))
+                return;
+
+            deferredRefresh = session;
+            _ = RefreshWhenIdleAsync(session, isBusy);
         }
         finally { Startup.Release(); }
     }
 
-    // Polls until no document has a render in flight, then performs the
-    // deferred restart under the startup lock. The busy check is re-evaluated
-    // under the lock so a render that starts between polls is never
-    // interrupted. refreshPending stays true for the entire stop so FindAsync
-    // keeps coordinating through the lock until the stop completes. The
-    // poller exits when the refresh completes, is cancelled by a newer
-    // refresh, or the service stops.
-    private static void StartRefreshPoller()
+    private static async Task RefreshWhenIdleAsync(Session session, Func<bool> isBusy)
     {
-        refreshPoller?.Cancel();
-        refreshPoller = new CancellationTokenSource();
-        var token = refreshPoller.Token;
-        _ = Task.Run(async () =>
+        while (true)
         {
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            await Startup.WaitAsync().ConfigureAwait(false);
             try
             {
-                while (!token.IsCancellationRequested)
-                {
-                    await Task.Delay(2000, token).ConfigureAwait(false);
-                    await Startup.WaitAsync(token).ConfigureAwait(false);
-                    try
-                    {
-                        if (!refreshPending) return;
-                        if (Volatile.Read(ref current) is not { } session || !IsRunning(session.Process))
-                        {
-                            refreshPending = false;
-                            return;
-                        }
-                        // Re-check under the lock: a render may have started
-                        // on another document since the last poll.
-                        if (refreshBusyCheck?.Invoke() == true)
-                            continue; // Still busy; keep polling.
-                        refreshPoller?.Cancel();
-                        await StopOwnedSessionAsync(session).ConfigureAwait(false);
-                        refreshPending = false;
-                        return;
-                    }
-                    finally { Startup.Release(); }
-                }
+                if (!ReferenceEquals(deferredRefresh, session) ||
+                    await RefreshIfIdleLockedAsync(session, isBusy).ConfigureAwait(false))
+                    return;
             }
-            catch (OperationCanceledException) { }
-        });
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception)
+            {
+                Trace.TraceWarning("Could not reload the local engine after a model change: {0}", ex.Message);
+                return;
+            }
+            finally { Startup.Release(); }
+        }
+    }
+
+    private static async Task<bool> RefreshIfIdleLockedAsync(Session session, Func<bool> isBusy)
+    {
+        // The deferred check belongs to this process. A replacement already
+        // read the latest configuration and must not be stopped by that check.
+        if (IsRunning(session.Process) && isBusy())
+            return false;
+        deferredRefresh = null;
+        if (IsRunning(session.Process))
+            await StopOwnedSessionAsync(session).ConfigureAwait(false);
+        return true;
     }
 
     private static async Task StopOwnedSessionAsync(Session session)
@@ -294,7 +224,12 @@ public static class LocalEngineHost
         }
         catch (OperationCanceledException)
         {
-            if (IsRunning(session.Process)) session.Process.Kill(entireProcessTree: true);
+            if (IsRunning(session.Process))
+            {
+                session.Process.Kill(entireProcessTree: true);
+                using var killed = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await session.Process.WaitForExitAsync(killed.Token).ConfigureAwait(false);
+            }
         }
         finally { session.Process.Dispose(); }
     }

@@ -1,6 +1,7 @@
 """Local engine prototype. No listener, downloads, Rhino imports or ML imports here."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -519,35 +520,52 @@ def verify_and_register(configuration, model_directory, receipt=None, state_dire
     return result
 
 
+@contextmanager
+def open_receipt_directory(directory):
+    if any(p.is_symlink() for p in (directory, *directory.parents)):
+        raise EngineError("invalidStorage", "Receipt storage must not use symbolic links.")
+    if (os.open not in os.supports_dir_fd or os.unlink not in os.supports_dir_fd or
+            not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY")):
+        # A stale receipt is harmless. Avoid an absolute-path deletion on
+        # platforms where the standard library cannot pin its parent.
+        yield None
+        return
+
+    # Open each component relative to its live parent so no component can be
+    # redirected through a symbolic link between validation and deletion.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(directory.anchor, flags)
+    try:
+        try:
+            for part in directory.parts[1:]:
+                if part == "..":
+                    raise EngineError("invalidStorage", "Use an absolute receipt storage path without parent traversal.")
+                child = os.open(part, flags, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+        except FileNotFoundError:
+            yield None
+        except NotADirectoryError as exc:
+            raise EngineError("invalidStorage", "Receipt storage must use real directories.") from exc
+        else:
+            yield descriptor
+    finally:
+        os.close(descriptor)
+
+
 def forget_directory(configuration, model_directory, state_directory=None):
-    """Remove a linked folder's engine registration and its auto-generated
-    receipt (expansion plan A2, "Forget location" path). Managed downloads
-    keep their ledger-tracked receipt. The receipt is deleted only when its
-    path exactly matches the deterministic path generated from the folder
-    being forgotten — linked-{sha256(directory)[:16]}.json inside VisoLoom's
-    private installs directory. Symbolic links are rejected at every step,
-    matching receipt creation: a symlinked receipt, a symlinked installs
-    directory, or a symlinked parent redirects nothing. Another folder's
-    receipt, a user file, or a path outside private storage is never
-    deleted. Model files are never deleted."""
+    """Deregister a model folder and remove its generated receipt when the
+    storage directory can be held open through the deletion."""
     configuration = Path(configuration).absolute()
     model_directory = Path(model_directory).absolute()
     if not configuration.is_file():
         return {"forgotten": True, "unchanged": True}
     state = Path(state_directory).absolute() if state_directory else default_state_directory()
     installs_dir = state / "installs"
-    # Reject symbolic links in the storage path, matching write_receipt.
-    # Resolving first would follow a symlink and could redirect deletion
-    # outside the private installs directory.
-    if any(p.is_symlink() for p in [installs_dir, *installs_dir.parents]):
-        raise EngineError("invalidStorage", "Receipt storage must not use symbolic links.")
-    installs_dir = installs_dir.resolve()
-    # The exact receipt path this folder would have been given by
-    # verify_and_register. Only this path is eligible for deletion.
     folder_key = hashlib.sha256(str(model_directory).encode()).hexdigest()[:16]
     expected_receipt = installs_dir / f"linked-{folder_key}.json"
     private_directory(configuration.parent)
-    with WorkerLock(configuration.parent, ".registration.lock"):
+    with WorkerLock(configuration.parent, ".registration.lock"), open_receipt_directory(installs_dir) as receipt_dir:
         config = json.loads(read_bytes(configuration, MAX_CONFIG_BYTES))
         if not isinstance(config, dict):
             raise EngineError("invalidStorage", "The engine configuration is unreadable.")
@@ -555,36 +573,28 @@ def forget_directory(configuration, model_directory, state_directory=None):
         if not isinstance(installations, list):
             raise EngineError("invalidStorage", "The engine configuration has an invalid installation list.")
         remaining = []
-        removed_receipts = []
+        remove_receipt = False
         for entry in installations:
-            if entry.get("modelDirectory") == str(model_directory):
-                receipt = entry.get("installation", "")
-                receipt_path = Path(receipt).absolute()
-                # Reject symbolic links before any resolution: a symlinked
-                # receipt must never be followed to its target for deletion.
-                if receipt_path.is_symlink() or any(
-                        p.is_symlink() for p in receipt_path.parents):
-                    continue
-                # Delete only when the entry's receipt path is exactly the
-                # path generated from this folder. Compare resolved paths
-                # only after the symlink check above.
-                try:
-                    if receipt_path.resolve() == expected_receipt:
-                        removed_receipts.append(expected_receipt)
-                except OSError:
-                    pass
-                continue
-            remaining.append(entry)
+            if entry.get("modelDirectory") != str(model_directory):
+                remaining.append(entry)
+            elif entry.get("installation") == str(expected_receipt):
+                remove_receipt = True
         if len(remaining) == len(installations):
             return {"forgotten": True, "unchanged": True}
+
         config["installations"] = remaining
         write_json(configuration, config)
-    for receipt in removed_receipts:
-        # Re-check for symlinks immediately before unlinking: the filesystem
-        # may have changed since the configuration was read.
-        if not receipt.is_symlink():
-            receipt.unlink(missing_ok=True)
-    return {"forgotten": True, "unchanged": False, "receiptsRemoved": len(removed_receipts)}
+        receipts_removed = 0
+        if remove_receipt and receipt_dir is not None:
+            filename = expected_receipt.name
+            try:
+                entry = os.stat(filename, dir_fd=receipt_dir, follow_symlinks=False)
+                if stat.S_ISREG(entry.st_mode):
+                    os.unlink(filename, dir_fd=receipt_dir)
+                    receipts_removed = 1
+            except FileNotFoundError:
+                pass
+    return {"forgotten": True, "unchanged": False, "receiptsRemoved": receipts_removed}
 
 
 def unregister_installation(configuration, receipt):
