@@ -1321,7 +1321,7 @@ internal sealed class CaptureCoordinator
             {
                 RememberResult(captured, result, saved);
                 SetStatus((plan.IsExact ? "Capture test complete. The image is unchanged. " : "Capture test complete. The full view was resized for export. ") +
-                    (saved.Problems.Count > 0 ? string.Join(" ", saved.Problems) + (saved.SavedPath is null ? " Use Save PNG… before closing Rhino." : "") : "Image saved automatically."));
+                    (saved.Problems.Count > 0 ? string.Join(" ", saved.Problems) + (saved.SavedPath is null ? " Use Export… before closing Rhino." : "") : "Image saved automatically."));
                 return true;
             }).ConfigureAwait(false);
         }

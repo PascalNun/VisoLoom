@@ -42,7 +42,7 @@ In the editor, **Save as new preset…** creates a personal copy of the displaye
 
 ### Preview and progress
 
-Keep Preview, Render, cancellation and progress in a fixed footer. Place Source, Result, Compare and Open directly above the image. At narrow widths the toolbar flows onto two rows. Keep **Save PNG…** beside the image caption. The **More…** menu includes project render files and setup visibility. Reveal the toolbar and image when a new preview or render is ready.
+Keep Preview, Render, cancellation and progress in a fixed footer. Place Source, Result, Compare and Open directly above the image. At narrow widths the toolbar flows onto two rows. Keep **Export…** beside the image caption. The **More…** menu includes project render files and setup visibility. Reveal the toolbar and image when a new preview or render is ready.
 
 The full-size image window opens in the selected image mode. Source, Result and Compare share the same toolbar as Fit, 100% and zoom. Keep the image position and scale when switching modes.
 

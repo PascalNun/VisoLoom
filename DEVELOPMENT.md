@@ -23,7 +23,7 @@ To change a workflow, start with the panel and capture coordinator. To change fr
 
 The panel and **Open…** viewer share **Source**, **Result** and **Compare**. The divider moves across the original capture and the result at a common scale. **Prepared input** shows the image prepared for the next submission. It can differ from the original capture in size and padding.
 
-For a writable saved document the default folder is `<model name> Renders` beside the model. **Settings… → Image saving → Options…** changes the project destination. Each completed bundle contains the result, original source and comparison record. Save the Rhino file to persist its links. **Save PNG…** exports a separate copy.
+For a writable saved document the default folder is `<model name> Renders` beside the model. **Settings… → Image saving → Options…** changes the project destination. Each completed bundle contains the result, original source and comparison record. Save the Rhino file to persist its links. **Export…** defaults to a separate PNG copy.
 
 For unsaved or read-only models and failed project writes, check the 30-day temporary storage path. Test **Keep temporary renders…** after saving a writable document. Reopen the model with the render folder, then repeat with a missing source. The viewer must never substitute a fresh viewport capture for a missing original. See [project render files and links](docs/adr/0034-project-render-index.md).
 
@@ -44,7 +44,7 @@ To check the panel, use a blank Rhino document and add `"check":"panel"` to the 
 
 To check the native Settings layout, add `"check":"settings"` to the manifest. Click **Check layout** at the default width and again after switching to **360 pt**. The fixture opens and collapses the catalogue, existing files, provider forms and image-saving options. Its sample OpenAI connection lives only in the fixture. Close with **Done** to record overflow, preferences and document state. Connection checks, downloads and folder changes are outside this walkthrough.
 
-For the saving workflow, use `"check":"saving"`. It creates authored pixels and temporary automatic/chosen folders, then checks all four save outcomes without a provider. On Result, cancel **Save PNG…** once, then export to the fixture's displayed `exports` folder and repeat to exercise native overwrite confirmation. On Image saving, open **Options…**, choose only the fixture's `chosen` folder, then click **Use default folder**. The fixture writes to an injected callback. Close with **Done**. The report checks byte-identical PNGs, per-result warnings, unsaved images, cancellation, overwrite, folder changes and document state.
+For the saving workflow, use `"check":"saving"`. It creates authored pixels and temporary automatic/chosen folders, then checks all four save outcomes without a provider. On Result, choose **Export…** with **PNG image** selected. Cancel the file picker once, then export to the fixture's displayed `exports` folder and repeat to exercise native overwrite confirmation. On Image saving, open **Options…**, choose only the fixture's `chosen` folder, then click **Use default folder**. The fixture writes to an injected callback. Close with **Done**. The report checks byte-identical PNGs, per-result warnings, unsaved images, cancellation, overwrite, folder changes and document state.
 
 Use `"check":"project-history"` to verify that the thumbnail strip reaches older renders, that earlier comparisons still reopen, and that moving a fixture Rhino file and its render folder together preserves the exact source and result. The fixture uses authored pixels and temporary files.
 
@@ -98,7 +98,7 @@ Double-click **Test VisoLoom.command** in this checkout. It builds the current c
 
 1. If Rhino was already open, save your work and restart it to load the new build. Rhino cannot replace a loaded .NET plug-in in the same session.
 2. Run `VisoLoom` and wait for the automatic local connection, then choose **Diagnostics → Capture test** in **Model**. This check sends no scene; the launcher hands the session token to the plug-in automatically.
-3. Choose a supported model view and click **Preview view**. Review the locally prepared image; **Open…** opens a larger view. Then click **Test capture**. Source and result should match. Try **Save PNG…**.
+3. Choose a supported model view and click **Preview view**. Review the locally prepared image; **Open…** opens a larger view. Then click **Test capture**. Source and result should match. Try **Export… → PNG image**.
 4. Keep the launcher window open while testing. Press **Control-C** there when finished. It stops only its own local service and closes the automatic handoff.
 
 After a code change, stop the service and run the launcher again, then restart Rhino. Each launcher session has a new token; the plug-in obtains it automatically. Restarting just the service, without changing plug-in code, does not require a Rhino restart or token paste. It rebuilds automatically. The local capture-test choice returns the image unchanged. OpenAI is a separate, explicitly configured choice.
@@ -201,7 +201,7 @@ On Mac, use the launcher above to create the required `.rhp` folder and restart 
 
 Run `VisoLoom` to open the native panel. For generation, follow [Render and compare a Rhino view](docs/first-render.md). Cloud providers do not require a separate local service.
 
-For a round trip without a model, [start the reference server](#start-the-reference-server), then select **Model → Diagnostics → Capture test**. Use **Current view** and **Viewport**. Click **Preview view**, inspect it, then click **Test capture**. Source and result should match. Check **Save PNG…**. The `VisoLoomRender` command submits a current preview or requests a fresh one.
+For a round trip without a model, [start the reference server](#start-the-reference-server), then select **Model → Diagnostics → Capture test**. Use **Current view** and **Viewport**. Click **Preview view**, inspect it, then click **Test capture**. Source and result should match. Check **Export… → PNG image**. The `VisoLoomRender` command submits a current preview or requests a fresh one.
 
 **Viewport**, **2×**, **4×** and **Custom** set the export size. Captures are limited to 16,777,216 pixels and exports to 67,108,864 pixels. Model limits can reduce the generation size further. With **Lock** on, the typed dimension stays fixed and the other rounds to a whole pixel. With **Lock** off, a different aspect ratio selects a centered frame inside the viewport. Check against [ADR 0030](docs/adr/0030-safe-frame-framing.md).
 

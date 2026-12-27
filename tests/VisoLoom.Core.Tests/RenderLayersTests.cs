@@ -7,7 +7,13 @@ namespace VisoLoom.Core.Tests;
 public sealed class RenderLayersTests : IDisposable
 {
     private readonly DirectoryInfo parent = Directory.CreateTempSubdirectory("visoloom-layers-");
-    private readonly PixelSize frame = new(4, 2);
+    private static readonly PixelSize frame = new(4, 2);
+    private readonly SurfaceSnapshot maps = new(new(2, 1), [1, 2], [5, 10], ["Steel/Frame", "Steel/Frame"]);
+    private readonly RasterLayer[] layers =
+    [
+        new("Rhino view", new byte[frame.Pixels * 4]),
+        new("Render", new byte[frame.Pixels * 4])
+    ];
 
     [Fact]
     public void ExportsSeparateAssignmentsAtRenderSizeAndKeepsExistingExports()
@@ -29,6 +35,19 @@ public sealed class RenderLayersTests : IDisposable
     }
 
     [Fact]
+    public void FolderWithoutMapsContainsOnlyRenderAndSource()
+    {
+        using var render = new MemoryStream([1, 2]);
+        using var source = new MemoryStream([3, 4]);
+        string folder = RenderLayers.WriteFolder(parent.FullName, render, source, frame, null, default);
+        Assert.Equal(new byte[] { 1, 2 }, File.ReadAllBytes(Path.Combine(folder, "Render.png")));
+        Assert.Equal(new byte[] { 3, 4 }, File.ReadAllBytes(Path.Combine(folder, "Source.png")));
+        Assert.Equal(2, Directory.GetFiles(folder).Length);
+        Assert.Empty(Directory.GetDirectories(folder));
+        Assert.Equal(folder, Assert.Single(parent.GetFileSystemInfos()).FullName);
+    }
+
+    [Fact]
     public void CancellationRemovesOnlyTheUnfinishedSet()
     {
         var complete = Export();
@@ -38,26 +57,57 @@ public sealed class RenderLayersTests : IDisposable
     }
 
     [Fact]
-    public void DocumentFailureDoesNotPublishAPartialFolder()
+    public void MapsThatDoNotMatchTheirMaterialsDoNotPublishAPartialFolder()
     {
         using var render = new MemoryStream([1, 2]);
         using var source = new MemoryStream([3, 4]);
-        Assert.Throws<IOException>(() => RenderLayers.Write(parent.FullName, render, source, new(2, 1),
-            frame, [1, 2], [1, 2], ["Steel", "Concrete"], default, writeDocuments: stage =>
-            {
-                Assert.True(File.Exists(Path.Combine(stage, "Depth.png")));
-                File.WriteAllBytes(Path.Combine(stage, "Layers.psd"), [0]);
-                throw new IOException("Disk full");
-            }));
+        Assert.Throws<ArgumentException>(() => RenderLayers.WriteFolder(parent.FullName, render, source, frame,
+            maps with { Ids = [1, 3] }, default));
         Assert.Empty(parent.GetFileSystemInfos());
+    }
+
+    [Theory]
+    [InlineData("Result.psd")]
+    [InlineData("Result.ora")]
+    public void DocumentExportWritesOnlyTheChosenFile(string name)
+    {
+        string path = Path.Combine(parent.FullName, name);
+        RenderLayers.WriteDocument(path, frame, layers, null, default);
+        Assert.True(File.Exists(path));
+        Assert.Equal(name, Assert.Single(parent.GetFileSystemInfos()).Name);
+    }
+
+    [Fact]
+    public void DocumentExportCanAddA16BitDepthSidecarAlongside()
+    {
+        string path = Path.Combine(parent.FullName, "Result.psd");
+        byte[] depth = RenderLayers.DepthPng(maps, frame);
+        RenderLayers.WriteDocument(path, frame, layers, depth, default);
+        string sidecar = Path.Combine(parent.FullName, "Result-depth.png");
+        Assert.Equal(depth, File.ReadAllBytes(sidecar));
+        Assert.Equal(18, Pixels(sidecar, 16).Length);
+        Assert.True(File.Exists(path));
+        Assert.Equal(2, parent.GetFileSystemInfos().Length);
+    }
+
+    [Fact]
+    public void ExistingDepthSidecarBlocksTheDocumentExport()
+    {
+        string path = Path.Combine(parent.FullName, "Result.ora");
+        string sidecar = Path.Combine(parent.FullName, "Result-depth.png");
+        File.WriteAllBytes(sidecar, [9, 9]);
+        Assert.Throws<IOException>(() => RenderLayers.WriteDocument(path, frame, layers,
+            RenderLayers.DepthPng(maps, frame), default));
+        Assert.Equal(new byte[] { 9, 9 }, File.ReadAllBytes(sidecar));
+        Assert.False(File.Exists(path));
+        Assert.Equal(sidecar, Assert.Single(parent.GetFileSystemInfos()).FullName);
     }
 
     private string Export(CancellationToken token = default, Action<int>? progress = null)
     {
         using var render = new MemoryStream([1, 2]);
         using var source = new MemoryStream([3, 4]);
-        return RenderLayers.Write(parent.FullName, render, source, new(2, 1), frame,
-            [1, 2], [5, 10], ["Steel/Frame", "Steel/Frame"], token, progress);
+        return RenderLayers.WriteFolder(parent.FullName, render, source, frame, maps, token, progress);
     }
 
     private byte[] Pixels(string path, int bits)

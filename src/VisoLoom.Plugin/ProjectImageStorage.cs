@@ -60,7 +60,7 @@ internal static class ProjectImageStorage
         }
         catch (Exception ex) when (StorageFailure(ex))
         {
-            return new(null, null, [.. problems, "Temporary storage could not be written. Use Save PNG… to keep this image."]);
+            return new(null, null, [.. problems, "Temporary storage could not be written. Use Export… to keep this image."]);
         }
     }
 

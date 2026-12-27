@@ -13,20 +13,30 @@ public static class SpatialCheck
     {
         var doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Open a model view first.");
         var session = CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber);
-        var capture = session.CaptureSurfaces(doc).Source;
-        var size = capture.Manifest.Frame;
-        var hash = ContentDigest.Sha256(capture.Png);
-        var record = new ComparisonRecord(capture.Manifest.SceneId, Guid.NewGuid(), capture.Manifest.CapturedAt,
+        var capture = session.CaptureSurfaces(doc);
+        var source = capture.Source;
+        var size = source.Manifest.Frame;
+        var hash = ContentDigest.Sha256(source.Png);
+        var record = new ComparisonRecord(source.Manifest.SceneId, Guid.NewGuid(), source.Manifest.CapturedAt,
             size, size, size, hash, hash, true);
-        var pair = ComparisonSnapshot.Create(record, capture.Png, capture.Png);
-        var maps = session.CaptureLayers(doc, size, capture.Png, null);
-        using var dialog = new LayerExportDialog(maps, pair, directory);
-        dialog.ShowModal(Rhino.UI.RhinoEtoApp.MainWindow);
-        if (dialog.Folder is null || Directory.GetFiles(Path.Combine(dialog.Folder, "Masks")).Length != maps.Finishes.Count)
-            throw new InvalidOperationException("Incomplete layer export.");
-        if (!dialog.PngOnly && (!File.Exists(Path.Combine(dialog.Folder, "Layers.psd")) ||
-            !File.Exists(Path.Combine(dialog.Folder, "Layers.ora"))))
-            throw new InvalidOperationException("Missing layered documents.");
+        var pair = ComparisonSnapshot.Create(record, source.Png, source.Png);
+        foreach (int _ in capture.Scan()) RhinoApp.Wait();
+        var maps = capture.Snapshot();
+        using var rendered = pair.OpenResult();
+        using var original = pair.OpenSource();
+        var folder = RenderLayers.WriteFolder(directory, rendered, original, size, maps, default);
+        if (Directory.GetFiles(Path.Combine(folder, "Masks")).Length != maps.Names.Length)
+            throw new InvalidOperationException("Incomplete PNG folder.");
+
+        string psd = Path.Combine(directory, "Render.psd");
+        string ora = Path.Combine(directory, "Render.ora");
+        LayerFiles.RenderDocument(psd, pair, maps, includeMaps: true, saveDepth: false, default);
+        LayerFiles.RenderDocument(ora, pair, maps, includeMaps: false, saveDepth: true, default);
+        if (!File.Exists(psd) || !File.Exists(ora) || Directory.GetFiles(directory).Length != 3)
+            throw new InvalidOperationException("Expected one Photoshop file, one OpenRaster file and one depth PNG.");
+        var depth = File.ReadAllBytes(Path.Combine(directory, "Render-depth.png"));
+        if (depth.Length < 26 || depth[24] != 16 || depth[25] != 0)
+            throw new InvalidOperationException("Expected a 16-bit grayscale depth PNG.");
     }
 
     public static void Inspect()

@@ -69,23 +69,42 @@ internal static class LayerFiles
         return false;
     }
 
-    public static void RenderDocuments(string directory, PixelSize size, CancellationToken token)
+    public static void RenderDocument(string path, ComparisonSnapshot pair, SurfaceSnapshot? maps,
+        bool includeMaps, bool saveDepth, CancellationToken token, Action<int>? progress = null)
     {
-        var layers = new List<RasterLayer>();
-        Add("Source.png", "Rhino view");
-        Add("Depth.png", "Depth");
-        Add("Material IDs.png", "Material IDs");
-        foreach (string mask in Directory.EnumerateFiles(Path.Combine(directory, "Masks"), "*.png").OrderBy(p => p, StringComparer.Ordinal))
-            Add(mask, Path.GetFileNameWithoutExtension(mask));
-        Add("Render.png", "Render", true);
-        Documents(directory, size, layers, token);
+        if ((includeMaps || saveDepth) && maps is null)
+            throw new InvalidOperationException("The Rhino maps for this render are unavailable.");
+        var size = pair.Frame;
+        int count = 2 + (includeMaps ? maps!.Names.Length + 2 : 0);
+        if (count > LayerDocument.MaxLayers || size.Pixels > LayerDocument.MaxLayerPixels ||
+            count * size.Pixels > LayerDocument.MaxTotalPixels)
+            throw new ArgumentException(includeMaps
+                ? "This document exceeds the layer or pixel limit. Turn off Include Rhino maps, or choose PNG folder."
+                : "This render exceeds the layered document size limit. Choose PNG or PNG folder.");
 
-        void Add(string name, string label, bool visible = false)
+        var layers = new List<RasterLayer>(count);
+        using var source = pair.OpenSource();
+        Add(source, "Rhino view");
+        byte[]? depth = includeMaps || saveDepth ? RenderLayers.DepthPng(maps!, size) : null;
+        if (includeMaps)
+        {
+            using var image = new MemoryStream(depth!, writable: false);
+            Add(image, "Depth");
+            foreach (var (name, png) in RenderLayers.Materials(maps!, size, token, progress))
+            {
+                using var material = new MemoryStream(png, writable: false);
+                Add(material, name);
+            }
+        }
+        using var render = pair.OpenResult();
+        Add(render, "Render", visible: true);
+        RenderLayers.WriteDocument(path, size, layers, saveDepth ? depth : null, token);
+
+        void Add(Stream stream, string name, bool visible = false)
         {
             token.ThrowIfCancellationRequested();
-            using var stream = File.OpenRead(Path.Combine(directory, name));
             using var image = new Bitmap(stream);
-            layers.Add(new(label, Pixels(image, size, new Rectangle(0, 0, size.Width, size.Height)), visible));
+            layers.Add(new(name, Pixels(image, size, new Rectangle(0, 0, size.Width, size.Height)), visible));
         }
     }
 

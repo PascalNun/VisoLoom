@@ -42,19 +42,21 @@ Open **Scene guidance → View full prompt…** after previewing. Check the inst
 If a drawing contains sensitive labels, hide them in Rhino and update the preview. The cloud adapters do not upload the `.3dm` file.
 
 
-### Export a render and its layers
+### Export a render and its Rhino maps
 
-Select the finished image, choose **More… → Export render layers…** above it and pick a destination. Each export creates a new folder. It contains **Render.png**, **Source.png** fitted to the render frame, **Depth.png** with automatic range, **Material IDs.png** and a **Masks** folder. Each visible material assignment has its own numbered black-and-white PNG, even when two materials share a name.
+Select a finished image and click **Export…** beside its caption. Choose a format, then a destination.
 
-The folder also includes **Layers.psd** for Photoshop and **Layers.ora** for OpenRaster editors. The render is visible when you open either file. Turn off the render layer and show the Rhino view, depth, IDs or a mask underneath. Use **Depth.png** for the full 16-bit depth range. Both layered documents use 8 bits per channel.
+| Format | Output |
+| --- | --- |
+| PNG image | The finished render as a single PNG. This is the default. |
+| Photoshop (.psd) or OpenRaster (.ora) | One editable file with the render visible above the original Rhino view fitted to the same frame. Turn on **Include Rhino maps** to add depth, material IDs and a mask for each visible material assignment. The map layers start hidden. |
+| PNG folder | A new folder with **Render.png** and **Source.png**. With **Include Rhino maps**, it also contains **Depth.png**, **Material IDs.png** and a **Masks** folder of numbered black-and-white PNGs. |
 
-Large exports keep the PNG files only. A layered document can contain up to 128 layers, 16,777,216 pixels per layer and 67,108,864 pixels across all layers.
+Layered files use 8 bits per channel. Select **Save 16-bit depth PNG alongside** to keep a separate grayscale depth file at the render size, even if you leave the maps out of the layered file. Depth uses the automatic range. If a render exceeds the layered format limits, try leaving maps out or choose **PNG folder**.
 
-VisoLoom saves depth, material IDs and material names in the render folder alongside the source and result. Keep the folder together. You can export the original layers after moving the camera or changing the model. The maps describe Rhino geometry, so edges can differ from the generated image.
+VisoLoom stores captured depth, material IDs and material names alongside the original source and result. Keep the render folder together to export those maps after moving the camera or changing the model. For older renders or failed map captures, turn on map export with the original Rendered view, size and source restored. If the original source is missing, the result can still be exported as a PNG.
 
-If the surface scan fails, VisoLoom reports it and keeps the image. For renders without saved maps, including older ones, export needs the original Rendered view, viewport size and matching source.
-
-All files share the render dimensions. Maps above 8,388,608 pixels are sampled at a lower resolution and enlarged with nearest-neighbour scaling. Check the edges before using a mask on the generated image.
+All files share the render dimensions. Maps above 8,388,608 pixels are sampled at a lower resolution and enlarged with nearest-neighbour scaling. The maps describe Rhino geometry. Check their edges against the generated image before using them as masks.
 
 ### Separate the finished image into layers
 
@@ -92,9 +94,9 @@ A sketch can simplify linework. A missing column or a shifted opening changes th
 
 By default, renders for `Pavilion.3dm` go into **Pavilion Renders** alongside it. Each dated folder contains the result, its source image and a small record that lets VisoLoom check the pair. Save the Rhino document again to keep the links. When moving the project, take the render folder too.
 
-- **Save PNG…** exports a copy of the result. Keep the original folder for comparison.
+- **Export… → PNG image** exports a copy of the result. Keep the original folder for comparison.
 - **More… → Open render folder** reveals the files. **Settings… → Image saving → Options…** lets you change the destination.
 - Unsaved or read-only documents and unwritable project folders can leave images in **Temporary renders**. These are subject to cleanup after 30 days. Save a writable project, choose **More… → Manage renders… → Keep temporary renders…**, then save the document again.
-- If the panel reports a save failure, use **Save PNG…** before closing Rhino. If **Compare** is unavailable on an older image, check that the original source and result are still together and unchanged.
+- If the panel reports a save failure, use **Export…** before closing Rhino. If **Compare** is unavailable on an older image, check that the original source and result are still together and unchanged.
 
 Next, try the [same view as a sketch and a material study](../examples/pavilion.md#compare-two-representations).

@@ -45,7 +45,7 @@ internal sealed class PanelImages : Panel
     private readonly Drawable image = new() { Width = 1, Height = 140, BackgroundColor = SystemColors.ControlBackground, Visible = false };
     private readonly Slider divider = new() { MinValue = 0, MaxValue = 100, Value = 50, Width = 1, Visible = false,
         ToolTip = "Move the divider between source and result" };
-    private readonly Button save = new() { Text = "Save PNG…", Height = RenderControlStyle.FieldHeight };
+    private readonly Button save = new() { Text = "Export…", Height = RenderControlStyle.FieldHeight };
     private readonly StackLayout actions;
     private readonly Button imageActions = new() { Text = "More…", Width = 45, ToolTip = "Image actions and project history" };
     private readonly ContextMenu imageMenu = new();
@@ -143,7 +143,7 @@ internal sealed class PanelImages : Panel
         compare.Click += (_, _) => SetMode(mode == ImageMode.Compare ? ImageMode.Result : ImageMode.Compare);
         divider.ValueChanged += (_, _) => image.Invalidate();
         image.Paint += (_, e) => PaintPreview(e.Graphics);
-        save.Click += (_, _) => Save();
+        save.Click += (_, _) => Export();
     }
 
     public Control Toolbar => actions;
@@ -465,10 +465,7 @@ internal sealed class PanelImages : Panel
         if (document?.Invoke() is RhinoDoc doc)
         {
             if (SelectedRender is not null || SelectedFileRow is not null)
-            {
-                imageMenu.Items.Add(new ButtonMenuItem((_, _) => ExportLayers(doc)) { Text = "Export render layers…" });
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => SeparateLayers()) { Text = "Separate image into layers…" });
-            }
             if (galleryEntries.Length > 0)
                 imageMenu.Items.Add(new ButtonMenuItem((_, _) => OpenRenderFolder(doc)) { Text = "Open render folder" });
             imageMenu.Items.Add(new ButtonMenuItem((_, _) => ProjectRenderManagement.Show(this, doc)) { Text = "Manage renders…" });
@@ -489,48 +486,6 @@ internal sealed class PanelImages : Panel
         dialog.ShowModal(this);
         if (dialog.Folder is { } path)
             SetNote($"Layers saved in {Path.GetFileName(path)}.", path);
-    }
-
-    private void ExportLayers(RhinoDoc doc)
-    {
-        try
-        {
-            var item = SelectedRender;
-            ComparisonSnapshot pair;
-            byte[] original;
-            var processor = new RhinoImageProcessor();
-            if (item is not null)
-            {
-                original = item.Capture.Png;
-                pair = ComparisonSnapshot.Create(item.Capture.Manifest, original, item.Output, processor);
-            }
-            else if (savedComparison is { } record && SelectedFileRow is { } row &&
-                selectedComparisonStore?.ReadSource(record) is { } sourceBytes && ReadProjectFile(row) is { } output)
-            {
-                original = sourceBytes;
-                pair = ComparisonSnapshot.Create(record, original, output, processor);
-            }
-            else
-                throw new InvalidOperationException("The original source is unavailable. Select a render with a working comparison.");
-
-            Func<SurfaceSnapshot>? read = null;
-            if (item?.Capture.SavedMaps is { } memory)
-                read = () => SurfaceSnapshot.Decode(memory, pair.SceneId, pair.Frame);
-            else if (item is null && savedComparison is { MapsSha256: not null } stored && selectedComparisonStore is { } store)
-                read = () => SurfaceSnapshot.Decode(store.ReadMaps(stored)!, pair.SceneId, pair.Frame);
-            using var picker = new SelectFolderDialog { Title = "Choose where to create the render layers folder" };
-            if (picker.ShowDialog(this) != DialogResult.Ok) return;
-            using var dialog = read is not null
-                ? new LayerExportDialog(read, pair, picker.Directory)
-                : new LayerExportDialog(CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber)
-                    .CaptureLayers(doc, pair.Frame, original, item?.Capture.Manifest), pair, picker.Directory);
-            dialog.ShowModal(this);
-            if (dialog.Folder is { } path)
-                SetNote(dialog.PngOnly ? "Saved PNGs only. Too many pixels or masks for one layered document."
-                    : $"Layers saved in {Path.GetFileName(path)}.", path);
-            else SetNote("No layers exported.");
-        }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "VisoLoom · Export render layers", MessageBoxType.Error); }
     }
 
     private void OpenRenderFolder(RhinoDoc doc)
@@ -818,30 +773,48 @@ internal sealed class PanelImages : Panel
         }
     }
 
-    private void Save()
+    private void Export()
     {
-        byte[]? bytes;
-        string fileName;
-        if (SelectedRender is { } item)
+        var item = SelectedRender;
+        var row = SelectedFileRow;
+        byte[]? rendered = item?.Output.PngBytes ?? ReadProjectFile(row);
+        if (rendered is null)
         {
-            bytes = item.Output.PngBytes;
-            fileName = item.Output.Metadata.IsUnchangedReference ? "VisoLoom-reference.png" : "VisoLoom-render.png";
-        }
-        else if (SelectedFileRow is { } row)
-        {
-            // A project row exports a copy of its own file; the saved original
-            // stays where the project recorded it.
-            bytes = ReadProjectFile(row);
-            fileName = Path.GetFileName(row.ImagePath);
-            if (bytes is null)
-            {
-                SetNote("The file could not be read, so no copy can be exported.", row.File);
-                return;
-            }
-        }
-        else
+            SetNote("The render could not be read.", row?.File);
             return;
-        SavePng(this, fileName, bytes, SetNote);
+        }
+
+        string fileName = item is not null
+            ? item.Output.Metadata.IsUnchangedReference ? "VisoLoom-reference.png" : "VisoLoom-render.png"
+            : Path.GetFileName(row!.ImagePath);
+        var record = savedComparison;
+        var store = selectedComparisonStore;
+        byte[]? original = item?.Capture.Png;
+        Func<ComparisonSnapshot>? pair = null;
+        if (item is not null)
+            pair = () => ComparisonSnapshot.Create(item.Capture.Manifest, item.Capture.Png, item.Output, new RhinoImageProcessor());
+        else if (record is not null && store is not null)
+            pair = () =>
+            {
+                original = store.ReadSource(record) ?? throw new InvalidOperationException("The original Rhino view is unavailable.");
+                return ComparisonSnapshot.Create(record, original, rendered, new RhinoImageProcessor());
+            };
+
+        Func<ComparisonSnapshot, SurfaceSnapshot>? maps = null;
+        if (item?.Capture.SavedMaps is { } memory)
+            maps = snapshot => SurfaceSnapshot.Decode(memory, snapshot.SceneId, snapshot.Frame);
+        else if (item is null && record?.MapsSha256 is not null && store is not null)
+            maps = snapshot => SurfaceSnapshot.Decode(store.ReadMaps(record) ??
+                throw new InvalidOperationException("The saved Rhino maps are unavailable."), snapshot.SceneId, snapshot.Frame);
+
+        Func<ComparisonSnapshot, SurfaceCapture>? recapture = document?.Invoke() is { } doc
+            ? snapshot => CaptureCoordinator.ForDocument(doc.RuntimeSerialNumber)
+                .CaptureLayers(doc, snapshot.Frame, original!, item?.Capture.Manifest)
+            : null;
+        using var dialog = new RenderExportDialog(rendered, fileName, pair, maps, recapture);
+        dialog.ShowModal(this);
+        if (dialog.ExportedPath is { } path)
+            SetNote($"Exported {Path.GetFileName(path)}.", path);
     }
 
     internal static void SavePng(Control owner, string fileName, byte[] bytes, Action<string, string?> report)
@@ -851,22 +824,29 @@ internal sealed class PanelImages : Panel
         if (dialog.ShowDialog(owner) != DialogResult.Ok) return;
         try
         {
-            string target = Path.GetFullPath(dialog.FileName);
-            string temporary = Path.Combine(Path.GetDirectoryName(target)!, ".visoloom-" + Guid.NewGuid().ToString("N") + ".tmp");
-            try
-            {
-                using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    file.Write(bytes);
-                    file.Flush(true);
-                }
-                File.Move(temporary, target, overwrite: true);
-            }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
-            report("PNG exported.", target);
+            WritePng(dialog.FileName, bytes);
+            report("PNG exported.", dialog.FileName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         { report("The image could not be saved. Check the destination and free disk space.", null); }
+    }
+
+    internal static void WritePng(string path, byte[] bytes, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        string target = Path.GetFullPath(path);
+        string temporary = Path.Combine(Path.GetDirectoryName(target)!, ".visoloom-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(bytes);
+                file.Flush(true);
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, target, overwrite: true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
     protected override void Dispose(bool disposing)

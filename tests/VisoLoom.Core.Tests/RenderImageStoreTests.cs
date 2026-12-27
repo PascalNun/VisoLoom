@@ -288,8 +288,7 @@ public sealed class RenderImageStoreTests : IDisposable
         var pair = ComparisonSnapshot.Create(record, store.ReadSource(record)!, File.ReadAllBytes(kept));
         using var render = pair.OpenResult();
         using var source = pair.OpenSource();
-        var folder = RenderLayers.Write(root, render, source, restored.Size, pair.Frame, restored.Ids,
-            restored.Depths, restored.Names, CancellationToken.None);
+        var folder = RenderLayers.WriteFolder(root, render, source, pair.Frame, restored, CancellationToken.None);
         Assert.Equal(2, Directory.GetFiles(Path.Combine(folder, "Masks")).Length);
         Assert.Equal(Directory.GetFiles(Path.GetDirectoryName(kept)!).Sum(file => new FileInfo(file).Length), store.BundleSize(id));
         var path = Path.Combine(Path.GetDirectoryName(kept)!, "surfaces.bin");
