@@ -696,15 +696,10 @@ public sealed class VisoLoomPanel : Panel
         {
             if (connection.ShouldRefreshInBackground)
                 GatewayConnections.ScheduleBackgroundRefresh(connection);
-            // fal.ai discovery lists recommended editors first; the remaining
-            // matches stay reachable under their own searchable group.
-            string more = connection.Type == GatewayConnectionType.Fal ? connection.Name + " · More models" : connection.Name;
             foreach (var capability in connection.Models)
             {
-                bool recommended = connection.Type != GatewayConnectionType.Fal ||
-                    FalImageProvider.RecommendedIds.Contains(capability.Id);
                 choices.Add(new(connection.ProviderId + ":" + capability.Id, "Cloud", capability.DisplayName,
-                    "Cloud · " + connection.Name, Subgroup: recommended ? connection.Name : more,
+                    "Cloud · " + connection.Name, Subgroup: connection.Name,
                     ModelId: capability.Id, Version: capability.Version));
             }
         }
