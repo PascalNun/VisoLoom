@@ -7,8 +7,6 @@ namespace VisoLoom.Providers;
 
 internal sealed record HelperResult(int ExitCode, string Output, string Error = "");
 
-// The engine prototype's private runtime configuration is the only supplier of
-// executable and script paths. Nothing here installs or downloads a runtime.
 internal sealed record EngineRuntime(string Python, string Helper, string StateDirectory)
 {
     private sealed record Configuration(string Python, string Script);
@@ -35,8 +33,40 @@ internal sealed record EngineRuntime(string Python, string Helper, string StateD
     public static string DefaultConnectionPath()
         => Path.Combine(HostShareDirectory(), "engine-prototype", "connection.json");
 
+    internal static string HostFolder =>
+        Path.Combine(Path.GetDirectoryName(typeof(EngineRuntime).Assembly.Location)!, "engine-host");
+
+    internal static string? BundledHostPath
+    {
+        get
+        {
+            if (!OperatingSystem.IsMacOS() ||
+                System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.Arm64)
+                return null;
+            var host = Path.Combine(HostFolder, "VisoLoom.ReferenceServer");
+            var python = Path.Combine(HostFolder, "python", "bin", "python3");
+            var coordinator = Path.Combine(HostFolder, "engine", "engine.py");
+            var runner = Path.Combine(HostFolder, "engine", "bin", "darwin-arm64", "sd-cli");
+            return File.Exists(host) && File.Exists(python) && File.Exists(coordinator) && File.Exists(runner)
+                ? host : null;
+        }
+    }
+
+    internal static EngineRuntime? TryBundledRuntime(string connection, string helperName)
+    {
+        if (BundledHostPath is null ||
+            Environment.GetEnvironmentVariable("VISOLOOM_ENGINE_CONFIG") is not null ||
+            LocalPath(connection) != DefaultConnectionPath())
+            return null;
+        var helper = Path.Combine(HostFolder, "engine", helperName);
+        if (!File.Exists(helper))
+            return null;
+        return new EngineRuntime(Path.Combine(HostFolder, "python", "bin", "python3"), helper, HostDirectory(connection));
+    }
+
     public static async Task<EngineRuntime> ResolveAsync(string connection, string helperName, CancellationToken ct)
     {
+        if (TryBundledRuntime(connection, helperName) is { } bundled) return bundled;
         var path = LocalPath(connection);
         if (!File.Exists(path) || new FileInfo(path).Length > 65536)
             throw new ProviderException("runtimeMissing", "Install the local engine to check model files. See Local models in Settings.");

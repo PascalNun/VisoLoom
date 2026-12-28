@@ -51,6 +51,9 @@ def platform_key(system=None, machine=None):
 def runner_path():
     """Per-platform runner location inside the private engine root (ADR 0022)."""
     name = "sd-cli.exe" if os.name == "nt" else "sd-cli"
+    bundled = Path(__file__).parent / "bin" / platform_key() / name
+    if bundled.is_file():
+        return bundled
     return default_state_directory() / "bin" / platform_key() / name
 
 

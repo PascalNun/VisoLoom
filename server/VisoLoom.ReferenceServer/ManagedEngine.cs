@@ -35,13 +35,15 @@ public sealed class ManagedEngine : ILocalEngine
     private static bool IsLocalPath(string? path) =>
         !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) && !path.StartsWith("\\\\", StringComparison.Ordinal);
 
-    public static ManagedEngine? FromConfiguration(string? path)
+    public static ManagedEngine? FromConfiguration(string? path, string? overridePython = null, string? overrideScript = null)
     {
         if (path is null) return null;
         try
         {
             if (!PrivateStorage.IsRegularFile(path) || new FileInfo(path).Length > 65536) return null;
             var config = SubmissionValidator.Deserialize<ManagedEngineConfiguration>(File.ReadAllBytes(path));
+            if (overridePython is not null && overrideScript is not null)
+                config = config with { Python = overridePython, Script = overrideScript };
             if (!IsLocalPath(config.Python) || !IsLocalPath(config.Script) ||
                 config.Installations is not { Count: > 0 and <= 32 }) return null;
             List<Entry> entries = [];

@@ -25,11 +25,20 @@ public sealed record ReferenceServerOptions
     {
         BearerToken = Environment.GetEnvironmentVariable("VISOLOOM_REFERENCE_TOKEN") ?? "",
         Office = OfficeServerOptions.FromEnvironment(),
-        LocalEngine = ManagedEngine.FromConfiguration(Environment.GetEnvironmentVariable("VISOLOOM_ENGINE_CONFIG")),
+        LocalEngine = ManagedEngine.FromConfiguration(Environment.GetEnvironmentVariable("VISOLOOM_ENGINE_CONFIG"),
+            BundledEngineOverride("VISOLOOM_BUNDLED_ENGINE_PYTHON"), BundledEngineOverride("VISOLOOM_BUNDLED_ENGINE_SCRIPT")),
         StorageRoot = Environment.GetEnvironmentVariable("VISOLOOM_REFERENCE_STORAGE") ?? new ReferenceServerOptions().StorageRoot,
         DevelopmentPipeName = Environment.GetEnvironmentVariable("VISOLOOM_REFERENCE_AUTOCONNECT") == "1"
             ? VisoLoom.Protocol.LocalDevelopmentHandshake.PipeName : null
     };
+
+    // Only a parent pipe host may override the configured engine paths.
+    private static string? BundledEngineOverride(string variable) =>
+        Environment.GetEnvironmentVariable("VISOLOOM_REFERENCE_PARENT_PIPE") == "1" &&
+        Environment.GetEnvironmentVariable("VISOLOOM_SERVER_ORIGIN") is null
+            ? Environment.GetEnvironmentVariable(variable)
+            : null;
+
     public void Validate()
     {
         if (BearerToken.Length is < 32 or > 4089 || BearerToken.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))

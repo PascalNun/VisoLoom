@@ -10,14 +10,13 @@ public static class LocalEngineHost
 {
     private const int Port = LocalDevelopmentHandshake.DefaultPort;
     private static readonly SemaphoreSlim Startup = new(1, 1);
-    private static readonly string HostFolder = Path.Combine(
-        Path.GetDirectoryName(typeof(LocalEngineHost).Assembly.Location) ?? "", "engine-host");
+    private static string HostFolder => EngineRuntime.HostFolder;
     private static Session? current;
     private sealed record Session(Process Process, LocalDevelopmentCredentials Credentials);
     private static string ConfigurationPath => Environment.GetEnvironmentVariable("VISOLOOM_ENGINE_CONFIG") ?? EngineRuntime.DefaultConnectionPath();
 
-    public static bool CanStart => File.Exists(Path.Combine(HostFolder, "dotnet-path")) &&
-        File.Exists(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
+    public static bool CanStart => EngineRuntime.TryBundledRuntime(ConfigurationPath, "engine.py") is not null ||
+        (File.Exists(Path.Combine(HostFolder, "dotnet-path")) && File.Exists(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll")));
 
     public static bool Owns(LocalDevelopmentCredentials connection) =>
         ReferenceEquals(Volatile.Read(ref current)?.Credentials, connection);
@@ -88,23 +87,39 @@ public static class LocalEngineHost
         if (!File.Exists(connection))
             throw new ProviderException("modelSetupRequired", "Set up an installed model in Local models first.");
 
-        string dotnet = EngineRuntime.LocalPath((await File.ReadAllTextAsync(Path.Combine(HostFolder, "dotnet-path"), ct)
-            .ConfigureAwait(false)).Trim());
-        if (!File.Exists(dotnet))
-            throw new ProviderException("runtimeMissing", "The local engine runtime is missing. Reinstall the engine to continue.");
+        var bundled = EngineRuntime.TryBundledRuntime(connection, "engine.py");
+        string executable;
+        if (bundled is not null)
+        {
+            executable = Path.Combine(HostFolder, "VisoLoom.ReferenceServer");
+        }
+        else
+        {
+            executable = EngineRuntime.LocalPath((await File.ReadAllTextAsync(Path.Combine(HostFolder, "dotnet-path"), ct)
+                .ConfigureAwait(false)).Trim());
+            if (!File.Exists(executable))
+                throw new ProviderException("runtimeMissing", "The local engine runtime is missing. Reinstall the engine to continue.");
+        }
 
         byte[] payload = LocalDevelopmentHandshake.Encode(Port, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         var credentials = LocalDevelopmentHandshake.Decode(payload);
         Array.Clear(payload);
-        var launch = new ProcessStartInfo(dotnet)
+
+        var launch = new ProcessStartInfo(executable)
         {
             WorkingDirectory = HostFolder, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        launch.ArgumentList.Add(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
+        if (bundled is null)
+            launch.ArgumentList.Add(Path.Combine(HostFolder, "VisoLoom.ReferenceServer.dll"));
         foreach (string key in launch.Environment.Keys.ToArray())
             if (key.ToUpperInvariant() is not ("SYSTEMROOT" or "WINDIR" or "PATH" or "TEMP" or "TMP" or "TMPDIR" or "HOME" or "USERPROFILE" or "LOCALAPPDATA" or "LANG"))
                 launch.Environment.Remove(key);
+        if (bundled is not null)
+        {
+            launch.Environment["VISOLOOM_BUNDLED_ENGINE_PYTHON"] = bundled.Python;
+            launch.Environment["VISOLOOM_BUNDLED_ENGINE_SCRIPT"] = bundled.Helper;
+        }
         launch.Environment["VISOLOOM_REFERENCE_TOKEN"] = credentials.Token;
         launch.Environment["VISOLOOM_REFERENCE_PARENT_PIPE"] = "1";
         launch.Environment["VISOLOOM_ENGINE_CONFIG"] = connection;
