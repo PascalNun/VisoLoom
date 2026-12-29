@@ -17,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from common import EngineError
 from sdcpp_backend import (PACKAGE_BACKENDS, PACKAGE_FILES, RUNNER_SHA256, NATIVE_RUNNER_SHA256,
+                           SDCPP_COMMIT, runner_path, runner_pin_for,
                            SdcppBackend, SdcppFlux2Backend, SdcppFlux3KleinNative,
                            SdcppFlux3KleinBaseNative, SdcppFlux2Klein9bNative, SdcppQwenEditNative,
                            SdcppLongcatEditNative, SdcppFlux2DevNative, SdcppLladaEditNative,
@@ -323,6 +324,61 @@ class SdcppFlux2Tests(unittest.TestCase):
              patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"darwin-arm64": "f" * 64}), \
              patch("sdcpp_backend.runner_path", return_value=self.root / "absent"):
             self.assertFalse(SdcppFlux2Backend.platform_ready())
+
+
+class RunnerLineTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_accepted_line_keeps_its_legacy_path_and_candidate_is_versioned(self):
+        legacy = self.root / "state" / "bin" / "darwin-arm64" / "sd-cli"
+        candidate = self.root / "state" / "bin" / "darwin-arm64" / "75c49f8" / "sd-cli"
+        legacy.parent.mkdir(parents=True)
+        candidate.parent.mkdir(parents=True)
+        legacy.write_bytes(b"accepted")
+        candidate.write_bytes(b"candidate")
+        with patch("sdcpp_backend.__file__", str(self.root / "engine" / "sdcpp_backend.py")), \
+             patch("sdcpp_backend.default_state_directory", return_value=self.root / "state"), \
+             patch("sdcpp_backend.platform_key", return_value="darwin-arm64"):
+            self.assertEqual(legacy, runner_path())
+            self.assertEqual(legacy, runner_path(SDCPP_COMMIT))
+            self.assertEqual(candidate, runner_path("75c49f8"))
+
+    def test_revision_pins_are_independent_and_unknown_lines_fail_closed(self):
+        with patch("sdcpp_backend.platform_key", return_value="darwin-arm64"), \
+             patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"darwin-arm64": "a" * 64}), \
+             patch("sdcpp_backend.RUNNER_LINE_SHA256", {"75c49f8": {"darwin-arm64": "b" * 64}}):
+            self.assertEqual("a" * 64, runner_pin_for(SDCPP_COMMIT))
+            self.assertEqual("b" * 64, runner_pin_for("75c49f8"))
+            self.assertIsNone(runner_pin_for("fffffff"))
+
+    def test_candidate_backend_uses_its_own_path_and_pin(self):
+        class CandidateFlux2(SdcppFlux2Backend):
+            runner_commit = "75c49f8"
+
+        runner = self.root / "candidate"
+        with patch("sdcpp_backend.runner_path", return_value=runner) as staged, \
+             patch("sdcpp_backend.runner_pin_for", return_value="c" * 64) as pin:
+            backend = CandidateFlux2()
+            self.assertEqual(runner, backend.runner)
+            self.assertEqual("c" * 64, backend.runner_pin())
+            staged.assert_called_once_with("75c49f8")
+            pin.assert_called_with("75c49f8")
+
+    def test_existing_profiles_do_not_move_to_the_candidate_line(self):
+        self.assertEqual("80c4707", SDCPP_COMMIT)
+        for backend in (SdcppBackend, *PACKAGE_BACKENDS):
+            with self.subTest(profile=backend.profile):
+                self.assertEqual(SDCPP_COMMIT, backend.runner_commit)
+
+    def test_runner_revision_cannot_escape_the_staging_directory(self):
+        for revision in ("../other", "75c49f8/../../other", "not-a-revision"):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                runner_path(revision)
 
 
 class BackendSelectionTests(unittest.TestCase):

@@ -48,13 +48,22 @@ def platform_key(system=None, machine=None):
     return f"{system}-{machine}"
 
 
-def runner_path():
-    """Per-platform runner location inside the private engine root (ADR 0022)."""
+def runner_path(commit=SDCPP_COMMIT):
+    """Per-platform runner location inside the private engine root (ADR 0022).
+    The accepted line keeps its original path; a candidate line is staged in
+    its own revision directory so both binaries remain recoverable."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        raise ValueError("unsupportedRuntime")
     name = "sd-cli.exe" if os.name == "nt" else "sd-cli"
-    bundled = Path(__file__).parent / "bin" / platform_key() / name
+    relative = Path(platform_key()) / name if commit == SDCPP_COMMIT else Path(platform_key()) / commit / name
+    bundled = Path(__file__).parent / "bin" / relative
     if bundled.is_file():
         return bundled
-    return default_state_directory() / "bin" / platform_key() / name
+    return default_state_directory() / "bin" / relative
+
+
+def _staged_runner_path(commit):
+    return runner_path() if commit == SDCPP_COMMIT else runner_path(commit)
 
 
 # The native sdcpp profiles all run the same reviewed runner binary family:
@@ -67,6 +76,21 @@ NATIVE_RUNNER_SHA256 = {
     "darwin-arm64": "3b4d9683b79ca8626288715fc9b7b07c047c4ebcb75a7e7e6cf38403b0a0d345",
     "windows-x86_64": None,
 }
+# New runner lines stay separate until their artifact and the existing FLUX
+# acceptance views pass. None means that no reviewed artifact exists yet.
+RUNNER_LINE_SHA256 = {
+    "75c49f8": {
+        "linux-x86_64": None,
+        "darwin-arm64": None,
+        "windows-x86_64": None,
+    },
+}
+
+
+def runner_pin_for(commit):
+    pins = NATIVE_RUNNER_SHA256 if commit == SDCPP_COMMIT else RUNNER_LINE_SHA256.get(commit, {})
+    return pins.get(platform_key())
+
 
 FLUX2_MODEL_ID = "flux2-klein-4b-native"
 
@@ -87,14 +111,14 @@ def _package_files(package_id):
     return tuple(file["name"] for file in model_install.PACKAGES[package_id]["files"])
 
 
-def _native_parameters(recipe, maximum_resident_bytes):
+def _native_parameters(recipe, maximum_resident_bytes, runner_commit=SDCPP_COMMIT):
     """Finish a frozen recipe into the request-level parameters record: the
     platform's inference device, its pinned runner build and the memory
     budget of this profile. A request recorded with these values runs with
     exactly them, except the sampling-steps override of the profile's bounds."""
     return {**recipe,
             "inferenceDevice": native_device(platform.system(), platform.machine()),
-            "runnerSha256": NATIVE_RUNNER_SHA256.get(platform_key()),
+            "runnerSha256": runner_pin_for(runner_commit),
             "maximumResidentBytes": maximum_resident_bytes}
 
 
@@ -158,6 +182,7 @@ def linux_process_memory():
 
 
 class SdcppBackend:
+    runner_commit = SDCPP_COMMIT
     identifier = "sdcpp-80c4707-prototype-1"
     model_id = MODEL_ID
     profile = "sdcpp-80c4707-klein-q4k"
@@ -182,7 +207,7 @@ class SdcppBackend:
 
     def __init__(self, installation=None, runner=None):
         self.installation = Path(installation).absolute() if installation else None
-        self.runner = Path(runner) if runner else runner_path()
+        self.runner = Path(runner) if runner else _staged_runner_path(self.runner_commit)
 
     @staticmethod
     def platform_ready():
@@ -360,14 +385,14 @@ class SdcppPackageBackend(SdcppBackend):
     PLATFORM_MISSING_MESSAGE = "This native model needs a reviewed runner for this computer: Apple Silicon Mac (Metal), Windows with NVIDIA CUDA, or the x86_64 Linux build. None is staged here."
     PACKAGE_MISSING_MESSAGE = ""
 
-    @staticmethod
-    def platform_ready():
+    @classmethod
+    def platform_ready(cls):
         # Ready only with this platform's own reviewed build pinned and staged.
-        return NATIVE_RUNNER_SHA256.get(platform_key()) is not None and runner_path().is_file()
+        return cls.runner_pin() is not None and _staged_runner_path(cls.runner_commit).is_file()
 
     @classmethod
     def runner_pin(cls):
-        return NATIVE_RUNNER_SHA256.get(platform_key())
+        return runner_pin_for(cls.runner_commit)
 
     def check(self, model_directory=None):
         pin = self.runner_pin()
@@ -893,7 +918,7 @@ def run(job):
     if backend.installation and backend.fingerprint(model_path) != request["modelDigest"]:
         raise ValueError("installationChanged")
     p = recipe
-    evidence = {"runtime": "stable-diffusion.cpp " + SDCPP_COMMIT,
+    evidence = {"runtime": "stable-diffusion.cpp " + backend_class.runner_commit,
                 "elapsedSeconds": time.monotonic() - started, "generationSeconds": generation_seconds,
                 "sourceSha256": hashlib.sha256(reference).hexdigest(),
                 "outputSha256": hashlib.sha256(output).hexdigest(),
