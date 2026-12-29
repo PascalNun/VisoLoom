@@ -146,9 +146,20 @@ public static class ManagedModels
             MaxPixels = 1572864, DimensionMultiple = 64, AllowFractionalSampling = true },
         RecipeSteps: 20, MinSteps: 4, MaxSteps: 60);
 
+    // Qwen-Image-2.1-Turbo: the distilled 8-step variant with a fixed sigma
+    // schedule. Step bounds are pinned to exactly 8 — the sigma count
+    // determines the actual steps, so a step override is meaningless and the
+    // UI offers none. Same Qwen Research License as ordinary 2.1.
+    public static readonly ManagedModelDefinition QwenImage21Turbo = new(
+        "qwen-image-2-1-turbo-native", "Qwen-Image-2.1-Turbo · this computer", 2048, 16_777_216,
+        new() { IsKnown = true, MinEdge = 128, MaxEdge = 1536, MinPixels = 16384,
+            MaxPixels = 1572864, DimensionMultiple = 64, AllowFractionalSampling = true },
+        RecipeSteps: 8, MinSteps: 8, MaxSteps: 8);
+
     public static readonly IReadOnlyList<ManagedModelDefinition> All =
     [KleinFourBit, KleinFourKLocal, KleinFourBNative, Flux3KleinNative, Flux3KleinBaseNative,
-     Flux2Klein9b, QwenImageEdit2511, LongcatImageEdit, Flux2Dev, LladaImageTurbo, QwenImage21];
+     Flux2Klein9b, QwenImageEdit2511, LongcatImageEdit, Flux2Dev, LladaImageTurbo, QwenImage21,
+     QwenImage21Turbo];
 
     public static ManagedModelDefinition? Find(string? id) =>
         All.FirstOrDefault(definition => definition.Id == id);

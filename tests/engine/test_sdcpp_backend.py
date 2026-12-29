@@ -20,7 +20,7 @@ from sdcpp_backend import (PACKAGE_BACKENDS, PACKAGE_FILES, RUNNER_SHA256, NATIV
                            SdcppBackend, SdcppFlux2Backend, SdcppFlux3KleinNative,
                            SdcppFlux3KleinBaseNative, SdcppFlux2Klein9bNative, SdcppQwenEditNative,
                            SdcppLongcatEditNative, SdcppFlux2DevNative, SdcppLladaEditNative,
-                           SdcppQwenImage21Native, native_device,
+                           SdcppQwenImage21Native, SdcppQwenImage21TurboNative, native_device,
                            parse_step_progress, progress, recipe_for_request, replay_runner_output)
 from mflux_backend import MfluxBackend
 import model_install
@@ -567,6 +567,7 @@ class NativeFamilyTests(unittest.TestCase):
             SdcppFlux2DevNative: (20, 1.0, (4, 60)),
             SdcppLladaEditNative: (4, 1.0, (1, 16)),
             SdcppQwenImage21Native: (20, 6.0, (4, 60)),
+            SdcppQwenImage21TurboNative: (8, 1.0, (8, 8)),
         }
         for profile, (steps, cfg, bounds) in recipes.items():
             with self.subTest(profile=profile.model_id):
@@ -589,6 +590,7 @@ class NativeFamilyTests(unittest.TestCase):
             (SdcppLongcatEditNative, "llm_vision"),
             (SdcppFlux2DevNative, None),
             (SdcppQwenImage21Native, "llm_vision"),
+            (SdcppQwenImage21TurboNative, "llm_vision"),
         ]
         for profile, vision in cases:
             with self.subTest(profile=profile.model_id):

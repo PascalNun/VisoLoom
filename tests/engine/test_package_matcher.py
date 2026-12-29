@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from common import EngineError
 from sdcpp_backend import (PACKAGE_BACKENDS, SdcppBackend, SdcppFlux2Backend,
                            SdcppQwenEditNative, SdcppLladaEditNative,
-                           SdcppQwenImage21Native,
+                           SdcppQwenImage21Native, SdcppQwenImage21TurboNative,
                            match_native_layout, backend_for_profile,
                            verify_package_manifest)
 import model_install
@@ -466,6 +466,98 @@ class QwenImage21Tests(unittest.TestCase):
         self.assertNotEqual(SdcppQwenEditNative.identifier, SdcppQwenImage21Native.identifier)
         self.assertNotEqual(SdcppQwenEditNative.PACKAGE_FILES[0],
                             SdcppQwenImage21Native.PACKAGE_FILES[0])
+
+
+class QwenImage21TurboTests(unittest.TestCase):
+    """B4: the Qwen-Image-2.1-Turbo identity. Fixed 8-step sigma schedule,
+    CFG 1.0, no step override. Shares encoder/projector/VAE pins with 2.1."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_package_definition(self):
+        record = model_install.PACKAGES["qwen-image-2-1-turbo-gguf"]
+        self.assertTrue(record.get("localOnly"))
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1-turbo", record["profile"])
+        self.assertEqual(4, len(record["files"]))
+        names = [f["name"] for f in record["files"]]
+        self.assertEqual("qwen-image-2.1-turbo-Q4_K_M.gguf", names[0])
+        # Encoder, projector and VAE are the same pins as ordinary 2.1.
+        regular = model_install.PACKAGES["qwen-image-2-1-gguf"]
+        for i in (1, 2, 3):
+            self.assertEqual(regular["files"][i]["name"], record["files"][i]["name"])
+            self.assertEqual(regular["files"][i]["sha256"], record["files"][i]["sha256"])
+            self.assertEqual(regular["files"][i]["bytes"], record["files"][i]["bytes"])
+        # The transformer is a different checkpoint.
+        self.assertNotEqual(regular["files"][0]["sha256"], record["files"][0]["sha256"])
+
+    def test_backend_identity(self):
+        self.assertEqual("qwen-image-2-1-turbo-gguf", SdcppQwenImage21TurboNative.PACKAGE_ID)
+        self.assertEqual("qwen-image-2-1-turbo-native", SdcppQwenImage21TurboNative.model_id)
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1-turbo", SdcppQwenImage21TurboNative.profile)
+        self.assertEqual("sdcpp-80c4707-qwen-image-2-1-turbo-native-1", SdcppQwenImage21TurboNative.identifier)
+
+    def test_recipe_is_fixed_eight_step_schedule(self):
+        p = SdcppQwenImage21TurboNative.parameters
+        self.assertEqual(8, p["steps"])
+        self.assertEqual(1.0, p["cfgScale"])
+        self.assertEqual("euler", p["samplingMethod"])
+        self.assertEqual(1, p["seed"])
+        # Step bounds pinned to exactly 8: no override is meaningful.
+        self.assertEqual((8, 8), SdcppQwenImage21TurboNative.STEP_BOUNDS)
+        self.assertEqual(("--sigmas", "qwen-image-2.1-turbo"),
+                         SdcppQwenImage21TurboNative.EXTRA_RUNNER_FLAGS)
+
+    def test_command_includes_sigmas_preset(self):
+        runner = self.root / "sd-cli"
+        runner.write_text("#!/bin/sh\nexit 0\n")
+        runner.chmod(0o700)
+        package = self.root / "pkg"
+        package.mkdir()
+        for name in SdcppQwenImage21TurboNative.PACKAGE_FILES:
+            (package / name).write_bytes(b"fixture")
+        flags = [str(item) for item in SdcppQwenImage21TurboNative.runner_command(
+            runner, package, Path("/job"), 512, 448, dict(SdcppQwenImage21TurboNative.parameters))]
+        self.assertIn("--sigmas", flags)
+        self.assertEqual("qwen-image-2.1-turbo", flags[flags.index("--sigmas") + 1])
+        self.assertEqual("1.0", flags[flags.index("--cfg-scale") + 1])
+        self.assertEqual("8", flags[flags.index("--steps") + 1])
+        self.assertIn("--llm_vision", flags)
+
+    def test_step_override_rejected_outside_eight(self):
+        from sdcpp_backend import recipe_for_request
+        frozen = dict(SdcppQwenImage21TurboNative.parameters)
+        # Exactly 8 is accepted.
+        self.assertEqual(frozen, recipe_for_request(SdcppQwenImage21TurboNative, dict(frozen)))
+        # Anything else is refused.
+        for steps in (4, 7, 9, 20):
+            with self.assertRaises(ValueError) as thrown:
+                recipe_for_request(SdcppQwenImage21TurboNative, dict(frozen, steps=steps))
+            self.assertEqual("stepsOutsideRecipe", str(thrown.exception))
+
+    def test_matcher_resolves_turbo_layout(self):
+        folder = _write_package(self.root, SdcppQwenImage21TurboNative)
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("exact", result["status"])
+        self.assertEqual(SdcppQwenImage21TurboNative.profile, result["profile"])
+
+    def test_turbo_and_regular_2_1_are_distinct(self):
+        self.assertNotEqual(SdcppQwenImage21Native.profile, SdcppQwenImage21TurboNative.profile)
+        self.assertNotEqual(SdcppQwenImage21Native.model_id, SdcppQwenImage21TurboNative.model_id)
+        self.assertNotEqual(SdcppQwenImage21Native.PACKAGE_FILES[0],
+                            SdcppQwenImage21TurboNative.PACKAGE_FILES[0])
+        # But they share the encoder, projector and VAE file names.
+        for i in (1, 2, 3):
+            self.assertEqual(SdcppQwenImage21Native.PACKAGE_FILES[i],
+                             SdcppQwenImage21TurboNative.PACKAGE_FILES[i])
+
+    def test_backend_for_profile_resolves(self):
+        self.assertIs(SdcppQwenImage21TurboNative,
+                      backend_for_profile("sdcpp-80c4707-qwen-image-2-1-turbo"))
 
 
 if __name__ == "__main__":

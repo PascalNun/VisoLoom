@@ -63,7 +63,17 @@ Candidate review dated 2026-12-26. For maintainers, check the [native runner rel
 
 **Qwen-Image-2.1 status (2026-12-26).** The package definition, backend profile, managed model definition and catalogue entry are implemented as local-files-only under the Qwen Research License. The pinned 80c4707 runner accepts `--llm_vision` (underscore) and rejects `--llm-vision` (hyphen); the shared command builder now uses the underscore spelling, which also fixes the existing Qwen-Image-Edit-2511 and LongCat profiles. The frozen recipe is 20 steps, CFG 6.0, euler, seed 1, with no flow-shift or zero-cond-t flags. A real reference edit remains unproven: the development machine has 16 GB unified memory and 17 GiB free disk, which cannot hold the 11.06 GB package plus prefix-cache working space. The memory budget (20 GiB) is provisional pending measurement on capable hardware. Fixture tests cover package recognition, role mapping, command construction and local-only download refusal.
 
-**Qwen-Image-2.1-Turbo status (2026-12-26).** Deferred. The Turbo variant carries the same Qwen Research License and a fixed 8-step sigma schedule (`--sigmas qwen-image-2.1-turbo`, CFG 1, euler) documented in the pinned runner. Evaluation requires the Turbo weights and a successful editing run, both blocked by the same hardware constraints as ordinary 2.1. A step override on ordinary 2.1 cannot substitute for these weights. No code or catalogue entry has been added; the variant stays out of the picker until a real editing run proves the schedule.
+**Qwen-Image-2.1-Turbo status (2026-12-27).** Engine-side definition added: package `qwen-image-2-1-turbo-gguf` (local-files-only, Qwen Research License), backend `SdcppQwenImage21TurboNative` with a fixed 8-step sigma schedule (`--sigmas qwen-image-2.1-turbo`, CFG 1.0, euler, step bounds pinned to exactly 8 — no override). The transformer uses unsloth's third-party GGUF conversion of the publisher's safetensors (pinned at commit `bd53e52`); the encoder, projector and VAE share ordinary 2.1's pins (identical repos, revisions and digests). No catalogue entry yet: the plan requires a proven editing run before adoption, and the development machine cannot run either Qwen 2.1 variant (16 GB RAM, 17 GiB disk). The unsloth conversion needs the same source review as any community GGUF before a catalogue card appears.
+
+**Candidate evaluation (2026-12-27).** Researched against the upstream stable-diffusion.cpp master documentation:
+
+| Candidate | Editing support | Runner | Decision |
+| --- | --- | --- | |
+| **Ideogram 4.6 Dev** | Reference-image editing at CFG 1, documented | Newer than 80c4707 | Phase C: qualify a newer runner, then add |
+| **MiniMax-H3-Image** | Reference editing, up to 16 images, 6-step distilled | Newer than 80c4707 | Phase C + territorial licence hold (EU/UK/KR/US excluded) |
+| **Krea 2** | Editing requires community LoRAs (Ostris-compatible); style-reference alone does not qualify | Newer than 80c4707 | Phase C; evaluate whether a whole-view edit LoRA exists |
+| **Z-Image Turbo** | Text-to-image only; no editing checkpoint or native img2img recipe | — | Deferred: no editing path exists |
+| **Ming-Image-0.2-Design** | Native guide covers 0.1 text-to-image; no 0.2 editing documented | — | Deferred: no demonstrated reference edit |
 
 For Ideogram 4.6 Dev, compare a newer runner with the packaged build on the existing FLUX profiles first. Check Metal and Windows separately. A runner upgrade must preserve saved model selections and the ability to cancel a job and release memory.
 

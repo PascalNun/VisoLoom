@@ -371,6 +371,53 @@ PACKAGES = {
             },
         ],
     },
+    # Qwen-Image-2.1-Turbo: the distilled 8-step variant. Same Qwen Research
+    # License as ordinary 2.1, same encoder, projector and VAE (identical
+    # repos and revisions — digests match). The transformer is a separate
+    # checkpoint with its own fixed sigma schedule. The GGUF conversion is
+    # unsloth's third-party quantisation of the publisher's safetensors;
+    # it needs the same conversion review as any community GGUF source.
+    # Local-files-only pending that review and a real editing run.
+    "qwen-image-2-1-turbo-gguf": {
+        "id": "qwen-image-2-1-turbo-gguf",
+        "display": "Qwen-Image-2.1-Turbo (ggml, quantised)",
+        "profile": "sdcpp-80c4707-qwen-image-2-1-turbo",
+        "purpose": "Distilled 8-step variant of Qwen-Image-2.1 with a fixed sigma schedule for faster editing.",
+        "localOnly": True,
+        "terms": {
+            "licence": "Qwen Research License (research and evaluation; commercial use requires separate rights)",
+            "files": [
+                "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE",
+            ],
+        },
+        "headersChecked": "2026-12-27",
+        "files": [
+            {
+                "name": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+                "url": "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q4_K_M.gguf",
+                "bytes": 4199565120,
+                "sha256": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20",
+            },
+            {
+                "name": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "bytes": 5027784800,
+                "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+            },
+            {
+                "name": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+                "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+                "bytes": 1159029824,
+                "sha256": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
+            },
+            {
+                "name": "qwen_image_2.1_vae_bf16.safetensors",
+                "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
+                "bytes": 675509688,
+                "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+            },
+        ],
+    },
     "llada-image-turbo-gguf": {
         "id": "llada-image-turbo-gguf",
         "display": "LLaDA-Image-Turbo (ggml, quantised)",

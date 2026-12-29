@@ -576,6 +576,32 @@ class SdcppQwenImage21Native(SdcppPackageBackend):
     PACKAGE_MISSING_MESSAGE = "Choose the Qwen-Image-2.1 package: the quantised transformer, the Qwen3-VL-8B encoder with its vision projector, and the 2.1 VAE. Nothing was downloaded."
 
 
+class SdcppQwenImage21TurboNative(SdcppPackageBackend):
+    """Qwen-Image-2.1-Turbo: the distilled 8-step variant with a fixed sigma
+    schedule. The runner's `--sigmas qwen-image-2.1-turbo` preset supplies the
+    sigma values; CFG 1.0 and Euler complete the frozen recipe. Step bounds
+    are pinned to exactly 8 — a step override on a fixed-schedule checkpoint
+    is meaningless, so the override is omitted. Shares the encoder, projector
+    and VAE with ordinary 2.1 (identical pins). Local-files-only under the
+    Qwen Research License; the unsloth GGUF conversion needs review and a
+    real editing run before this profile leaves research.
+    """
+    PACKAGE_ID = "qwen-image-2-1-turbo-gguf"
+    model_id = "qwen-image-2-1-turbo-native"
+    profile = "sdcpp-80c4707-qwen-image-2-1-turbo"
+    identifier = "sdcpp-80c4707-qwen-image-2-1-turbo-native-1"
+    ROLES = {"llm": 1, "llm_vision": 2, "vae": 3}
+    RECIPE = {"seed": 1, "steps": 8, "cfgScale": 1.0, "samplingMethod": "euler", "referencePreset": "qwen_image_2_1_turbo"}
+    EXTRA_RUNNER_FLAGS = ("--sigmas", "qwen-image-2.1-turbo")
+    STEP_BOUNDS = (8, 8)
+    MAXIMUM_RESIDENT_BYTES = 20 * 1024**3
+    PACKAGE_FILES = _package_files(PACKAGE_ID)
+    parameters = _native_parameters(RECIPE, MAXIMUM_RESIDENT_BYTES)
+    maximum_resident_bytes = MAXIMUM_RESIDENT_BYTES
+    PLATFORM_MISSING_MESSAGE = "The Qwen-Image-2.1-Turbo native profile needs a reviewed runner for this computer: Apple Silicon Mac (Metal), Windows with NVIDIA CUDA, or the x86_64 Linux build. None is staged here."
+    PACKAGE_MISSING_MESSAGE = "Choose the Qwen-Image-2.1-Turbo package: the quantised Turbo transformer, the Qwen3-VL-8B encoder with its vision projector, and the 2.1 VAE. Nothing was downloaded."
+
+
 class SdcppLladaEditNative(SdcppPackageBackend):
     """LLaDA-Image-Turbo: the publisher's Apache-2.0 distilled editing model.
     The runner's documented edit recipe is 4 steps at cfg 1.0; the family
@@ -601,7 +627,8 @@ class SdcppLladaEditNative(SdcppPackageBackend):
 # registration order; every member claims a disjoint package layout.
 PACKAGE_BACKENDS = (SdcppFlux2Backend, SdcppFlux3KleinNative, SdcppFlux3KleinBaseNative,
                     SdcppFlux2Klein9bNative, SdcppQwenEditNative, SdcppLongcatEditNative,
-                    SdcppFlux2DevNative, SdcppLladaEditNative, SdcppQwenImage21Native)
+                    SdcppFlux2DevNative, SdcppLladaEditNative, SdcppQwenImage21Native,
+                    SdcppQwenImage21TurboNative)
 
 
 def _role_names(backend):
