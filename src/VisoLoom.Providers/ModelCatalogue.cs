@@ -145,13 +145,13 @@ public static class ModelCatalogue
         new ModelCatalogueEntry("qwen-image-2-1", "Qwen-Image-2.1", "This computer",
             "First local editing experiment with a different encoder, projector, VAE and sampling recipe from Qwen-Image-Edit-2511.",
             "High-memory workstation: the 11.1 GB package and its working space share memory with Rhino during rendering.",
-            "About 11.1 GB of model files, plus working space. No download is offered.",
-            "Use existing files… links a folder you obtained from the publisher. The Qwen Research License covers research and evaluation only; commercial use requires separate rights. Review the licence before obtaining files.",
-            EngineProfileId: ManagedModels.QwenImage21.Id,
-            Fit: "High-memory workstation · 11.1 GB local files",
+            "About 11.1 GB downloaded to your model folder, plus working space.",
+            "Download verifies the pinned files. The recipe stays in More local models until a real reference edit passes on capable hardware; check the local engine before rendering.",
+            EngineProfileId: ManagedModels.QwenImage21.Id, DownloadPackageId: "qwen-image-2-1-gguf",
+            Fit: "High-memory workstation · 11.1 GB download",
             PublisherUrl: "https://huggingface.co/Qwen/Qwen-Image-2.1",
             LicenceUrl: "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
-            WeightsNote: "Qwen Research License: research and evaluation only. Commercial use requires a separate licence from Qwen. VisoLoom does not download these weights; obtain them from the publisher under your own agreement.")
+            WeightsNote: "Qwen Research License: research and evaluation only; commercial use requires separate Qwen rights. Review the terms on Hugging Face. A download does not verify acceptance or commercial rights.")
     });
 
     static ModelCatalogue()

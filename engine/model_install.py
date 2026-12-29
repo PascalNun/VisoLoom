@@ -7,6 +7,7 @@ until the local runner's own readiness check accepts it."""
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -24,6 +25,15 @@ from common import EngineError, default_state_directory
 import model_store
 
 ALLOWED_HOSTS = ("huggingface.co",)
+# Resolve endpoints redirect to signed, short-lived CDN URLs. These hosts are
+# allowed for the redirect only; the publisher credential is never forwarded.
+REVIEWED_REDIRECT_HOSTS = (
+    "huggingface.co",
+    "cdn-lfs.huggingface.co",
+    "us.aws.cdn.hf.co",
+    "eu.aws.cdn.hf.co",
+    "asia.aws.cdn.hf.co",
+)
 SPACE_SLACK_BYTES = 512 * 1024 * 1024
 READ_CHUNK = 1024 * 1024
 # Byte progress is reported at fixed byte steps, so a multi-gigabyte file
@@ -31,6 +41,7 @@ READ_CHUNK = 1024 * 1024
 # emits one line every 32 MiB, roughly every line the user sees.
 PROGRESS_STEP_BYTES = 32 * 1024 * 1024
 URL_TIMEOUT = 60.0
+METADATA_LIMIT_BYTES = 1024 * 1024
 MAX_LEDGER_INSTALLS = 32
 STAGING_MARKER = ".visoloom-staging"
 # The bridge writes this file into staging to stop a download gracefully:
@@ -323,27 +334,22 @@ PACKAGES = {
             },
         ],
     },
-    # Qwen-Image-2.1: local-files-only. The Qwen Research License permits
-    # research and evaluation; commercial use requires separate rights, so
-    # this package is never offered as a direct download. Recognition of the
-    # layout is separate from download eligibility: plan and install refuse
-    # it, and the catalogue routes eligible users to Use existing files….
-    # Pins are repository metadata from the expansion plan; the actual bytes
-    # and a complete reference edit still need verification on capable
-    # hardware before this profile leaves research.
+    # Qwen-Image-2.1: reviewed public pins with the Qwen Research License
+    # shown beside the download. The publisher and user handle acceptance;
+    # a download is not evidence of commercial rights. The recipe remains in
+    # More local models until a real reference edit passes on capable hardware.
     "qwen-image-2-1-gguf": {
         "id": "qwen-image-2-1-gguf",
         "display": "Qwen-Image-2.1 (ggml, quantised)",
         "profile": "sdcpp-80c4707-qwen-image-2-1",
         "purpose": "First local editing experiment with a different encoder, projector, VAE and sampling recipe from Qwen-Image-Edit-2511.",
-        "localOnly": True,
         "terms": {
             "licence": "Qwen Research License (research and evaluation; commercial use requires separate rights)",
             "files": [
                 "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
             ],
         },
-        "headersChecked": "2026-12-26",
+        "headersChecked": "2026-12-29",
         "files": [
             {
                 "name": "qwen_image_2.1-Q4_K.gguf",
@@ -415,6 +421,46 @@ PACKAGES = {
                 "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
                 "bytes": 675509688,
                 "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+            },
+        ],
+    },
+    # Ideogram 4.6 Dev: the candidate-runner reference editor. Official
+    # gated transformer and VAE pins read their digests with the user's token;
+    # the Apache-2.0 Qwen encoder is public and hashed. The publisher's
+    # Ideogram 4.6 Non-Commercial Model Agreement applies, including its
+    # revenue and hosted-service conditions. No catalogue card is enabled
+    # until a real reference edit proves this recipe.
+    "ideogram-4-6-dev-sdcpp": {
+        "id": "ideogram-4-6-dev-sdcpp",
+        "display": "Ideogram 4.6 Dev (stable-diffusion.cpp)",
+        "profile": "sdcpp-75c49f8-ideogram-4-6-dev",
+        "purpose": "Reference-image editing with Ideogram 4.6 Dev on the candidate native runner.",
+        "terms": {
+            "licence": "Ideogram 4.6 Non-Commercial Model Agreement",
+            "files": [
+                "https://ideogram.ai/legal/ideogram-4-6-non-commercial-model-agreement/",
+                "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev",
+            ],
+        },
+        "headersChecked": "2026-12-29",
+        "files": [
+            {
+                "name": "ideogram_4.6_int8_convrot.safetensors",
+                "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+                "bytes": 9588217306,
+                "authenticated": True,
+            },
+            {
+                "name": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "url": "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "bytes": 5027784800,
+                "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+            },
+            {
+                "name": "flux2-vae.safetensors",
+                "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/d93b2476272e07ca999f8931ed950b7d8691c2ac/vae/flux2-vae.safetensors",
+                "bytes": 336211292,
+                "authenticated": True,
             },
         ],
     },
@@ -509,16 +555,78 @@ def _symlink_free(value):
         raise EngineError("invalidStorage", "Model installation must not use symbolic links.")
 
 
+def _loopback_host(host):
+    return host in {"127.0.0.1", "::1", "localhost"}
+
+
 def _validate_source(url, allow_hosts):
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").lower()
     # Loopback over plain http is the documented local-fixture seam for
     # tests; every shipped URL is https on an allowed public host.
-    loopback = host in {"127.0.0.1", "::1", "localhost"}
+    loopback = _loopback_host(host)
     reviewed_https = parsed.scheme == "https" and not loopback and host in allow_hosts
     local_https_or_http = loopback and parsed.scheme in {"http", "https"}
-    if not (reviewed_https or local_https_or_http):
+    if parsed.username is not None or parsed.password is not None or not (reviewed_https or local_https_or_http):
         raise EngineError("packageSource", "This package does not come from a reviewed HTTPS source.")
+
+
+def _origin(url):
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError:
+        raise EngineError("packageSource", "This package does not come from a reviewed HTTPS source.") from None
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    return parsed.scheme.lower(), (parsed.hostname or "").lower(), port
+
+
+def _validate_redirect(url, source_url, allow_hosts):
+    """Validate every hop; only reviewed HTTPS CDN hosts may leave the publisher."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        source = urllib.parse.urlsplit(source_url)
+        parsed.port
+        source.port
+    except ValueError:
+        raise EngineError("packageSource", "The model download redirected to an invalid source.") from None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    source_host = (source.hostname or "").lower().rstrip(".")
+    source_loopback = _loopback_host(source_host)
+    target_loopback = _loopback_host(host)
+    if source_loopback or target_loopback:
+        local_pair = source_loopback and target_loopback and parsed.scheme in {"http", "https"}
+        if not local_pair:
+            raise EngineError("packageSource", "The model download redirected between public and local addresses.")
+    elif parsed.scheme != "https" or host not in set(allow_hosts).union(REVIEWED_REDIRECT_HOSTS):
+        raise EngineError("packageSource", "The model download redirected to an unreviewed source.")
+    if parsed.username is not None or parsed.password is not None:
+        raise EngineError("packageSource", "The model download redirected to an invalid source.")
+
+
+class _ReviewedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allow_hosts):
+        self.allow_hosts = tuple(host.lower() for host in allow_hosts)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        newurl = urllib.parse.urljoin(req.full_url, newurl)
+        _validate_redirect(newurl, req.full_url, self.allow_hosts)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and _origin(req.full_url) != _origin(newurl):
+            # urllib copies ordinary headers on redirects. A signed CDN URL
+            # must receive no publisher credential, including on later hops.
+            for store in (redirected.headers, redirected.unredirected_hdrs):
+                for name in list(store):
+                    if name.lower() == "authorization":
+                        del store[name]
+        return redirected
+
+
+def _open_reviewed(url, headers, allow_hosts):
+    _validate_source(url, allow_hosts)
+    opener = urllib.request.build_opener(_ReviewedRedirectHandler(allow_hosts))
+    return opener.open(urllib.request.Request(url, method="GET", headers=headers), timeout=URL_TIMEOUT)
 
 
 def _staging_path(destination):
@@ -580,25 +688,81 @@ def _reader_digest(file, headers, allow_hosts):
     tree = f"/api/models/{repo}/tree/{revision}" + (f"/{directory}" if directory else "")
     listing = urllib.parse.urlunsplit((origin.scheme, origin.netloc, tree, "recursive=false", ""))
     _validate_source(listing, allow_hosts)
-    with urllib.request.urlopen(urllib.request.Request(listing, method="GET", headers=headers), timeout=URL_TIMEOUT) as response:
-        entries = json.load(response)
-    for entry in entries if isinstance(entries, list) else []:
-        listed = entry.get("path", "")
-        if not (listed == path or listed.rsplit("/", 1)[-1] == name):
-            continue
-        digest = (entry.get("lfs") or {}).get("oid", "")
-        if len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
-            size = (entry.get("lfs") or {}).get("size", entry.get("size"))
-            if size != file["bytes"]:
-                raise EngineError("packageMismatch", "The publisher's file size no longer matches this package's recorded size.")
-            return digest
-        # A masked digest means the account was not granted access;
-        # acceptance lives on the publisher's page, never in this app.
-        raise EngineError("licenceAcceptance", "The publisher declined the download. Accept this model's licence on the publisher's page, then try again.")
+    try:
+        with _open_reviewed(listing, headers, allow_hosts) as response:
+            payload = bytearray()
+            while len(payload) <= METADATA_LIMIT_BYTES:
+                chunk = response.read(min(65536, METADATA_LIMIT_BYTES + 1 - len(payload)))
+                if not chunk:
+                    break
+                payload.extend(chunk)
+            if len(payload) > METADATA_LIMIT_BYTES:
+                raise EngineError("packageSource", "The publisher's file listing is too large.")
+        entries = json.loads(payload)
+        if not isinstance(entries, list):
+            raise ValueError
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError
+            listed = entry.get("path", "")
+            if not isinstance(listed, str):
+                raise ValueError
+            if not (listed == path or listed.rsplit("/", 1)[-1] == name):
+                continue
+            lfs = entry.get("lfs")
+            if lfs is None:
+                lfs = {}
+            if not isinstance(lfs, dict):
+                raise ValueError
+            digest = lfs.get("oid", "")
+            if not isinstance(digest, str):
+                raise ValueError
+            if len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
+                size = lfs.get("size", entry.get("size"))
+                if size != file["bytes"]:
+                    raise EngineError("packageMismatch", "The publisher's file size no longer matches this package's recorded size.")
+                return digest
+            if digest == "*" * 64:
+                # The publisher's masked sentinel means this account was not
+                # granted access; acceptance stays on its page, never here.
+                raise EngineError("licenceAcceptance", "The publisher declined the download. Accept this model's licence on the publisher's page, then try again.")
+            raise ValueError
+    except EngineError:
+        raise
+    except http.client.HTTPException:
+        raise EngineError("packageNetwork", "The publisher's file listing could not be read.") from None
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        raise EngineError("packageSource", "The publisher's file listing is invalid.") from None
     raise EngineError("packageSource", "The publisher's file listing no longer contains this package's file.")
 
 
-def _download_verified(file, staging, allow_hosts, token_reader=None, bytes_report=None):
+def _authorized_digest(file, headers, allow_hosts):
+    """Read a gated digest with the same safe failures as the file transfer."""
+    try:
+        return _reader_digest(file, headers, allow_hosts)
+    except urllib.error.HTTPError as error:
+        code = error.code
+        error.close()
+        if code in (401, 403):
+            raise EngineError("licenceAcceptance", "The publisher declined the download. Accept this model's licence on the publisher's page, then try again.") from None
+        raise EngineError("packageNetwork", "The model file could not be downloaded. No image was generated.") from None
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError):
+        raise EngineError("packageNetwork", "The model file could not be downloaded. No image was generated.") from None
+
+
+def _preflight_authorization(record, allow_hosts, token_reader):
+    """Authorize every gated component before any staging or file transfer.
+    The token and live digests stay in this in-memory map; one token read
+    covers packages with several publisher-gated files."""
+    gated = [file for file in record["files"] if file.get("authenticated")]
+    if not gated:
+        return {}
+    token = token_reader() if token_reader is not None else _read_token()
+    headers = {"Authorization": "Bearer " + token}
+    return {file["name"]: (headers, _authorized_digest(file, headers, allow_hosts)) for file in gated}
+
+
+def _download_verified(file, staging, allow_hosts, token_reader=None, bytes_report=None, authorization=None):
     _validate_source(file["url"], allow_hosts)
     if (staging / STOP_MARKER).is_file():
         raise EngineError("downloadStopped", "The download was stopped and nothing was kept.")
@@ -610,12 +774,16 @@ def _download_verified(file, staging, allow_hosts, token_reader=None, bytes_repo
     # an account the publisher granted.
     headers = {}
     expected = file.get("sha256")
-    if file.get("authenticated"):
+    if authorization is not None:
+        headers, expected = authorization
+    elif file.get("authenticated"):
+        # Direct callers retain the original single-file behaviour. install()
+        # supplies the preflighted authorization instead.
         token = token_reader() if token_reader is not None else _read_token()
         headers["Authorization"] = "Bearer " + token
-        expected = _reader_digest(file, headers, allow_hosts)
+        expected = _authorized_digest(file, headers, allow_hosts)
     try:
-        with urllib.request.urlopen(urllib.request.Request(file["url"], method="GET", headers=headers), timeout=URL_TIMEOUT) as response, \
+        with _open_reviewed(file["url"], headers, allow_hosts) as response, \
                 open(target, "wb") as stream:
             hasher, received, reported = hashlib.sha256(), 0, -1
             if bytes_report is not None:
@@ -634,7 +802,10 @@ def _download_verified(file, staging, allow_hosts, token_reader=None, bytes_repo
                 stream.write(chunk)
                 if (staging / STOP_MARKER).is_file():
                     raise EngineError("downloadStopped", "The download was stopped and nothing was kept.")
-                if bytes_report is not None and received - reported >= PROGRESS_STEP_BYTES:
+                if (bytes_report is not None and received < file["bytes"] and
+                        received - reported >= PROGRESS_STEP_BYTES):
+                    # Never publish 100% before the digest has verified the
+                    # complete file. The final position is emitted below.
                     bytes_report(received)
                     reported = received
             if received != file["bytes"]:
@@ -643,17 +814,23 @@ def _download_verified(file, staging, allow_hosts, token_reader=None, bytes_repo
                 raise EngineError("packageMismatch", "The downloaded model file does not match its verified SHA-256.")
             stream.flush()
             os.fsync(stream.fileno())
+            if bytes_report is not None and received != reported:
+                # The last chunk is often smaller than the reporting step;
+                # publish the verified final position so the UI reaches 100%.
+                bytes_report(received)
     except EngineError:
         target.unlink(missing_ok=True)
         raise
     except urllib.error.HTTPError as error:
         target.unlink(missing_ok=True)
-        if error.code in (401, 403):
+        code = error.code
+        error.close()
+        if code in (401, 403):
             # The publisher's gate: acceptance lives on its page, in the
             # user's name, never in this app (ADR 0032).
             raise EngineError("licenceAcceptance", "The publisher declined the download. Accept this model's licence on the publisher's page, then try again.") from None
         raise EngineError("packageNetwork", "The model file could not be downloaded. No image was generated.") from None
-    except (urllib.error.URLError, OSError, TimeoutError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError):
         target.unlink(missing_ok=True)
         raise EngineError("packageNetwork", "The model file could not be downloaded. No image was generated.") from None
     return file["name"]
@@ -733,6 +910,7 @@ def install(package_id, destination, receipt, state_directory=None, allow_hosts=
     if shutil.disk_usage(destination.parent).free < total + SPACE_SLACK_BYTES:
         raise EngineError("packageSpace", "Not enough free space for the package and working slack.")
 
+    authorization = _preflight_authorization(record, allow_hosts, token_reader)
     staging = _staging_path(destination)
     _reset_staging(staging)
     staging.mkdir(mode=0o700)
@@ -751,7 +929,8 @@ def install(package_id, destination, receipt, state_directory=None, allow_hosts=
                           "fileCount": len(record["files"]), "bytes": _file["bytes"], "bytesDone": received,
                           "packageBytes": total, "packageBytesDone": _before + received})
             transferred.append(_download_verified(file, staging, allow_hosts, token_reader,
-                                                 report if progress is not None else None))
+                                                 report if progress is not None else None,
+                                                 authorization=authorization.get(file["name"])))
             completed += file["bytes"]
             if progress is not None:
                 progress({"event": "fileComplete", "name": file["name"], "index": len(transferred),

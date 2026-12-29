@@ -9,6 +9,7 @@ coordinator owns cancellation, deadline and memory budgets for the whole tree.
 from contextlib import ExitStack
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -204,6 +205,28 @@ class SdcppBackend:
     # 512 x 448 edit (16 steps, ~350 s/step). Four hours bounds the acceptance
     # runs; production frames need a measured per-tier budget before wider use.
     maximum_edit_seconds = 4 * 60 * 60
+    MINIMUM_EDGE = 128
+    MAXIMUM_EDGE = 1536
+    MINIMUM_PIXELS = 16384
+    MAXIMUM_PIXELS = 1572864
+    DIMENSION_MULTIPLE = 64
+    MAXIMUM_ASPECT_RATIO = None
+
+    @classmethod
+    def validate_frame(cls, width, height):
+        """Enforce this profile's frame contract at submission and in the worker."""
+        valid = (cls.MINIMUM_EDGE <= width <= cls.MAXIMUM_EDGE and
+                 cls.MINIMUM_EDGE <= height <= cls.MAXIMUM_EDGE and
+                 cls.MINIMUM_PIXELS <= width * height <= cls.MAXIMUM_PIXELS and
+                 width % cls.DIMENSION_MULTIPLE == 0 and height % cls.DIMENSION_MULTIPLE == 0 and
+                 (cls.MAXIMUM_ASPECT_RATIO is None or
+                  max(width, height) <= min(width, height) * cls.MAXIMUM_ASPECT_RATIO))
+        if not valid:
+            limits = (f"{cls.MINIMUM_EDGE}–{cls.MAXIMUM_EDGE} pixel edges on a "
+                      f"{cls.DIMENSION_MULTIPLE}-pixel grid, {cls.MINIMUM_PIXELS}–{cls.MAXIMUM_PIXELS} pixels")
+            if cls.MAXIMUM_ASPECT_RATIO is not None:
+                limits += f", aspect ratio at most {cls.MAXIMUM_ASPECT_RATIO:g}:1"
+            raise EngineError("unsupportedFrame", "Use a prepared frame with " + limits + ".")
 
     def __init__(self, installation=None, runner=None):
         self.installation = Path(installation).absolute() if installation else None
@@ -268,8 +291,12 @@ class SdcppBackend:
     def check(self, model_directory=None):
         result = {"backend": self.identifier, "modelId": MODEL_ID, "available": False,
                   "requiresReference": True, "consumedPasses": ["reference"],
-                  "maximumPromptBytes": 2048, "promptOverflow": "reject", "frameGrid": 64,
-                  "maximumPixels": 1572864, "supportsCancellation": "processExitConfirmed",
+                  "maximumPromptBytes": 2048, "promptOverflow": "reject",
+                  "frameGrid": type(self).DIMENSION_MULTIPLE,
+                  "minimumEdge": type(self).MINIMUM_EDGE, "maximumEdge": type(self).MAXIMUM_EDGE,
+                  "minimumPixels": type(self).MINIMUM_PIXELS, "maximumPixels": type(self).MAXIMUM_PIXELS,
+                  "maximumAspectRatio": type(self).MAXIMUM_ASPECT_RATIO,
+                  "supportsCancellation": "processExitConfirmed",
                   "networkListener": False, "automaticDownloads": False,
                   "stepsBounds": list(self.STEP_BOUNDS), "recipeSteps": self.parameters["steps"]}
         def unavailable(code, message):
@@ -398,8 +425,11 @@ class SdcppPackageBackend(SdcppBackend):
         pin = self.runner_pin()
         result = {"backend": self.identifier, "modelId": self.model_id, "available": False,
                   "requiresReference": True, "consumedPasses": ["reference"],
-                  "maximumPromptBytes": 2048, "promptOverflow": "reject", "frameGrid": 64,
-                  "maximumPixels": type(self).MAXIMUM_PIXELS,
+                  "maximumPromptBytes": 2048, "promptOverflow": "reject",
+                  "frameGrid": type(self).DIMENSION_MULTIPLE,
+                  "minimumEdge": type(self).MINIMUM_EDGE, "maximumEdge": type(self).MAXIMUM_EDGE,
+                  "minimumPixels": type(self).MINIMUM_PIXELS, "maximumPixels": type(self).MAXIMUM_PIXELS,
+                  "maximumAspectRatio": type(self).MAXIMUM_ASPECT_RATIO,
                   "supportsCancellation": "processExitConfirmed",
                   "networkListener": False, "automaticDownloads": False,
                   "stepsBounds": list(type(self).STEP_BOUNDS), "recipeSteps": self.parameters["steps"]}
@@ -580,9 +610,10 @@ class SdcppQwenImage21Native(SdcppPackageBackend):
     the Qwen3-VL-8B encoder, its F16 vision projector and the 2.1-specific
     VAE. Euler sampler at CFG 6.0 with the runner's default 20-step
     resolution-dependent schedule; seed 1 for repeatability. Unlike 2511,
-    this recipe carries no zero-cond-t or flow-shift flags. The package is
-    local-files-only under the Qwen Research License; the memory budget is
-    provisional pending measurement on capable hardware (expansion plan B2).
+    this recipe carries no zero-cond-t or flow-shift flags. The package uses
+    reviewed public pins with the Qwen Research License shown beside the
+    download; the memory budget is provisional pending measurement on capable
+    hardware (expansion plan B2).
     """
     PACKAGE_ID = "qwen-image-2-1-gguf"
     model_id = "qwen-image-2-1-native"
@@ -627,6 +658,36 @@ class SdcppQwenImage21TurboNative(SdcppPackageBackend):
     PACKAGE_MISSING_MESSAGE = "Choose the Qwen-Image-2.1-Turbo package: the quantised Turbo transformer, the Qwen3-VL-8B encoder with its vision projector, and the 2.1 VAE. Nothing was downloaded."
 
 
+class SdcppIdeogram46DevNative(SdcppPackageBackend):
+    """Ideogram 4.6 Dev reference editing on the candidate runner. The
+    pinned guide and model definition use 12 Euler steps, CFG 1 and the
+    logit-normal scheduler. References become VAE latents; the CLI wraps the
+    edit prompt in its required chat markers, so no vision projector or
+    prompt rewriting belongs in this profile. Frame bounds intersect the
+    runner's 256-pixel minimum and 6:1 limit with VisoLoom's existing grid.
+    The memory budget is provisional until measured on capable hardware.
+    """
+    PACKAGE_ID = "ideogram-4-6-dev-sdcpp"
+    runner_commit = "75c49f8"
+    model_id = "ideogram-4-6-dev-native"
+    profile = "sdcpp-75c49f8-ideogram-4-6-dev"
+    identifier = "sdcpp-75c49f8-ideogram-4-6-dev-native-1"
+    ROLES = {"llm": 1, "vae": 2}
+    RECIPE = {"seed": 1, "steps": 12, "cfgScale": 1.0, "samplingMethod": "euler",
+              "scheduler": "logit_normal", "referencePreset": "ideogram4_6"}
+    EXTRA_RUNNER_FLAGS = ("--scheduler", "logit_normal")
+    STEP_BOUNDS = (1, 60)
+    MINIMUM_EDGE = 256
+    MINIMUM_PIXELS = 65536
+    MAXIMUM_ASPECT_RATIO = 6.0
+    MAXIMUM_RESIDENT_BYTES = 20 * 1024**3
+    PACKAGE_FILES = _package_files(PACKAGE_ID)
+    parameters = _native_parameters(RECIPE, MAXIMUM_RESIDENT_BYTES, runner_commit)
+    maximum_resident_bytes = MAXIMUM_RESIDENT_BYTES
+    PLATFORM_MISSING_MESSAGE = "Ideogram 4.6 Dev needs the reviewed master-1339-75c49f8 runner for this computer. The accepted 80c4707 runner does not include its editing path."
+    PACKAGE_MISSING_MESSAGE = "Choose the Ideogram 4.6 Dev package: the official INT8 ConvRot transformer, Qwen3-VL-8B encoder and FLUX.2 VAE. Nothing was downloaded."
+
+
 class SdcppLladaEditNative(SdcppPackageBackend):
     """LLaDA-Image-Turbo: the publisher's Apache-2.0 distilled editing model.
     The runner's documented edit recipe is 4 steps at cfg 1.0; the family
@@ -653,7 +714,7 @@ class SdcppLladaEditNative(SdcppPackageBackend):
 PACKAGE_BACKENDS = (SdcppFlux2Backend, SdcppFlux3KleinNative, SdcppFlux3KleinBaseNative,
                     SdcppFlux2Klein9bNative, SdcppQwenEditNative, SdcppLongcatEditNative,
                     SdcppFlux2DevNative, SdcppLladaEditNative, SdcppQwenImage21Native,
-                    SdcppQwenImage21TurboNative)
+                    SdcppQwenImage21TurboNative, SdcppIdeogram46DevNative)
 
 
 def _role_names(backend):
@@ -732,6 +793,7 @@ def verify_package_manifest(root, backend, token_reader=None, allow_hosts=None):
     root = Path(root)
     hosts = allow_hosts if allow_hosts is not None else model_install.ALLOWED_HOSTS
     problems = []
+    token = None
     for file in record["files"]:
         path = root / file["name"]
         if not path.is_file():
@@ -750,9 +812,10 @@ def verify_package_manifest(root, backend, token_reader=None, allow_hosts=None):
                 problems.append(f"{file['name']}: gated file needs the saved Hugging Face token to verify its digest")
                 continue
             try:
-                token = token_reader()
+                if token is None:
+                    token = token_reader()
                 headers = {"Authorization": "Bearer " + token}
-                expected = model_install._reader_digest(file, headers, hosts)
+                expected = model_install._authorized_digest(file, headers, hosts)
             except EngineError as error:
                 problems.append(f"{file['name']}: {error.message}")
                 continue
@@ -776,7 +839,13 @@ def progress(job, phase, **details):
 
 
 # The runner redraws one line per step: "1/4 -  67.56s/it - ETA 03:22".
-STEP_MARKER = re.compile(rb"(\d+)/(\d+) - +([0-9]+(?:\.[0-9]+)?)s/it - ETA ([0-9]+):([0-9]{2})")
+# Fast steps use it/s, and estimates over an hour use H:MM:SS. A final step
+# can omit ETA; its rate is still useful, but no estimate is invented for it.
+STEP_MARKER = re.compile(
+    rb"(?P<step>\d+)/(?P<steps>\d+) - +"
+    rb"(?P<speed>[0-9]+(?:\.[0-9]+)?)(?P<unit>s/it|it/s)"
+    rb"(?: - ETA (?P<eta>(?:\d+:)?\d+:\d{2}))?"
+    rb"(?! - ETA)(?=$|[\s\x1b])")
 
 
 def parse_step_progress(tail):
@@ -788,13 +857,32 @@ def parse_step_progress(tail):
         pass
     if match is None:
         return None
-    step, steps = int(match.group(1)), int(match.group(2))
-    rate = float(match.group(3))
-    eta = int(match.group(4)) * 60 + int(match.group(5))
-    # No honest estimate exceeds the coordinator's own edit deadline.
-    if not 0 < step <= steps or steps > 10000 or rate <= 0 or eta > 14400:
+    step, steps = int(match.group("step")), int(match.group("steps"))
+    speed = float(match.group("speed"))
+    if not 0 < step <= steps or steps > 10000 or not math.isfinite(speed) or speed <= 0:
         return None
-    return {"step": step, "steps": steps, "secondsPerStep": rate, "etaSeconds": eta}
+    rate = speed if match.group("unit") == b"s/it" else 1.0 / speed
+    if not math.isfinite(rate):
+        return None
+    eta = None
+    if match.group("eta") is not None:
+        parts = [int(part) for part in match.group("eta").split(b":")]
+        if len(parts) == 2:
+            hours, (minutes, seconds) = 0, parts
+        elif len(parts) == 3:
+            hours, minutes, seconds = parts
+        else:
+            return None
+        if minutes > 59 or seconds > 59:
+            return None
+        eta = hours * 3600 + minutes * 60 + seconds
+        # No honest estimate exceeds the coordinator's own edit deadline.
+        if eta > 14400:
+            return None
+    result = {"step": step, "steps": steps, "secondsPerStep": rate}
+    if eta is not None:
+        result["etaSeconds"] = eta
+    return result
 
 
 def replay_runner_output(job, log_file, process):
@@ -874,6 +962,7 @@ def run(job):
     width, height = png_frame(reference)
     if (width, height) != (request["width"], request["height"]):
         raise ValueError("invalidImage")
+    backend.validate_frame(width, height)
 
     progress(job, "checkingPrompt")
     prompt = request["prompt"]
@@ -926,6 +1015,8 @@ def run(job):
                 "samplingMethod": p["samplingMethod"], "inferenceDevice": p["inferenceDevice"],
                 "referencePreset": p["referencePreset"],
                 "consumedPasses": ["reference"]}
+    if "scheduler" in p:
+        evidence["scheduler"] = p["scheduler"]
     (job / "result.json").write_text(json.dumps(evidence), encoding="utf-8")
     for path in [job / "result.png", job / "result.json"]:
         if os.name != "nt":

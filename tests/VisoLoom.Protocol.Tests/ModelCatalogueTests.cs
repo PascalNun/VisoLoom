@@ -25,8 +25,8 @@ public sealed class ModelCatalogueTests
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.LongcatImageEdit.Id);
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.Flux2Dev.Id);
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.LladaImageTurbo.Id);
-        // Qwen-Image-2.1 is local-files-only: it backs a catalogue row with
-        // no download package.
+        // Qwen-Image-2.1 has a reviewed package and remains in More local
+        // models until its real reference edit passes on capable hardware.
         Assert.Contains(profiles, entry => entry.EngineProfileId == ManagedModels.QwenImage21.Id);
     }
 
@@ -44,6 +44,28 @@ public sealed class ModelCatalogueTests
         Assert.Equal((8, 1, 24), (ManagedModels.LongcatImageEdit.RecipeSteps, ManagedModels.LongcatImageEdit.MinSteps, ManagedModels.LongcatImageEdit.MaxSteps));
         Assert.Equal((20, 4, 60), (ManagedModels.Flux2Dev.RecipeSteps, ManagedModels.Flux2Dev.MinSteps, ManagedModels.Flux2Dev.MaxSteps));
         Assert.Equal((20, 4, 60), (ManagedModels.QwenImage21.RecipeSteps, ManagedModels.QwenImage21.MinSteps, ManagedModels.QwenImage21.MaxSteps));
+        Assert.Equal((12, 1, 60), (ManagedModels.Ideogram46Dev.RecipeSteps, ManagedModels.Ideogram46Dev.MinSteps, ManagedModels.Ideogram46Dev.MaxSteps));
+        var ideogram = ManagedModels.Ideogram46Dev.Resolution;
+        Assert.Equal(256, ideogram.MinEdge);
+        Assert.Equal(1536, ideogram.MaxEdge);
+        Assert.Equal(65_536, ideogram.MinPixels);
+        Assert.Equal(1_572_864, ideogram.MaxPixels);
+        Assert.Equal(64, ideogram.DimensionMultiple);
+        Assert.Equal(6.0, ideogram.MaximumAspectRatio);
+    }
+
+    [Fact]
+    public void ManagedProfileComparisonAdmitsTheDeclaredAspectRatioOnly()
+    {
+        var capabilities = ReferenceCapabilities.Create();
+        var captureTest = Assert.Single(capabilities.Models);
+        var ideogram = ManagedModels.Ideogram46Dev.Create("fixture");
+        var active = Assert.Single(LocalProviderClient.ActiveManagedModels(
+            capabilities with { Models = [captureTest, ideogram] }));
+        Assert.Equal(6.0, active.Resolution.MaximumAspectRatio);
+
+        var wrongAspect = ideogram with { Resolution = ideogram.Resolution with { MaximumAspectRatio = null } };
+        Assert.Empty(LocalProviderClient.ActiveManagedModels(capabilities with { Models = [captureTest, wrongAspect] }));
     }
 
     [Fact]
@@ -65,19 +87,16 @@ public sealed class ModelCatalogueTests
         var cloud = profileless.Where(entry => entry.Location == "Cloud").ToArray();
         Assert.Equal(4, cloud.Length);
         // Source honesty covers every local card: a reviewed package download
-        // or the publisher, licence and weights record — LLaDA stays the one
-        // publisher-link row until a quantised package is reviewed.
+        // or the publisher, licence and weights record.
         var localCatalog = ModelCatalogue.Choices.Where(entry => entry.Location == "This computer").ToArray();
         Assert.Equal(11, localCatalog.Length);
-        // Eight cards download their reviewed packages; the two prepared
-        // installation rows and the local-files-only Qwen-Image-2.1 row state
-        // their sources without a package.
-        Assert.Equal(8, localCatalog.Count(entry => entry.DownloadPackageId is not null));
+        // Nine cards download their reviewed packages; the two prepared
+        // installation rows state their sources without a package.
+        Assert.Equal(9, localCatalog.Count(entry => entry.DownloadPackageId is not null));
         Assert.Contains(localCatalog, entry => entry.DownloadPackageId == "llada-image-turbo-gguf");
-        Assert.Equal(3, localCatalog.Count(entry => entry.DownloadPackageId is null && entry.EngineProfileId is not null));
-        // Qwen-Image-2.1 is local-files-only: no download package is offered.
+        Assert.Equal(2, localCatalog.Count(entry => entry.DownloadPackageId is null && entry.EngineProfileId is not null));
         var qwen21 = Assert.Single(localCatalog, entry => entry.Id == "qwen-image-2-1");
-        Assert.Null(qwen21.DownloadPackageId);
+        Assert.Equal("qwen-image-2-1-gguf", qwen21.DownloadPackageId);
         Assert.Equal(ManagedModels.QwenImage21.Id, qwen21.EngineProfileId);
         Assert.All(localCatalog, entry => Assert.True(
             entry.PublisherUrl is not null && entry.LicenceUrl is not null && entry.WeightsNote is not null,

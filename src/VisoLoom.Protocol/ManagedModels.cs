@@ -135,11 +135,11 @@ public static class ManagedModels
             MaxPixels = 1572864, DimensionMultiple = 64, AllowFractionalSampling = true },
         RecipeSteps: 4, MinSteps: 1, MaxSteps: 16);
 
-    // Qwen-Image-2.1: local-files-only under the Qwen Research License.
-    // The recipe mirrors the engine profile: 20 steps, CFG 6.0, euler, with
-    // the runner's resolution-dependent schedule. No direct download is
-    // offered; eligible users link their own files through Use existing
-    // files… after reviewing the publisher's terms.
+    // Qwen-Image-2.1: reviewed public download pins with the Qwen Research
+    // License shown beside the package. The recipe mirrors the engine profile:
+    // 20 steps, CFG 6.0, euler, with the runner's resolution-dependent schedule.
+    // Licence acceptance and any commercial rights remain with the publisher
+    // and user; a download does not establish either.
     public static readonly ManagedModelDefinition QwenImage21 = new(
         "qwen-image-2-1-native", "Qwen-Image-2.1 · this computer", 2048, 16_777_216,
         new() { IsKnown = true, MinEdge = 128, MaxEdge = 1536, MinPixels = 16384,
@@ -156,10 +156,21 @@ public static class ManagedModels
             MaxPixels = 1572864, DimensionMultiple = 64, AllowFractionalSampling = true },
         RecipeSteps: 8, MinSteps: 8, MaxSteps: 8);
 
+    // Ideogram 4.6 Dev: candidate-runner profile, not yet a catalogue choice.
+    // The frame intersects the runner's 256-pixel minimum and 6:1 limit with
+    // VisoLoom's 64-pixel grid and 1.5 MP ceiling. Recipe: 12 steps, CFG 1,
+    // Euler, logit-normal; the engine enforces the same bounds.
+    public static readonly ManagedModelDefinition Ideogram46Dev = new(
+        "ideogram-4-6-dev-native", "Ideogram 4.6 Dev · this computer", 2048, 16_777_216,
+        new() { IsKnown = true, MinEdge = 256, MaxEdge = 1536, MinPixels = 65536,
+            MaxPixels = 1572864, DimensionMultiple = 64, MaximumAspectRatio = 6.0,
+            AllowFractionalSampling = true },
+        RecipeSteps: 12, MinSteps: 1, MaxSteps: 60);
+
     public static readonly IReadOnlyList<ManagedModelDefinition> All =
     [KleinFourBit, KleinFourKLocal, KleinFourBNative, Flux3KleinNative, Flux3KleinBaseNative,
      Flux2Klein9b, QwenImageEdit2511, LongcatImageEdit, Flux2Dev, LladaImageTurbo, QwenImage21,
-     QwenImage21Turbo];
+     QwenImage21Turbo, Ideogram46Dev];
 
     public static ManagedModelDefinition? Find(string? id) =>
         All.FirstOrDefault(definition => definition.Id == id);

@@ -108,7 +108,7 @@ internal sealed class ModelDownloadService
                 // A render in flight defers the restart to the next start.
                 await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.HasActiveLocalOperations, CancellationToken.None).ConfigureAwait(false);
                 verified = true;
-                message = "Downloaded, verified and registered. The model is available in Render.";
+                message = "Downloaded, verified and registered. Check the local engine before rendering.";
             }
             catch (ProviderException registrationFailure)
             {

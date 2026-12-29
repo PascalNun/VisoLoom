@@ -98,7 +98,11 @@ internal sealed class LocalModelsControl : Panel
             }
             catch (InvalidOperationException ex) { tokenStatus.Text = ex.Message; }
         };
-        forgetToken.Click += (_, _) => ConnectionSettings.SetHuggingFaceToken(null);
+        forgetToken.Click += (_, _) =>
+        {
+            try { ConnectionSettings.SetHuggingFaceToken(null); }
+            catch (InvalidOperationException ex) { tokenStatus.Text = ex.Message; }
+        };
         catalogue.Content = SettingsLayout.Inset(SettingsLayout.Stack(
             catalogueRows, moreModels, SettingsLayout.Rule(),
             SettingsLayout.Row(SettingsLayout.Caption("Download folder", locationLabel), changeLocation),
@@ -107,7 +111,7 @@ internal sealed class LocalModelsControl : Panel
             SettingsLayout.Caption("Hugging Face token", tokenStatus),
             tokenEntry,
             SettingsLayout.Actions(saveToken, forgetToken, tokenHint),
-            SettingsLayout.Secondary("Needed only for gated model files. Sent only to huggingface.co as the download's authorization header; never stored in files or logs."),
+            SettingsLayout.Secondary("Needed only for gated model files. The bearer goes only to huggingface.co, never to signed CDN redirects, files or logs."),
             installDetails));
         RefreshTokenRow();
 
@@ -176,7 +180,7 @@ internal sealed class LocalModelsControl : Panel
                         ConnectionSettings.HuggingFaceToken);
                     await LocalEngineHost.RefreshAsync(() => CaptureCoordinator.HasActiveLocalOperations, lifetime);
                     statusMessage = "Files verified and registered. " + registered.ModelId +
-                        " is available in Render.";
+                        " is ready for the local engine check before rendering.";
                 }
                 catch (ProviderException failure)
                 {
@@ -576,14 +580,16 @@ internal sealed class LocalModelsControl : Panel
         var name = VisoLoomPanel.CreateLabel(entry?.Name ?? package.Display, bold: true);
         name.ToolTip = string.Join("\n", detail);
         var rowText = new List<Control> { name, SettingsLayout.Secondary(entry?.Fit ?? availability) };
-        if (destination is not null)
-            rowText.Add(SettingsLayout.Secondary(destination));
-        else if (package.RequiresToken && ConnectionSettings.HuggingFaceIsReady)
-            rowText.Add(SettingsLayout.Secondary("Gated files · uses the saved token; the licence stays between you and the publisher."));
-        else if (gated)
-            rowText.Add(SettingsLayout.Secondary("Gated files · save a Hugging Face token below to download."));
+        if (entry?.WeightsNote is { } note)
+            rowText.Add(SettingsLayout.Secondary(note));
         else if (package.Terms.Length != 0)
             rowText.Add(SettingsLayout.Secondary("Licence · " + package.Terms));
+        if (destination is not null)
+            rowText.Add(SettingsLayout.Secondary(destination));
+        if (destination is null && package.RequiresToken && ConnectionSettings.HuggingFaceIsReady)
+            rowText.Add(SettingsLayout.Secondary("Gated files · uses the saved token; the licence stays between you and the publisher."));
+        else if (destination is null && gated)
+            rowText.Add(SettingsLayout.Secondary("Gated files · save a Hugging Face token below to download."));
         // Licensed downloads keep the publisher and licence links on the row;
         // terms stay the publisher's to review even after the download exists.
         var licenceLinks = new List<Control>();
@@ -621,8 +627,6 @@ internal sealed class LocalModelsControl : Panel
         var weights = new Button { Text = "Get weights…" };
         var panel = new Panel { Visible = openGates.Contains(entry.Id) };
         var gateLines = new List<Control>();
-        if (entry.WeightsNote is { } note)
-            gateLines.Add(SettingsLayout.Secondary(note));
         if (entry.PublisherUrl is { } publisher)
         {
             var publisherLink = new LinkButton { Text = "Publisher weights", ToolTip = publisher };
@@ -654,6 +658,8 @@ internal sealed class LocalModelsControl : Panel
         var rowText = new List<Control> { name };
         if (entry.Fit is { } fit)
             rowText.Add(SettingsLayout.Secondary(fit));
+        if (entry.WeightsNote is { } note)
+            rowText.Add(SettingsLayout.Secondary(note));
         return SettingsLayout.Stack(
             SettingsLayout.Row(SettingsLayout.Stack([.. rowText]), weights),
             panel);

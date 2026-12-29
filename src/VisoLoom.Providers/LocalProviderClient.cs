@@ -348,8 +348,11 @@ public sealed class LocalProviderClient : IRenderProvider
             model.RequiredPasses.SequenceEqual(expected.RequiredPasses) && model.AcceptedPasses.SequenceEqual(expected.AcceptedPasses) &&
             limits is not null && limits.IsKnown && limits.MinEdge == expected.Resolution.MinEdge && limits.MaxEdge == expected.Resolution.MaxEdge &&
             limits.MinPixels == expected.Resolution.MinPixels && limits.MaxPixels == expected.Resolution.MaxPixels &&
-            limits.DimensionMultiple == 64 && limits.AllowFractionalSampling && !limits.AllowUpscaling &&
-            limits.MaximumAspectRatio is null && limits.FixedSizes is { Count: 0 } && limits.AllowedRatios is { Count: 0 };
+            limits.DimensionMultiple == expected.Resolution.DimensionMultiple &&
+            limits.AllowFractionalSampling == expected.Resolution.AllowFractionalSampling &&
+            limits.AllowUpscaling == expected.Resolution.AllowUpscaling &&
+            limits.MaximumAspectRatio == expected.Resolution.MaximumAspectRatio &&
+            limits.FixedSizes is { Count: 0 } && limits.AllowedRatios is { Count: 0 };
     }
 
     private async Task<T> JsonAsync<T>(HttpMethod method, string path, HttpContent? content, CancellationToken ct)

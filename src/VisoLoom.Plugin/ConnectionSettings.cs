@@ -214,14 +214,19 @@ internal static class ConnectionSettings
 
     private sealed record ServerCache(string ServerId, CapabilitiesResponse Capabilities);
 
-    // Entering the token is the consent to use it (ADR 0032): no extra
-    // confirmation exists, and forgetting removes it everywhere. A store
-    // failure keeps the token out of memory too.
+    // Entering the token consents only to use the credential (ADR 0032); it
+    // is not licence acceptance, which stays with the publisher and user.
+    // A failed deletion leaves the session unchanged and reports that the
+    // saved credential still exists, rather than claiming it was forgotten.
     public static void SetHuggingFaceToken(string? token)
     {
         if (string.IsNullOrWhiteSpace(token))
         {
-            try { Credentials.Forget(HuggingFaceCredentialOrigin); } catch (Exception ex) when (StoreUnavailable(ex)) { }
+            try { Credentials.Forget(HuggingFaceCredentialOrigin); }
+            catch (Exception ex) when (StoreUnavailable(ex))
+            {
+                throw new InvalidOperationException("The saved token could not be removed. Try again or remove it in this computer's credential store; it is still saved.");
+            }
             huggingFaceToken = "";
         }
         else

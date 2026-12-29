@@ -1,6 +1,7 @@
 """Installer fixtures served over loopback; no external network or real weights."""
 import hashlib
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -30,6 +31,7 @@ class LocalPackages:
     def __init__(self, files, mode="complete", gated=()):
         self.files, self.mode, self.gated = files, mode, frozenset(gated)
         self.seen = []
+        self.redirect_to = None
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -61,6 +63,10 @@ class LocalPackages:
                 name = path.rsplit("/", 1)[-1]
                 outer.seen.append((path, self.headers.get("Authorization")))
                 if "/tree/" in path:
+                    if outer.mode in ("metadata-401", "metadata-403"):
+                        self.send_response(int(outer.mode.rsplit("-", 1)[1]))
+                        self.end_headers()
+                        return
                     self.listing()
                     return
                 data = outer.files.get(name)
@@ -71,6 +77,11 @@ class LocalPackages:
                 if outer.mode in ("gate", "wrong-oid") and name in outer.gated and \
                         self.headers.get("Authorization") != "Bearer " + GATED_TOKEN:
                     self.send_response(403)
+                    self.end_headers()
+                    return
+                if outer.redirect_to is not None:
+                    self.send_response(302)
+                    self.send_header("Location", outer.redirect_to + "/" + name + "?signed=fixture")
                     self.end_headers()
                     return
                 if outer.mode == "silent-close":
@@ -162,6 +173,17 @@ class ModelInstallTests(unittest.TestCase):
         self.assertFalse((self.root / "serial-model.json").exists())
         self.assertFalse((self.state / "installs.json").exists())
 
+    def test_failed_hash_verification_never_reports_a_complete_file(self):
+        name = "transformer-Q4_0.gguf"
+        self.server.files[name] = b"x" * len(self.files[name])
+        events = []
+        with patch.object(model_install, "PROGRESS_STEP_BYTES", 4):
+            with self.assertRaises(EngineError) as thrown:
+                self.install(progress=events.append)
+        self.assertEqual("packageMismatch", thrown.exception.code)
+        self.assertFalse(any(event["event"] == "fileProgress" and event["name"] == name and
+                             event["bytesDone"] == len(self.files[name]) for event in events))
+
     def test_truncated_download_fails_closed(self):
         self.server.mode = "truncate"
         with self.assertRaises(EngineError) as thrown:
@@ -181,6 +203,14 @@ class ModelInstallTests(unittest.TestCase):
         self.assertIn(thrown.exception.code, {"packageNetwork", "packageMismatch"})
         self.assertFalse((self.root / "serial-model.partial").exists())
 
+    def test_truncated_http_reads_map_to_a_network_error_and_clean_staging(self):
+        with patch.object(model_install, "_open_reviewed",
+                          side_effect=http.client.IncompleteRead(b"partial")):
+            with self.assertRaises(EngineError) as thrown:
+                self.install()
+        self.assertEqual("packageNetwork", thrown.exception.code)
+        self.assertFalse((self.root / "serial-model.partial").exists())
+
     def test_unreviewed_public_hosts_are_refused_before_any_network_use(self):
         model_install.PACKAGES["test-fixture"]["files"][0]["url"] = "https://example.com/transformer.gguf"
         def no_network(*args, **kwargs):
@@ -189,6 +219,16 @@ class ModelInstallTests(unittest.TestCase):
             with self.assertRaises(EngineError) as thrown:
                 self.install()
         self.assertEqual("packageSource", thrown.exception.code)
+
+    def test_public_redirects_require_an_exact_reviewed_https_host(self):
+        source = "https://huggingface.co/fixture/resolve/rev1/file.gguf"
+        for target in ("https://example.com/file.gguf", "https://huggingface.co.example.com/file.gguf",
+                       "http://huggingface.co/file.gguf", "https://127.0.0.1/file.gguf"):
+            with self.subTest(target=target), self.assertRaises(EngineError) as thrown:
+                model_install._validate_redirect(target, source, model_install.ALLOWED_HOSTS)
+            self.assertEqual("packageSource", thrown.exception.code)
+        model_install._validate_redirect("https://us.aws.cdn.hf.co/signed-file", source,
+                                         model_install.ALLOWED_HOSTS)
 
     def test_existing_destination_and_foreign_staging_refuse_instead_of_deleting(self):
         (self.root / "serial-model").mkdir()
@@ -253,11 +293,24 @@ class ModelInstallTests(unittest.TestCase):
         self.assertEqual([event["bytes"] for event in events if event["event"] == "fileProgress"],
                          [16, 16, 24, 24, 8, 8])
 
+    def test_final_partial_chunk_reports_the_verified_file_and_package_totals(self):
+        events = []
+        with patch.object(model_install, "PROGRESS_STEP_BYTES", 3):
+            self.install(name="final-progress", progress=events.append)
+        for name, data in self.files.items():
+            positions = [event["bytesDone"] for event in events
+                         if event["event"] == "fileProgress" and event["name"] == name]
+            self.assertEqual(len(data), positions[-1], name)
+        package_positions = [event["packageBytesDone"] for event in events
+                             if event["event"] == "fileProgress"]
+        self.assertEqual(sum(len(data) for data in self.files.values()), package_positions[-1])
+
     def test_shipped_pins_are_commit_pinned_https_huggingface_and_hashed(self):
         shipped = ["flux2-klein-4b-gguf", "qwen-image-edit-2511-gguf",
                    "flux3-image-klein-gguf", "flux3-image-klein-base-gguf",
                    "flux2-klein-9b-gguf", "longcat-image-edit-gguf", "flux2-dev-gguf",
-                   "llada-image-turbo-gguf", "qwen-image-2-1-gguf", "qwen-image-2-1-turbo-gguf"]
+                   "llada-image-turbo-gguf", "qwen-image-2-1-gguf", "qwen-image-2-1-turbo-gguf",
+                   "ideogram-4-6-dev-sdcpp"]
         for package_id in shipped:
             entry = model_install.PACKAGES[package_id]
             self.assertTrue(entry["profile"], package_id)
@@ -287,6 +340,7 @@ class ModelInstallTests(unittest.TestCase):
         self.assertEqual(33969262428, totals["flux2-dev-gguf"])
         self.assertEqual(11059819128, totals["qwen-image-2-1-gguf"])
         self.assertEqual(11061889432, totals["qwen-image-2-1-turbo-gguf"])
+        self.assertEqual(14952213398, totals["ideogram-4-6-dev-sdcpp"])
         self.assertEqual("sdcpp-80c4707-flux2-klein-4b", model_install.PACKAGES["flux2-klein-4b-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-flux3-image-klein", model_install.PACKAGES["flux3-image-klein-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-flux2-klein-9b", model_install.PACKAGES["flux2-klein-9b-gguf"]["profile"])
@@ -294,16 +348,18 @@ class ModelInstallTests(unittest.TestCase):
         self.assertEqual("sdcpp-80c4707-flux2-dev", model_install.PACKAGES["flux2-dev-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-qwen-image-2-1", model_install.PACKAGES["qwen-image-2-1-gguf"]["profile"])
         self.assertEqual("sdcpp-80c4707-qwen-image-2-1-turbo", model_install.PACKAGES["qwen-image-2-1-turbo-gguf"]["profile"])
+        self.assertEqual("sdcpp-75c49f8-ideogram-4-6-dev", model_install.PACKAGES["ideogram-4-6-dev-sdcpp"]["profile"])
 
-    def test_local_only_package_is_not_in_downloadable_summary(self):
+    def test_downloadable_summary_separates_reviewed_and_local_only_packages(self):
         summary = {row["id"] for row in model_install.packages()}
-        self.assertNotIn("qwen-image-2-1-gguf", summary)
+        self.assertIn("qwen-image-2-1-gguf", summary)
+        self.assertIn("ideogram-4-6-dev-sdcpp", summary)
         self.assertNotIn("qwen-image-2-1-turbo-gguf", summary)
-        self.assertTrue(model_install.PACKAGES["qwen-image-2-1-gguf"].get("localOnly"))
+        self.assertFalse(model_install.PACKAGES["qwen-image-2-1-gguf"].get("localOnly"))
         self.assertTrue(model_install.PACKAGES["qwen-image-2-1-turbo-gguf"].get("localOnly"))
 
     def test_local_only_package_refuses_plan_and_install(self):
-        for package_id in ("qwen-image-2-1-gguf", "qwen-image-2-1-turbo-gguf"):
+        for package_id in ("qwen-image-2-1-turbo-gguf",):
             with self.subTest(package=package_id):
                 with self.assertRaises(EngineError) as thrown:
                     model_install.plan(package_id, "/tmp/should-not-exist")
@@ -435,18 +491,20 @@ class GatedDownloadTests(unittest.TestCase):
             "terms": { "licence": "Apache-2.0", "files": []},
             "files": [
                 {
+                    # Public bytes deliberately precede the gate: rejection
+                    # must still happen before this file is requested.
+                    "name": "encoder-Q4_K_M.gguf",
+                    "url": self.server.repo_url("encoder-Q4_K_M.gguf"),
+                    "bytes": 24,
+                    "sha256": hashlib.sha256(b"b" * 24).hexdigest(),
+                },
+                {
                     # No sha256 ships for a gated pin, exactly like the real
                     # manifest: the digest is read live with the token.
                     "name": "transformer-Q4_0.gguf",
                     "url": self.server.repo_url("transformer-Q4_0.gguf"),
                     "bytes": 16,
                     "authenticated": True,
-                },
-                {
-                    "name": "encoder-Q4_K_M.gguf",
-                    "url": self.server.repo_url("encoder-Q4_K_M.gguf"),
-                    "bytes": 24,
-                    "sha256": hashlib.sha256(b"b" * 24).hexdigest(),
                 },
             ],
         }
@@ -464,17 +522,21 @@ class GatedDownloadTests(unittest.TestCase):
 
     def test_the_digest_and_the_bytes_read_with_the_same_token(self):
         reads = []
+        events = []
         def reader():
             reads.append(1)
             return GATED_TOKEN
-        result = self.install(token_reader=reader)
+        result = self.install(token_reader=reader, progress=events.append)
         self.assertEqual(str(self.root / "serial-model"), result["destination"])
         self.assertEqual(self.server.seen, [
             ("api/models/fixture-repo/tree/rev1", "Bearer " + GATED_TOKEN),
-            ("fixture-repo/resolve/rev1/transformer-Q4_0.gguf", "Bearer " + GATED_TOKEN),
             ("fixture-repo/resolve/rev1/encoder-Q4_K_M.gguf", None),
+            ("fixture-repo/resolve/rev1/transformer-Q4_0.gguf", "Bearer " + GATED_TOKEN),
         ])
         self.assertEqual([1], reads)
+        for artifact in (self.root / "serial-model.json", self.state / "installs.json"):
+            self.assertNotIn(GATED_TOKEN, artifact.read_text(encoding="utf-8"))
+        self.assertNotIn(GATED_TOKEN, json.dumps(events))
 
     def test_an_unaccepted_account_sees_a_masked_digest_and_downloads_nothing(self):
         with self.assertRaises(EngineError) as thrown:
@@ -485,6 +547,39 @@ class GatedDownloadTests(unittest.TestCase):
         self.assertFalse((self.root / "serial-model").exists())
         self.assertFalse((self.root / "serial-model.partial").exists())
         self.assertFalse((self.state / "installs.json").exists())
+
+    def test_metadata_rejection_happens_before_any_file_transfer(self):
+        for mode in ("metadata-401", "metadata-403"):
+            with self.subTest(mode=mode):
+                self.server.mode = mode
+                self.server.seen.clear()
+                with self.assertRaises(EngineError) as thrown:
+                    self.install(name=mode, token_reader=lambda: GATED_TOKEN)
+                self.assertEqual("licenceAcceptance", thrown.exception.code)
+                self.assertEqual([("api/models/fixture-repo/tree/rev1", "Bearer " + GATED_TOKEN)], self.server.seen)
+                self.assertFalse((self.root / mode).exists())
+                self.assertFalse((self.root / (mode + ".partial")).exists())
+                self.assertFalse((self.state / "installs.json").exists())
+
+    def test_multiple_gated_files_share_one_token_and_preflight(self):
+        record = model_install.PACKAGES["token-fixture"]
+        record["files"][0].pop("sha256")
+        record["files"][0]["authenticated"] = True
+        self.server.gated = frozenset(self.files)
+        reads = []
+        def reader():
+            reads.append(1)
+            return GATED_TOKEN
+        self.install(token_reader=reader)
+        self.assertEqual([1], reads)
+        self.assertEqual([
+            "api/models/fixture-repo/tree/rev1",
+            "api/models/fixture-repo/tree/rev1",
+            "fixture-repo/resolve/rev1/encoder-Q4_K_M.gguf",
+            "fixture-repo/resolve/rev1/transformer-Q4_0.gguf",
+        ], [path for path, _ in self.server.seen])
+        for _, authorization in self.server.seen:
+            self.assertEqual("Bearer " + GATED_TOKEN, authorization)
 
     def test_downloaded_bytes_still_verify_against_the_live_read_digest(self):
         self.server.mode = "wrong-oid"
@@ -508,6 +603,64 @@ class GatedDownloadTests(unittest.TestCase):
             self.assertEqual(GATED_TOKEN, model_install._read_token())
         with patch.object(model_install.sys, "stdin", io.StringIO(GATED_TOKEN + "\r\ntrailing")):
             self.assertEqual(GATED_TOKEN, model_install._read_token())
+
+    def test_signed_cdn_redirect_does_not_receive_the_publisher_bearer(self):
+        destination = LocalPackages(self.files)
+        self.server.redirect_to = f"http://127.0.0.1:{destination.port}"
+        try:
+            self.install(token_reader=lambda: GATED_TOKEN)
+        finally:
+            destination.stop()
+        self.assertIn(("fixture-repo/resolve/rev1/transformer-Q4_0.gguf",
+                       "Bearer " + GATED_TOKEN), self.server.seen)
+        self.assertEqual([
+            ("encoder-Q4_K_M.gguf", None),
+            ("transformer-Q4_0.gguf", None),
+        ], destination.seen)
+
+    def test_unreviewed_redirect_is_refused_before_destination_connection(self):
+        self.server.redirect_to = "https://example.com"
+        real_create_connection = socket.create_connection
+        def guarded_connection(address, *args, **kwargs):
+            if address[0] not in {"127.0.0.1", "localhost", "::1"}:
+                raise AssertionError("An unreviewed redirect destination was contacted")
+            return real_create_connection(address, *args, **kwargs)
+        with patch.object(socket, "create_connection", guarded_connection):
+            with self.assertRaises(EngineError) as thrown:
+                self.install(token_reader=lambda: GATED_TOKEN)
+        self.assertEqual("packageSource", thrown.exception.code)
+
+    def test_malformed_publisher_metadata_is_a_structured_source_error(self):
+        file = model_install.PACKAGES["token-fixture"]["files"][1]
+        for body in (b"{not json", b'{"entries": []}', b'["not an entry"]',
+                     b'[{"path": 7}]', b'[{"path": "transformer-Q4_0.gguf", "lfs": []}]',
+                     b'[{"path": "transformer-Q4_0.gguf"}]',
+                     b'[{"path": "transformer-Q4_0.gguf", "lfs": {"size": 16}}]',
+                     b'[{"path": "transformer-Q4_0.gguf", "lfs": {"oid": "bad", "size": 16}}]',
+                     b"[" * 2000 + b"]" * 2000):
+            with self.subTest(body=body[:80]), \
+                    patch.object(model_install, "_open_reviewed", return_value=io.BytesIO(body)):
+                with self.assertRaises(EngineError) as thrown:
+                    model_install._authorized_digest(file, {"Authorization": "Bearer " + GATED_TOKEN},
+                                                     ("127.0.0.1",))
+                self.assertEqual("packageSource", thrown.exception.code)
+
+    def test_oversized_publisher_metadata_is_refused_before_parsing(self):
+        file = model_install.PACKAGES["token-fixture"]["files"][1]
+        with patch.object(model_install, "METADATA_LIMIT_BYTES", 16), \
+                patch.object(model_install, "_open_reviewed", return_value=io.BytesIO(b"x" * 17)):
+            with self.assertRaises(EngineError) as thrown:
+                model_install._authorized_digest(file, {}, ("127.0.0.1",))
+        self.assertEqual("packageSource", thrown.exception.code)
+        self.assertIn("too large", thrown.exception.message)
+
+    def test_truncated_publisher_metadata_is_a_structured_network_error(self):
+        file = model_install.PACKAGES["token-fixture"]["files"][1]
+        with patch.object(model_install, "_open_reviewed",
+                          side_effect=http.client.IncompleteRead(b"partial")):
+            with self.assertRaises(EngineError) as thrown:
+                model_install._authorized_digest(file, {}, ("127.0.0.1",))
+        self.assertEqual("packageNetwork", thrown.exception.code)
 
     def test_the_package_summary_reports_the_token_requirement(self):
         summary = {row["id"]: row for row in model_install.packages()}

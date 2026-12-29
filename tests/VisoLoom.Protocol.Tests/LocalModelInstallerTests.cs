@@ -158,7 +158,7 @@ public sealed class LocalModelInstallerTests
             await File.WriteAllTextAsync(connection, configuration);
             var installer = new LocalModelInstaller(connection);
             var packages = await installer.ListPackagesAsync();
-            Assert.Equal(8, packages.Count);
+            Assert.Equal(10, packages.Count);
             var klein = Assert.Single(packages, package => package.Id == "flux2-klein-4b-gguf");
             Assert.Equal(5_207_177_908L, klein.TotalBytes);
             Assert.Equal(3, klein.FileCount);
@@ -169,6 +169,10 @@ public sealed class LocalModelInstallerTests
             Assert.Equal(4, qwen.FileCount);
             Assert.Equal("Apache-2.0", qwen.Terms);
             Assert.False(qwen.RequiresToken);
+            var qwen21 = Assert.Single(packages, package => package.Id == "qwen-image-2-1-gguf");
+            Assert.Equal(11_059_819_128L, qwen21.TotalBytes);
+            Assert.Equal(4, qwen21.FileCount);
+            Assert.False(qwen21.RequiresToken);
             var flux3 = Assert.Single(packages, package => package.Id == "flux3-image-klein-gguf");
             Assert.Equal(6_347_516_060L, flux3.TotalBytes);
             Assert.Equal(3, flux3.FileCount);
@@ -191,6 +195,11 @@ public sealed class LocalModelInstallerTests
             Assert.Equal(33_969_262_428L, dev.TotalBytes);
             Assert.Equal(3, dev.FileCount);
             Assert.True(dev.RequiresToken);
+            var ideogram = Assert.Single(packages, package => package.Id == "ideogram-4-6-dev-sdcpp");
+            Assert.Equal(14_952_213_398L, ideogram.TotalBytes);
+            Assert.Equal(3, ideogram.FileCount);
+            Assert.True(ideogram.RequiresToken);
+            Assert.Equal("Ideogram 4.6 Non-Commercial Model Agreement", ideogram.Terms);
             Assert.Empty(await installer.InstallsAsync());
             var refusal = await Assert.ThrowsAsync<ProviderException>(() =>
                 installer.PlanAsync("no-such-package", Path.Combine(root, "unavailable")));

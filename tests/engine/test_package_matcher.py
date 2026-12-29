@@ -15,8 +15,8 @@ from common import EngineError
 from sdcpp_backend import (PACKAGE_BACKENDS, SdcppBackend, SdcppFlux2Backend,
                            SdcppQwenEditNative, SdcppLladaEditNative,
                            SdcppQwenImage21Native, SdcppQwenImage21TurboNative,
-                           match_native_layout, backend_for_profile,
-                           verify_package_manifest)
+                           SdcppIdeogram46DevNative, match_native_layout, backend_for_profile,
+                           verify_package_manifest, recipe_for_request)
 import model_install
 import model_library
 import model_store
@@ -263,6 +263,125 @@ class ManifestVerificationTests(unittest.TestCase):
             model_install.PACKAGES.pop(package_id, None)
 
 
+    def test_multiple_gated_files_share_one_token_reader(self):
+        package_id = "test-manifest-gated-token-multiple"
+        folder, manifest = self._write_manifest_fixture(SdcppFlux2Backend, package_id)
+        for file in manifest["files"][:2]:
+            file.pop("sha256")
+            file["authenticated"] = True
+        model_install.PACKAGES[package_id] = manifest
+        reads = []
+        def reader():
+            reads.append(1)
+            return "hf-fixture-token-0123456789"
+        def live_digest(file, headers, allow_hosts):
+            return hashlib.sha256((folder / file["name"]).read_bytes()).hexdigest()
+        try:
+            with patch.object(SdcppFlux2Backend, "PACKAGE_ID", package_id), \
+                 patch.object(model_install, "_reader_digest", side_effect=live_digest):
+                problems = verify_package_manifest(folder, SdcppFlux2Backend, token_reader=reader)
+            self.assertEqual([], problems)
+            self.assertEqual([1], reads)
+        finally:
+            model_install.PACKAGES.pop(package_id, None)
+
+
+class Ideogram46DevTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_package_definition_and_publisher_gates(self):
+        record = model_install.PACKAGES["ideogram-4-6-dev-sdcpp"]
+        self.assertFalse(record.get("localOnly"))
+        self.assertEqual("sdcpp-75c49f8-ideogram-4-6-dev", record["profile"])
+        self.assertEqual(14952213398, sum(file["bytes"] for file in record["files"]))
+        self.assertEqual(["ideogram_4.6_int8_convrot.safetensors",
+                          "Qwen3VL-8B-Instruct-Q4_K_M.gguf", "flux2-vae.safetensors"],
+                         [file["name"] for file in record["files"]])
+        self.assertEqual([True, False, True], [file.get("authenticated", False) for file in record["files"]])
+        for file in (record["files"][0], record["files"][2]):
+            self.assertNotIn("sha256", file)
+        self.assertEqual("67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+                         record["files"][1]["sha256"])
+        summary = {row["id"]: row for row in model_install.packages()}
+        self.assertTrue(summary[record["id"]]["requiresToken"])
+
+    def test_backend_identity_and_frozen_recipe(self):
+        backend = SdcppIdeogram46DevNative
+        self.assertEqual("75c49f8", backend.runner_commit)
+        self.assertEqual("ideogram-4-6-dev-native", backend.model_id)
+        self.assertEqual("sdcpp-75c49f8-ideogram-4-6-dev", backend.profile)
+        self.assertEqual("sdcpp-75c49f8-ideogram-4-6-dev-native-1", backend.identifier)
+        self.assertEqual({"llm": 1, "vae": 2}, backend.ROLES)
+        self.assertEqual(12, backend.parameters["steps"])
+        self.assertEqual(1.0, backend.parameters["cfgScale"])
+        self.assertEqual("euler", backend.parameters["samplingMethod"])
+        self.assertEqual("logit_normal", backend.parameters["scheduler"])
+        self.assertEqual("ideogram4_6", backend.parameters["referencePreset"])
+        self.assertEqual(("--scheduler", "logit_normal"), backend.EXTRA_RUNNER_FLAGS)
+        self.assertEqual((1, 60), backend.STEP_BOUNDS)
+        self.assertEqual(20 * 1024**3, backend.maximum_resident_bytes)
+
+    def test_command_uses_vae_reference_and_explicit_scheduler(self):
+        folder = _write_package(self.root, SdcppIdeogram46DevNative)
+        runner = self.root / "sd-cli"
+        flags = [str(item) for item in SdcppIdeogram46DevNative.runner_command(
+            runner, folder, self.root / "job", 512, 448, dict(SdcppIdeogram46DevNative.parameters))]
+        self.assertEqual(str(folder / SdcppIdeogram46DevNative.PACKAGE_FILES[0]),
+                         flags[flags.index("--diffusion-model") + 1])
+        self.assertEqual(str(folder / SdcppIdeogram46DevNative.PACKAGE_FILES[1]),
+                         flags[flags.index("--llm") + 1])
+        self.assertEqual(str(folder / SdcppIdeogram46DevNative.PACKAGE_FILES[2]),
+                         flags[flags.index("--vae") + 1])
+        self.assertNotIn("--llm_vision", flags)
+        self.assertEqual("logit_normal", flags[flags.index("--scheduler") + 1])
+        self.assertEqual("12", flags[flags.index("--steps") + 1])
+
+    def test_matcher_and_profile_routing_use_the_new_identity(self):
+        folder = _write_package(self.root, SdcppIdeogram46DevNative)
+        result = match_native_layout(_file_set(folder))
+        self.assertEqual("exact", result["status"])
+        self.assertEqual(SdcppIdeogram46DevNative.profile, result["profile"])
+        self.assertIs(SdcppIdeogram46DevNative, backend_for_profile(result["profile"]))
+        (folder / SdcppIdeogram46DevNative.PACKAGE_FILES[2]).unlink()
+        incomplete = match_native_layout(_file_set(folder))
+        self.assertEqual("incomplete", incomplete["status"])
+        self.assertIn("vae", incomplete["candidates"][SdcppIdeogram46DevNative.profile])
+
+    def test_frame_bounds_include_the_exact_aspect_boundary(self):
+        for width, height in ((256, 256), (512, 448), (1536, 256), (256, 1536)):
+            with self.subTest(valid=(width, height)):
+                SdcppIdeogram46DevNative.validate_frame(width, height)
+        for width, height in ((128, 256), (256, 128), (1536, 128), (1920, 256),
+                              (1536, 1536), (384, 322)):
+            with self.subTest(invalid=(width, height)):
+                with self.assertRaises(EngineError) as thrown:
+                    SdcppIdeogram46DevNative.validate_frame(width, height)
+                self.assertEqual("unsupportedFrame", thrown.exception.code)
+
+    def test_check_reports_the_protocol_frame_contract(self):
+        result = SdcppIdeogram46DevNative(runner=self.root / "missing").check(None)
+        self.assertEqual(256, result["minimumEdge"])
+        self.assertEqual(1536, result["maximumEdge"])
+        self.assertEqual(65536, result["minimumPixels"])
+        self.assertEqual(1572864, result["maximumPixels"])
+        self.assertEqual(64, result["frameGrid"])
+        self.assertEqual(6.0, result["maximumAspectRatio"])
+
+    def test_recipe_rejects_out_of_bounds_steps_and_scheduler_changes(self):
+        frozen = dict(SdcppIdeogram46DevNative.parameters)
+        self.assertEqual(frozen, recipe_for_request(SdcppIdeogram46DevNative, frozen))
+        for steps in (0, 61):
+            with self.subTest(steps=steps), self.assertRaisesRegex(ValueError, "stepsOutsideRecipe"):
+                recipe_for_request(SdcppIdeogram46DevNative, dict(frozen, steps=steps))
+        with self.assertRaisesRegex(ValueError, "unsupportedRuntime"):
+            recipe_for_request(SdcppIdeogram46DevNative, dict(frozen, scheduler="discrete"))
+
+
 class LibraryMatcherIntegrationTests(unittest.TestCase):
     """The library inspection, plan and routing all use the same matcher."""
 
@@ -376,7 +495,7 @@ class EngineMatcherIntegrationTests(unittest.TestCase):
 
 class QwenImage21Tests(unittest.TestCase):
     """B1/B3: the Qwen-Image-2.1 identity is consistent across package,
-    backend, matcher and recipe. The package is local-files-only."""
+    backend, matcher, download eligibility and recipe."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -387,7 +506,8 @@ class QwenImage21Tests(unittest.TestCase):
 
     def test_package_definition_matches_plan(self):
         record = model_install.PACKAGES["qwen-image-2-1-gguf"]
-        self.assertTrue(record.get("localOnly"))
+        self.assertFalse(record.get("localOnly"))
+        self.assertIn("qwen-image-2-1-gguf", {row["id"] for row in model_install.packages()})
         self.assertEqual("sdcpp-80c4707-qwen-image-2-1", record["profile"])
         self.assertEqual(4, len(record["files"]))
         self.assertEqual(11059819128, sum(f["bytes"] for f in record["files"]))

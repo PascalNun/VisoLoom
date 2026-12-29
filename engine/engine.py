@@ -255,6 +255,8 @@ class Engine:
         job = self.job_directory(job_id)
         reference = read_bytes(reference_path, MAX_IMAGE_BYTES)
         width, height = png_size(reference)
+        if hasattr(self.backend, "validate_frame"):
+            self.backend.validate_frame(width, height)
         prompt = read_bytes(prompt_path, MAX_PROMPT_BYTES).decode("utf-8")
         visible_geometry = self.backend.model_id == FLUX2_MODEL_ID and VISIBLE_GEOMETRY in prompt
         if "\x00" in prompt or (OBJECTIVE not in prompt and not visible_geometry):

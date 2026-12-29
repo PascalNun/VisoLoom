@@ -21,8 +21,8 @@ from sdcpp_backend import (PACKAGE_BACKENDS, PACKAGE_FILES, RUNNER_SHA256, NATIV
                            SdcppBackend, SdcppFlux2Backend, SdcppFlux3KleinNative,
                            SdcppFlux3KleinBaseNative, SdcppFlux2Klein9bNative, SdcppQwenEditNative,
                            SdcppLongcatEditNative, SdcppFlux2DevNative, SdcppLladaEditNative,
-                           SdcppQwenImage21Native, SdcppQwenImage21TurboNative, native_device,
-                           parse_step_progress, progress, recipe_for_request, replay_runner_output)
+                           SdcppQwenImage21Native, SdcppQwenImage21TurboNative, SdcppIdeogram46DevNative,
+                           native_device, parse_step_progress, progress, recipe_for_request, replay_runner_output)
 from mflux_backend import MfluxBackend
 import model_install
 import model_library
@@ -369,11 +369,15 @@ class RunnerLineTests(unittest.TestCase):
             staged.assert_called_once_with("75c49f8")
             pin.assert_called_with("75c49f8")
 
-    def test_existing_profiles_do_not_move_to_the_candidate_line(self):
+    def test_only_the_new_ideogram_profile_uses_the_candidate_line(self):
         self.assertEqual("80c4707", SDCPP_COMMIT)
+        candidate_profiles = {backend.profile for backend in (SdcppBackend, *PACKAGE_BACKENDS)
+                              if backend.runner_commit != SDCPP_COMMIT}
+        self.assertEqual({SdcppIdeogram46DevNative.profile}, candidate_profiles)
         for backend in (SdcppBackend, *PACKAGE_BACKENDS):
             with self.subTest(profile=backend.profile):
-                self.assertEqual(SDCPP_COMMIT, backend.runner_commit)
+                expected = "75c49f8" if backend is SdcppIdeogram46DevNative else SDCPP_COMMIT
+                self.assertEqual(expected, backend.runner_commit)
 
     def test_runner_revision_cannot_escape_the_staging_directory(self):
         for revision in ("../other", "75c49f8/../../other", "not-a-revision"):
@@ -510,6 +514,24 @@ class SdcppProgressTests(unittest.TestCase):
         both = b"\r|== 1/4 -  67.56s/it - ETA 03:22\x1b[K\r|===== 2/4 -  67.56s/it - ETA 02:15"
         self.assertEqual(2, parse_step_progress(both)["step"])
 
+    def test_fast_steps_hour_estimates_and_final_markers_are_parsed(self):
+        self.assertEqual({"step": 1, "steps": 4, "secondsPerStep": 0.5, "etaSeconds": 3},
+                         parse_step_progress(b"1/4 - 2.00it/s - ETA 00:03"))
+        self.assertEqual(3723, parse_step_progress(b"1/4 - 67.56s/it - ETA 1:02:03")["etaSeconds"])
+        self.assertEqual({"step": 4, "steps": 4, "secondsPerStep": 7.07},
+                         parse_step_progress(b"4/4 - 7.07s/it"))
+
+    def test_malformed_rates_and_durations_are_not_guessed(self):
+        for line in (
+            b"1/4 - 0.00it/s - ETA 00:03",
+            b"1/4 - 67.56s/it - ETA 1:99:03",
+            b"1/4 - 67.56s/it - ETA 1:02:03:04",
+            b"1/4 - 67.56s/it - ETA 03:22.5",
+            b"1/4 - 67.56s/it - ETA abc",
+        ):
+            with self.subTest(line=line):
+                self.assertIsNone(parse_step_progress(line))
+
     def test_markers_the_runner_cannot_honestly_report_are_discarded(self):
         self.assertIsNone(parse_step_progress(b"5/4 -  67.56s/it - ETA 03:22"))
         self.assertIsNone(parse_step_progress(b"1/4 -  0.00s/it - ETA 03:22"))
@@ -550,10 +572,6 @@ class SdcppProgressTests(unittest.TestCase):
         self.assertEqual(("generating", 1, 4, 67.56, 202),
                          (second["phase"], second["step"], second["steps"],
                           second["secondsPerStep"], second["etaSeconds"]))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class NativeFamilyTests(unittest.TestCase):
@@ -624,6 +642,7 @@ class NativeFamilyTests(unittest.TestCase):
             SdcppLladaEditNative: (4, 1.0, (1, 16)),
             SdcppQwenImage21Native: (20, 6.0, (4, 60)),
             SdcppQwenImage21TurboNative: (8, 1.0, (8, 8)),
+            SdcppIdeogram46DevNative: (12, 1.0, (1, 60)),
         }
         for profile, (steps, cfg, bounds) in recipes.items():
             with self.subTest(profile=profile.model_id):
@@ -647,6 +666,7 @@ class NativeFamilyTests(unittest.TestCase):
             (SdcppFlux2DevNative, None),
             (SdcppQwenImage21Native, "llm_vision"),
             (SdcppQwenImage21TurboNative, "llm_vision"),
+            (SdcppIdeogram46DevNative, None),
         ]
         for profile, vision in cases:
             with self.subTest(profile=profile.model_id):
@@ -739,13 +759,15 @@ class NativeFamilyTests(unittest.TestCase):
                 # A platform this profile has no reviewed pin for advertises nothing.
                 with patch("sdcpp_backend.platform.system", return_value="Windows"), \
                      patch("sdcpp_backend.platform.machine", return_value="AMD64"), \
-                     patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"windows-x86_64": None}):
+                     patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"windows-x86_64": None}), \
+                     patch("sdcpp_backend.RUNNER_LINE_SHA256", {"75c49f8": {"windows-x86_64": None}}):
                     self.assertEqual("backendUnavailable", profile(runner=self.runner).check(package)["code"])
                 # With this platform's pin and running staging, the check names
                 # this profile's own model, recipe and bounded override.
                 with patch("sdcpp_backend.platform.system", return_value="Windows"), \
                      patch("sdcpp_backend.platform.machine", return_value="AMD64"), \
                      patch("sdcpp_backend.NATIVE_RUNNER_SHA256", {"windows-x86_64": digest}), \
+                     patch("sdcpp_backend.RUNNER_LINE_SHA256", {"75c49f8": {"windows-x86_64": digest}}), \
                      patch("sdcpp_backend.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as probe:
                     # The fixture has a real digest but is not a Windows executable.
                     result = profile(runner=self.runner).check(package)
@@ -759,3 +781,7 @@ class NativeFamilyTests(unittest.TestCase):
                     self.assertEqual("unvalidated", result["acceptance"])
                 # The installer's own package message stays honest about what to choose.
                 self.assertTrue(profile.PACKAGE_MISSING_MESSAGE.strip().endswith("Nothing was downloaded."))
+
+
+if __name__ == "__main__":
+    unittest.main()
