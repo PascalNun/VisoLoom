@@ -173,6 +173,28 @@ class ModelInstallTests(unittest.TestCase):
         self.assertFalse((self.root / "serial-model.json").exists())
         self.assertFalse((self.state / "installs.json").exists())
 
+    def test_ledger_failure_rolls_back_destination_and_receipt(self):
+        failure = EngineError("invalidStorage", "Fixture ledger failure")
+        with patch.object(model_install, "_ledger_append", side_effect=failure):
+            with self.assertRaises(EngineError) as thrown:
+                self.install()
+        self.assertIs(failure, thrown.exception)
+        self.assertFalse((self.root / "serial-model").exists())
+        self.assertFalse((self.root / "serial-model.json").exists())
+        self.assertFalse((self.state / "installs.json").exists())
+        self.assertEqual([], model_install.installs(self.state))
+
+    def test_existing_receipt_is_not_overwritten(self):
+        receipt = self.root / "serial-model.json"
+        receipt.write_text("keep this receipt")
+        with self.assertRaises(EngineError) as thrown:
+            self.install()
+        self.assertEqual("packageDestination", thrown.exception.code)
+        self.assertEqual("keep this receipt", receipt.read_text())
+        self.assertFalse((self.root / "serial-model").exists())
+        self.assertFalse((self.state / "installs.json").exists())
+        self.assertEqual([], self.server.seen)
+
     def test_failed_hash_verification_never_reports_a_complete_file(self):
         name = "transformer-Q4_0.gguf"
         self.server.files[name] = b"x" * len(self.files[name])

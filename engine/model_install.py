@@ -902,6 +902,8 @@ def install(package_id, destination, receipt, state_directory=None, allow_hosts=
     _symlink_free(receipt)
     if receipt.is_dir():
         raise EngineError("invalidStorage", "The receipt path must be a file path.")
+    if receipt.exists():
+        raise EngineError("packageDestination", "The receipt file already exists; nothing was changed.")
     if destination.exists():
         raise EngineError("packageDestination", "The destination folder already exists; nothing was changed.")
     if not destination.parent.is_dir():
@@ -942,22 +944,27 @@ def install(package_id, destination, receipt, state_directory=None, allow_hosts=
         raise
     try:
         verified = model_store.verify(destination, receipt, profile=record["profile"])
+        entry = {
+            "id": record["id"],
+            "profile": record["profile"],
+            "destination": str(destination),
+            "receipt": str(receipt),
+            "digest": verified["digest"],
+            "totalBytes": total,
+            "files": len(record["files"]),
+            "installedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        ledger_directory = state_directory if state_directory else Path(default_state_directory())
+        _ledger_append(ledger_directory, entry)
     except BaseException:
-        # Never leave a complete-looking folder without a verified receipt.
+        # Publication is one transaction: a verification or ledger failure must
+        # not leave a complete-looking folder that VisoLoom cannot uninstall.
         shutil.rmtree(destination, ignore_errors=True)
+        try:
+            receipt.unlink()
+        except OSError:
+            pass
         raise
-    entry = {
-        "id": record["id"],
-        "profile": record["profile"],
-        "destination": str(destination),
-        "receipt": str(receipt),
-        "digest": verified["digest"],
-        "totalBytes": total,
-        "files": len(record["files"]),
-        "installedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    ledger_directory = state_directory if state_directory else Path(default_state_directory())
-    _ledger_append(ledger_directory, entry)
     return {"installed": transferred, "destination": str(destination), "digest": verified["digest"]}
 
 

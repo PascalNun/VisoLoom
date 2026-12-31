@@ -61,12 +61,14 @@ public sealed record ManagedModelDefinition(
 public static class ManagedModels
 {
     // The first reviewed local profile: MFLUX 0.22.0, FLUX.2 klein 4B with 4-bit
-    // quantisation. Identifiers are wire-compatible with earlier versions.
+    // quantisation. Its accepted worker recipe is frozen at four steps, so the
+    // panel must not offer overrides the worker cannot honor. Identifiers are
+    // wire-compatible with earlier versions.
     public static readonly ManagedModelDefinition KleinFourBit = new(
         "flux2-klein-4b", "FLUX.2 klein 4B · this computer", 2048, 16_777_216,
         new() { IsKnown = true, MinEdge = 128, MaxEdge = 1536, MinPixels = 16384,
             MaxPixels = 1048576, DimensionMultiple = 64, AllowFractionalSampling = true },
-        RecipeSteps: 4, MinSteps: 1, MaxSteps: 16);
+        RecipeSteps: 4, MinSteps: 4, MaxSteps: 4);
 
     // The second reviewed local profile: stable-diffusion.cpp (ggml) running
     // the FLUX.3 Image Klein transformer quantised to Q4_K on the CPU. The

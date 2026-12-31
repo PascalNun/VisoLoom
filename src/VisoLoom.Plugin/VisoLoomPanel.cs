@@ -815,7 +815,7 @@ public sealed class VisoLoomPanel : Panel
             ? VisoLoom.Protocol.ManagedModels.Find(local.Id)
             : null;
         stepsDefinition = definition;
-        sampling.Visible = definition is not null;
+        sampling.Visible = definition is not null && definition.MinSteps < definition.MaxSteps;
         if (definition is null) return;
         if (session.SamplingSteps is { } chosen && (chosen < definition.MinSteps || chosen > definition.MaxSteps))
             session.SamplingSteps = null;

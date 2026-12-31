@@ -335,8 +335,9 @@ class RunnerLineTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_accepted_line_keeps_its_legacy_path_and_candidate_is_versioned(self):
-        legacy = self.root / "state" / "bin" / "darwin-arm64" / "sd-cli"
-        candidate = self.root / "state" / "bin" / "darwin-arm64" / "75c49f8" / "sd-cli"
+        executable = "sd-cli.exe" if os.name == "nt" else "sd-cli"
+        legacy = self.root / "state" / "bin" / "darwin-arm64" / executable
+        candidate = self.root / "state" / "bin" / "darwin-arm64" / "75c49f8" / executable
         legacy.parent.mkdir(parents=True)
         candidate.parent.mkdir(parents=True)
         legacy.write_bytes(b"accepted")
