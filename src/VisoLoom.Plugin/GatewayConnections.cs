@@ -1,3 +1,4 @@
+using Eto.Forms;
 using System.Text;
 using System.Text.Json;
 using VisoLoom.Core;
@@ -38,9 +39,10 @@ internal static class GatewayConnections
     private const int MaximumModels = 512;
     private const int MaximumCacheLength = 4 * 1024 * 1024;
     private static readonly ICredentialStore Credentials = new OsCredentialStore();
+    private static readonly object Sync = new();
     public static IReadOnlyList<GatewayConnection> Available { get; private set; } = [];
 
-    private sealed record SavedConnection(string ProviderId, string Name, GatewayConnectionType Type, string ApiBase,
+    internal sealed record SavedConnection(string ProviderId, string Name, GatewayConnectionType Type, string ApiBase,
         string? ManualModelId, IReadOnlyList<ModelCapabilities> Models, long? MaximumInputBytes, long? MaximumInputPixels,
         DateTimeOffset? RefreshedAt = null);
 
@@ -116,7 +118,17 @@ internal static class GatewayConnections
             try
             {
                 var capabilities = await RefreshModelsAsync(connection, CancellationToken.None).ConfigureAwait(false);
-                PublishIfCurrent(connection, capabilities);
+                if (Application.Instance is { } app)
+                    app.AsyncInvoke(Publish);
+                else
+                    Publish();
+
+                void Publish()
+                {
+                    try { PublishIfCurrent(connection, capabilities); }
+                    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException || ConnectionSettings.StoreUnavailable(ex))
+                    { PanelTrace.Write("gateway refresh: " + ex.Message); }
+                }
             }
             catch (Exception ex) when (ex is ProviderException or HttpRequestException or IOException or OperationCanceledException)
             {
@@ -129,13 +141,16 @@ internal static class GatewayConnections
 
     public static bool PublishIfCurrent(GatewayConnection previous, ProviderCapabilities capabilities)
     {
-        if (Find(previous.ProviderId) != previous) return false;
-        var connection = WithModels(previous, capabilities);
-        var next = Available.Select(item => item == previous ? connection : item).ToArray();
-        string json = Serialize(next);
-        if (json == Serialize(Available)) return true;
-        VisoLoomPlugIn.Instance!.Settings.SetString(SettingsKey, json);
-        Available = next;
+        lock (Sync)
+        {
+            if (Find(previous.ProviderId) != previous) return false;
+            var connection = WithModels(previous, capabilities);
+            var next = Available.Select(item => item == previous ? connection : item).ToArray();
+            string json = Serialize(next);
+            if (json == Serialize(Available)) return true;
+            VisoLoomPlugIn.Instance!.Settings.SetString(SettingsKey, json);
+            Available = next;
+        }
         ConnectionSettings.NotifyChanged();
         return true;
     }
@@ -157,81 +172,112 @@ internal static class GatewayConnections
         new[] { "Your server", "This computer", "Diagnostics", "Cloud", "Local", "Local models", "Installed models" }
             .Contains(name, StringComparer.OrdinalIgnoreCase);
 
+    internal static IReadOnlyList<SavedConnection> ReadSavedRows(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            throw new JsonException("The saved gateway connection list must be an array.");
+        var rows = new List<SavedConnection>();
+        int count = 0;
+        foreach (var element in document.RootElement.EnumerateArray())
+        {
+            if (++count > MaximumConnections)
+                throw new ArgumentException("There are too many saved gateway connections.");
+            try
+            {
+                if (element.Deserialize<SavedConnection>(WireJson.Options) is { } row)
+                    rows.Add(row);
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException) { }
+        }
+        return rows;
+    }
+
     public static void Load()
     {
-        Available = [];
-        try
+        lock (Sync)
         {
-            string json = VisoLoomPlugIn.Instance!.Settings.GetString(SettingsKey, "") ?? "";
-            if (json.Length is 0 or > MaximumCacheLength) return;
-            var saved = JsonSerializer.Deserialize<SavedConnection[]>(json, WireJson.Options);
-            if (saved is null || saved.Length > MaximumConnections) return;
-            var loaded = new List<GatewayConnection>();
-            foreach (var row in saved)
+            Available = [];
+            try
             {
-                try
+                string json = VisoLoomPlugIn.Instance!.Settings.GetString(SettingsKey, "") ?? "";
+                if (json.Length is 0 or > MaximumCacheLength) return;
+                var loaded = new List<GatewayConnection>();
+                foreach (var row in ReadSavedRows(json))
                 {
-                    if (row is null || row.ProviderId is null || !IsGateway(row.ProviderId) || row.Name is not { Length: > 0 and <= 80 } ||
-                        row.Name.Any(char.IsControl) || ReservedName(row.Name) || !Uri.TryCreate(row.ApiBase, UriKind.Absolute, out var address) ||
-                        loaded.Any(connection => connection.ProviderId == row.ProviderId || connection.Name.Equals(row.Name, StringComparison.OrdinalIgnoreCase))) continue;
-                    address = NormalizeBase(row.Type, address);
-                    string key = "";
-                    try { key = Credentials.Read(CredentialId(row.ProviderId, address)) ?? ""; }
-                    catch (Exception ex) when (ConnectionSettings.StoreUnavailable(ex)) { }
-                    loaded.Add(new(row.ProviderId, row.Name, row.Type, address, key, row.ManualModelId,
-                        CachedModels(row.Models), PositiveLimit(row.MaximumInputBytes), PositiveLimit(row.MaximumInputPixels),
-                        row.RefreshedAt));
+                    try
+                    {
+                        if (row.ProviderId is null || !IsGateway(row.ProviderId) || row.Name is not { Length: > 0 and <= 80 } ||
+                            row.Name.Any(char.IsControl) || ReservedName(row.Name) || !Uri.TryCreate(row.ApiBase, UriKind.Absolute, out var address) ||
+                            loaded.Any(connection => connection.ProviderId == row.ProviderId || connection.Name.Equals(row.Name, StringComparison.OrdinalIgnoreCase))) continue;
+                        address = NormalizeBase(row.Type, address);
+                        string key = "";
+                        try { key = Credentials.Read(CredentialId(row.ProviderId, address)) ?? ""; }
+                        catch (Exception ex) when (ConnectionSettings.StoreUnavailable(ex)) { }
+                        loaded.Add(new(row.ProviderId, row.Name, row.Type, address, key, row.ManualModelId,
+                            CachedModels(row.Models), PositiveLimit(row.MaximumInputBytes), PositiveLimit(row.MaximumInputPixels),
+                            row.RefreshedAt));
+                    }
+                    catch (ArgumentException) { }
                 }
-                catch (ArgumentException) { }
+                Available = loaded.ToArray();
             }
-            Available = loaded.ToArray();
+            catch (Exception ex) when (ex is JsonException or ArgumentException || ConnectionSettings.StoreUnavailable(ex)) { }
         }
-        catch (Exception ex) when (ex is JsonException or ArgumentException || ConnectionSettings.StoreUnavailable(ex)) { }
     }
 
     public static void Save(GatewayConnection? previous, GatewayConnection prepared, ProviderCapabilities capabilities)
     {
-        if (Find(prepared.ProviderId) != previous)
-            throw new ArgumentException("The connection changed. Check it again.");
-        ValidateName(previous, prepared.Name);
-        var connection = WithModels(prepared, capabilities);
-        if (prepared.ManualModelId is { } manual && !connection.Models.Any(model => model.Id == manual))
-            throw new ArgumentException("The service did not list that compatible image model. Check the exact model ID and its availability.");
-        var next = Available.Select(item => item == previous ? connection : item).ToList();
-        if (previous is null) next.Add(connection);
-        string json = Serialize(next);
-        if (previous?.ApiKey == connection.ApiKey && json == Serialize(Available)) return;
-        string credential = CredentialId(connection.ProviderId, connection.ApiBase);
-        Credentials.Set(credential, connection.ApiKey);
-        try { VisoLoomPlugIn.Instance!.Settings.SetString(SettingsKey, json); }
-        catch
+        lock (Sync)
         {
-            if (previous?.IsReady == true) Credentials.Set(credential, previous.ApiKey);
-            else Credentials.Forget(credential);
-            throw;
+            if (Find(prepared.ProviderId) != previous)
+                throw new ArgumentException("The connection changed. Check it again.");
+            ValidateName(previous, prepared.Name);
+            var connection = WithModels(prepared, capabilities);
+            if (prepared.ManualModelId is { } manual && !connection.Models.Any(model => model.Id == manual))
+                throw new ArgumentException("The service did not list that compatible image model. Check the exact model ID and its availability.");
+            var next = Available.Select(item => item == previous ? connection : item).ToList();
+            if (previous is null) next.Add(connection);
+            string json = Serialize(next);
+            if (previous?.ApiKey == connection.ApiKey && json == Serialize(Available)) return;
+            string credential = CredentialId(connection.ProviderId, connection.ApiBase);
+            Credentials.Set(credential, connection.ApiKey);
+            try { VisoLoomPlugIn.Instance!.Settings.SetString(SettingsKey, json); }
+            catch
+            {
+                if (previous?.IsReady == true) Credentials.Set(credential, previous.ApiKey);
+                else Credentials.Forget(credential);
+                throw;
+            }
+            Available = next.ToArray();
         }
-        Available = next.ToArray();
         ConnectionSettings.NotifyChanged();
     }
 
     public static void Remove(GatewayConnection connection)
     {
-        if (Find(connection.ProviderId) != connection) return;
-        var next = Available.Where(item => item != connection).ToArray();
-        string json = Serialize(next);
-        string credential = CredentialId(connection.ProviderId, connection.ApiBase);
-        Credentials.Forget(credential);
-        try { VisoLoomPlugIn.Instance!.Settings.SetString(SettingsKey, json); }
-        catch
+        lock (Sync)
         {
-            if (connection.IsReady) Credentials.Set(credential, connection.ApiKey);
-            throw;
+            if (Find(connection.ProviderId) != connection) return;
+            var next = Available.Where(item => item != connection).ToArray();
+            string json = Serialize(next);
+            string credential = CredentialId(connection.ProviderId, connection.ApiBase);
+            Credentials.Forget(credential);
+            try { VisoLoomPlugIn.Instance!.Settings.SetString(SettingsKey, json); }
+            catch
+            {
+                if (connection.IsReady) Credentials.Set(credential, connection.ApiKey);
+                throw;
+            }
+            Available = next;
         }
-        Available = next;
         ConnectionSettings.NotifyChanged();
     }
 
-    public static void ClearSession() => Available = [];
+    public static void ClearSession()
+    {
+        lock (Sync) Available = [];
+    }
 
     private static string CredentialId(string providerId, Uri apiBase) => "gateway/" + providerId + "/" +
         ContentDigest.Sha256(Encoding.UTF8.GetBytes(apiBase.AbsoluteUri));

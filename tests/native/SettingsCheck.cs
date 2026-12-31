@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Eto.Drawing;
 using Eto.Forms;
 using VisoLoom.Plugin;
@@ -125,6 +126,24 @@ public static class SettingsCheck
             string credentialScope(GatewayConnection connection, Uri uri) => (string)scope.Invoke(null, [connection.ProviderId, uri])!;
             Verify("gatewayCredentialScope", credentialScope(gateway, gateway.ApiBase) != credentialScope(another, another.ApiBase) &&
                 credentialScope(gateway, gateway.ApiBase) != credentialScope(gateway, new Uri("https://studio.example/other/v1/")));
+            Verify("gatewaySavedRowsRoundTrip", GatewayConnections.ReadSavedRows(saved).Count == 2);
+            var savedRows = JsonNode.Parse(saved)!.AsArray();
+            savedRows[1]!["type"] = "telepathy";
+            var recoveredRows = GatewayConnections.ReadSavedRows(savedRows.ToJsonString());
+            Verify("gatewaySkipsOnlyMalformedSavedRow", recoveredRows.Count == 1 && recoveredRows[0].ProviderId == gateway.ProviderId);
+
+            string beforeSubmit = CaptureCoordinator.CancellationMessage(false, true, "openai");
+            string afterSubmit = CaptureCoordinator.CancellationMessage(true, true, "openai");
+            string afterTimeout = CaptureCoordinator.CancellationMessage(true, false, "openai");
+            Verify("cancellationBeforeSubmission", beforeSubmit == "Stopped before submission.");
+            Verify("cancellationAfterSubmissionHonest", afterSubmit.StartsWith("Stop requested after submission.") &&
+                afterSubmit.Contains("charge") && afterSubmit.Contains("Check the job state"));
+            Verify("timeoutAfterSubmissionHonest", afterTimeout.StartsWith("The provider stopped waiting after submission.") &&
+                afterTimeout.Contains("charge"));
+            Verify("deleteGuardUsesSessionWideRender", LocalModelsControl.DeleteFilesBlocked(false, false, true, false));
+            Verify("deleteGuardHonorsDownloadAndDocument", LocalModelsControl.DeleteFilesBlocked(false, true, false, false) &&
+                LocalModelsControl.DeleteFilesBlocked(false, false, false, true));
+            Verify("deleteGuardAllowsIdle", !LocalModelsControl.DeleteFilesBlocked(false, false, false, false));
 
             var browseModels = Button("Browse models…");
             var useExisting = Button("Use existing files…");

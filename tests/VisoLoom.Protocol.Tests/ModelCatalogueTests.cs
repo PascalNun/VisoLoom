@@ -35,6 +35,8 @@ public sealed class ModelCatalogueTests
     {
         // The dial and the worker read the same numbers; these are the
         // values the engine recipes freeze (engine/test_sdcpp_backend).
+        Assert.Equal((4, 4, 4), (ManagedModels.KleinFourBit.RecipeSteps, ManagedModels.KleinFourBit.MinSteps, ManagedModels.KleinFourBit.MaxSteps));
+        Assert.Equal((8, 8, 8), (ManagedModels.QwenImage21Turbo.RecipeSteps, ManagedModels.QwenImage21Turbo.MinSteps, ManagedModels.QwenImage21Turbo.MaxSteps));
         Assert.Equal((4, 1, 16), (ManagedModels.KleinFourBNative.RecipeSteps, ManagedModels.KleinFourBNative.MinSteps, ManagedModels.KleinFourBNative.MaxSteps));
         Assert.Equal((16, 1, 32), (ManagedModels.KleinFourKLocal.RecipeSteps, ManagedModels.KleinFourKLocal.MinSteps, ManagedModels.KleinFourKLocal.MaxSteps));
         Assert.Equal((16, 1, 40), (ManagedModels.Flux3KleinNative.RecipeSteps, ManagedModels.Flux3KleinNative.MinSteps, ManagedModels.Flux3KleinNative.MaxSteps));

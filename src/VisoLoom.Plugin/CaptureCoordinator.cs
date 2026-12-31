@@ -25,6 +25,14 @@ internal sealed class CaptureCoordinator
     // and BFL are wired exactly like OpenAI and Google (ADR 0026/0027).
     internal static bool IsCloud(string providerId) => providerId is "openai" or "google" or "xai" or "bfl" || GatewayConnections.IsGateway(providerId);
     private static string CloudName(string providerId) => providerId switch { "openai" => "OpenAI", "google" => "Google", "xai" => "xAI", "bfl" => "BFL", _ => GatewayConnections.Find(providerId)?.Name ?? "Cloud connection" };
+    internal static string CancellationMessage(bool submissionStarted, bool cancellationRequested, string providerId)
+    {
+        if (!submissionStarted) return "Stopped before submission.";
+        string status = cancellationRequested ? "Stop requested after submission." : "The provider stopped waiting after submission.";
+        return IsCloud(providerId)
+            ? status + " " + CloudName(providerId) + " may still finish and charge this request. Check the job state before trying again."
+            : status + " Check the server's job state before trying again.";
+    }
     // The status line follows the local worker's own phases, so a full-canvas
     // edit on a small computer shows its real pace instead of one silent string.
     private static string LocalStatusLabel(string providerId, ProviderProgress progress)
@@ -1112,6 +1120,7 @@ internal sealed class CaptureCoordinator
         var plan = prepared.Plan;
         var intent = prepared.Intent;
         bool usesLocalEngine = choice.ProviderId is "local" or "managed";
+        bool submissionStarted = false;
         if (usesLocalEngine)
             Interlocked.Increment(ref activeLocalOperations);
         try
@@ -1202,6 +1211,9 @@ internal sealed class CaptureCoordinator
                 Changed?.Invoke(this, EventArgs.Empty);
             })));
             var assets = new Dictionary<string, byte[]> { ["reference.png"] = captured.Png };
+            // Cancellation or a timeout from here on is ambiguous: the provider
+            // may already have accepted work, including billable cloud work.
+            submissionStarted = true;
             var result = provider is OpenAiImageProvider openAi
                 ? await openAi.RenderPreparedAsync(captured.Manifest, assets, intent, plan, prepared.PreparedPng, progress, ct).ConfigureAwait(false)
                 : provider is GoogleImageProvider google
@@ -1247,7 +1259,7 @@ internal sealed class CaptureCoordinator
         {
             await OnUi(() =>
             {
-                SetStatus("Stopped before submission.");
+                SetStatus(CancellationMessage(submissionStarted, ct.IsCancellationRequested, choice.ProviderId));
                 return true;
             }).ConfigureAwait(false);
         }

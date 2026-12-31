@@ -61,6 +61,9 @@ internal sealed class LocalModelsControl : Panel
     private bool busy;
     private bool loaded;
     private bool inventoryRead;
+    private bool FilesBusy => DeleteFilesBlocked(false, ModelDownloadService.Instance.Current is not null,
+        CaptureCoordinator.HasActiveLocalOperations, coordinator is { IsBusy: true });
+    private bool DeleteBlocked => busy || FilesBusy;
 
     public LocalModelsControl(CancellationToken lifetime)
     {
@@ -298,6 +301,7 @@ internal sealed class LocalModelsControl : Panel
             return;
         bool hadToken = tokenReady;
         RefreshInstalled();
+        ApplyAvailability();
         RefreshTokenRow();
         // The catalogue is rebuilt only when the token's presence changed:
         // its Download buttons unlock for gated packages exactly at that
@@ -553,7 +557,7 @@ internal sealed class LocalModelsControl : Panel
         var download = new Button
         {
             Text = destination is null ? gated ? "Needs token" : "Download" : "Delete…",
-            Enabled = destination is null ? !gated : true
+            Enabled = destination is null ? !gated : !DeleteBlocked
         };
         download.Click += async (_, _) =>
         {
@@ -744,26 +748,32 @@ internal sealed class LocalModelsControl : Panel
         label.Visible = message.Length != 0;
     }
 
+    internal static bool DeleteFilesBlocked(bool busy, bool downloadActive, bool localOperationActive, bool coordinatorBusy) =>
+        busy || downloadActive || localOperationActive || coordinatorBusy;
+
     // A catalogue row's own files leave the same way linked files do: an
     // explicit confirmation, the installer's uninstall (staged receipts and
     // all), and never while a download or a render owns the machine.
     private async Task DeletePackageFilesAsync(ReviewedModelPackage package, string destination)
     {
-        if (busy || ModelDownloadService.Instance.Current is not null || coordinator is { IsBusy: true })
-            return;
-        if (!managedDestinations.Contains(destination))
+        if (DeleteBlocked || !managedDestinations.Contains(destination))
             return;
         var confirmation = MessageBox.Show(ParentWindow,
             "Delete these downloaded files?\n" + destination +
             "\n\nThe local engine stops offering this model until it is downloaded again.",
             "Delete downloaded files", MessageBoxButtons.YesNo);
-        if (confirmation != DialogResult.Yes) return;
+        if (confirmation != DialogResult.Yes || DeleteBlocked) return;
         await RunAsync(async () =>
         {
             // Look up the receipt before uninstall removes the ledger entry,
             // then deregister from the engine configuration (expansion plan A2).
             string? receipt = (await installer.InstallsAsync(lifetime))
                 .FirstOrDefault(entry => entry.Destination == destination)?.Receipt;
+            if (FilesBusy)
+            {
+                ShowInstallStatus("Wait for the active local render or download to finish.", package.Id);
+                return;
+            }
             await installer.UninstallAsync(destination, lifetime);
             if (receipt is not null)
             {
@@ -778,18 +788,22 @@ internal sealed class LocalModelsControl : Panel
     private async Task DeleteDownloadedFilesAsync()
     {
         // The running download's staged files are the installer's to remove;
-        // deleting anything while a download is in flight stays refused.
-        if (busy || ModelDownloadService.Instance.Current is not null ||
-            Selected is not { } folder || !managedDestinations.Contains(folder.Directory)) return;
+        // deleting anything while a download or local render is active stays refused.
+        if (DeleteBlocked || Selected is not { } folder || !managedDestinations.Contains(folder.Directory)) return;
         var confirmation = MessageBox.Show(ParentWindow,
             "Delete these downloaded files?\n" + folder.Directory +
             "\n\nOther programs using these files lose access. This also forgets the location in VisoLoom.",
             "Delete downloaded files", MessageBoxButtons.YesNo);
-        if (confirmation != DialogResult.Yes) return;
+        if (confirmation != DialogResult.Yes || DeleteBlocked) return;
         await RunAsync(async () =>
         {
             string? receipt = (await installer.InstallsAsync(lifetime))
                 .FirstOrDefault(entry => entry.Destination == folder.Directory)?.Receipt;
+            if (FilesBusy)
+            {
+                details.Text = "Wait for the active local render or download to finish.";
+                return;
+            }
             await installer.UninstallAsync(folder.Directory, lifetime);
             if (receipt is not null)
             {
@@ -835,7 +849,9 @@ internal sealed class LocalModelsControl : Panel
         Enable(plan, !busy);
         Enable(changeLocation, !busy && !downloading);
         Enable(remove, !busy && !downloading && Selected is { Configured: false });
-        Enable(deleteDownload, !busy && !downloading && Selected is { } folder && managedDestinations.Contains(folder.Directory));
+        Enable(deleteDownload, !DeleteBlocked && Selected is { } folder && managedDestinations.Contains(folder.Directory));
+        foreach (var button in installButtons.Values.Where(button => button.Text == "Delete…"))
+            Enable(button, !DeleteBlocked);
     }
 
     private static string DefaultDownloadRoot() => LocalModelInstaller.DefaultDownloadRoot();
